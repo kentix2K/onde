@@ -126,6 +126,16 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - `onde-cli lib scan|bench|synth|verify|search` ; `probe --all` affiche tous les échecs.
 - Les vrais fichiers eSound n'ont **aucun tag** : un seul album « sans titre », artiste vide, titre = nom du fichier. **1 fichier est en HE-AAC, non décodable par symphonia** (AAC-LC seulement).
 
+## Interface (phase 3) : ce qu'il faut savoir
+
+- `crates/app-desktop` (binaire `onde`) : `ui/app.slint` (toute l'UI) + `app.rs` (état et actions, thread UI) + `models.rs` (modèles Slint qui lisent l'index sans copie) + `covers_ui.rs` (images) + `workers.rs` (recherche, scan) + `bench.rs` (mesure) + `platform.rs` (Win32).
+- État global du thread UI : `thread_local! APP` + `with_app(|a| ...)` ; les autres threads passent par `app::post(...)`, qui s'appuie sur `invoke_from_event_loop`. **Le thread UI ne fait ni I/O, ni décodage, ni recherche.**
+- File ↔ moteur : `onde_core::PlayQueue` décide de l'ordre ; le moteur ne reçoit que le morceau courant et le suivant (`Load`), puis `SetUpcoming` à chaque `TrackStarted`. Le vecteur `App::engine` aligne les indices du moteur sur les morceaux.
+- Icônes : tracés vectoriels Material dans `global Icons` (les glyphes ⏮ ⏭ ⤮ manquent dans les polices Windows).
+- Colonnes : un `Text` à étirement proportionnel doit avoir `preferred-width: 0px; min-width: 0px`, sinon sa largeur naturelle fausse l'alignement.
+- Fenêtre réduite (`WindowEvent::Occluded` / taille nulle) : caches vidés, timer arrêté, `platform::trim_working_set()`.
+- Mesures et tests manuels : `ONDE_DATA_DIR=target\bench-data` (copie d'index + covers + `roots.txt` qui pointe vers `test-library`), `ONDE_BENCH=1`, `--bench-scroll S`, `ONDE_WINDOW_SIZE=LxH`. Pour piloter l'UI sans l'utilisateur, utiliser `%TEMP%\input.ps1` et `%TEMP%\shot.ps1` : messages postés et `PrintWindow`. Ne **jamais** capturer l'écran par `CopyFromScreen` (on capture les fenêtres privées de l'utilisateur). Un clic posté doit être précédé d'un `WM_MOUSEMOVE` ; un caractère, d'un `WM_KEYDOWN`.
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :
@@ -134,4 +144,5 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
   - 4 spikes UI mesurés (voir `PERF.md`). **Décision : Slint + renderer logiciel (option A)**, Opus via `symphonia-opus`.
 - **Phase 1 — terminée, en attente du « go »** : moteur `onde-audio` + `onde-cli`. 13 tests (gapless bit à bit, Opus face à libopus à 92 dB, seek exact, fichiers cassés). CPU en lecture de 0,16 à 0,44 % d'un cœur, 0,000 % en pause ; RAM de 3,6 à 4 Mo ; seek ≤ 3,4 ms côté moteur ; 0 coupure sous charge. Restent à tester par l'utilisateur : l'écoute réelle et le débranchement à chaud du casque.
 - **Phase 2 — terminée** (l'utilisateur a autorisé à enchaîner sans attendre de « go » pendant son absence du 2026-11-21) : `onde-library` (scan incrémental, index compact, snapshot rkyv, recherche fuzzy + fautes de frappe, miniatures). 19 tests. Scan des vrais fichiers à 1 680 fichiers/s (cache froid) sans coupure audio ; rescan 10k en 56-60 ms ; chargement 1,1 ms ; recherche p99 3,96 ms à 10k.
-- Phase 3 (UI MVP) : en cours.
+- **Phase 3 — terminée** (même autorisation d'enchaîner) : UI Slint complète en MVP. Démarrage en 113 ms, 13,3 Mo au repos, 0 % CPU, 9 Mo fenêtre réduite en lecture, défilement quasi parfait à 400 Hz. Reste au-dessus de la cible : le binaire (13,9 Mo pour une cible de 10).
+- Phase 4 (playlists, favoris, récemment ajoutés, multi-sélection, glisser-déposer interne, M3U8) : pas commencée.

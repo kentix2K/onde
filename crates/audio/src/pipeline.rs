@@ -115,6 +115,22 @@ impl Pipeline {
         }
     }
 
+    /// Remplace les morceaux qui suivent `after` (le morceau en cours) par `paths`, sans
+    /// interrompre la lecture. Possible seulement si le suivant n'a pas encore été ouvert
+    /// (c.-à-d. jusqu'à ~400 ms de la fin du morceau). Renvoie `false` sinon.
+    pub fn set_upcoming(&mut self, after: usize, paths: Vec<PathBuf>) -> bool {
+        if self.next_index != after + 1 || after >= self.queue.len() {
+            return false;
+        }
+        self.queue.truncate(after + 1);
+        self.queue.extend(paths);
+        if self.finished && self.current.is_none() && self.next_index < self.queue.len() {
+            // La fin de file avait été atteinte côté décodage : on repart.
+            self.finished = false;
+        }
+        true
+    }
+
     /// Recommence au morceau `index` à `secs` (seek, suivant, précédent, changement de
     /// périphérique). Vide le tampon et remet le compteur de trames à zéro.
     pub fn restart_at(&mut self, index: usize, secs: f64, ev: &mut Vec<PipeEvent>) {

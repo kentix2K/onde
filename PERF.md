@@ -182,3 +182,27 @@ Avant optimisation, la passe « fautes de frappe » parcourait tous les morceaux
 - La passe « fautes de frappe » était trop lente (voir plus haut).
 - Le cache de scores de la recherche occupait une case par chaîne du pool et par mot (environ 5 Mo par frappe à 100k). Il est remplacé par une table limitée aux champs partagés.
 - **Albums multi-disques** : leur pochette `cover.jpg` (rangée dans le dossier de l'album, au-dessus de `CD 1/`) était ignorée, soit 33 albums sans pochette. Corrigé et testé.
+
+## Phase 3 — interface (MVP)
+
+Application réelle `onde.exe` (Slint 1.19, renderer logiciel) avec la bibliothèque de test de 10 007 morceaux. Données de test isolées par `ONDE_DATA_DIR=target\bench-data`, donc les vraies données ne sont pas touchées. Mesures par `onde-bench` (protocole `READY` / `FRAMES`) et par `%TEMP%\measure-play.ps1` (compteur WMI `WorkingSetPrivate` + `TotalProcessorTime`). Un rescan complet de fond est lancé à chaque démarrage, et il est inclus dans les mesures.
+
+| Métrique | 1280×800 | 1920×1040 | Cible / plafond | Statut |
+|---|---|---|---|---|
+| Démarrage → première frame (médiane) | **113 ms** (102–127) | 126 ms (121–441 ¹) | ≤ 150 / 300 ms | ✅ |
+| RAM au repos, 10k morceaux | **13,3 Mo** | 17,3 Mo | ≤ 25 / 40 Mo | ✅ |
+| CPU au repos (20 s) | **0,000 %** | 0,000 % | 0 % | ✅ |
+| Défilement : travail par frame p50 / p99 / max | 1,08 / 2,45 / 4,29 ms | 1,55 / 3,34 / 4,42 ms | — | |
+| Défilement : frames perdues à 400 Hz | **3 / 2 021** | **5 / 1 950** (0,26 %) | 0 | ⚠️ quasi |
+| Défilement : frames perdues à 144 Hz | 0 | 0 | 0 (plafond) | ✅ |
+| RAM en lecture, fenêtre visible | 14,7–15,5 Mo | — | ≤ 35 / 50 Mo | ✅ |
+| CPU en lecture, fenêtre visible | 0,52–0,73 % | — | — | |
+| RAM en lecture, **fenêtre réduite** | **9,0 Mo** | — | ≤ 15 / 25 Mo | ✅ |
+| CPU en lecture, fenêtre réduite (régime stable) | **0,31 %** | — | < 0,5 / 1 % | ✅ |
+| Binaire `onde.exe` | 13,9 Mo | — | ≤ 10 / 20 Mo | ⚠️ au-dessus de la cible |
+
+¹ Premier lancement après compilation (scan Defender, voir phase 0).
+
+- La lecture se mesure sur des morceaux de 4 s, ce qui est un pire cas : un changement de morceau et de pochette toutes les 4 s.
+- **Fenêtre réduite** : les caches d'images sont vidés, le timer de progression est arrêté et le rendu aussi. Le working set est ensuite délesté (`SetProcessWorkingSetSize`). Sans ce délestage, la RAM restait à 15,6 Mo, car l'allocateur garde la mémoire libérée. Avec, elle descend à **9,0 Mo**. Juste après la réduction, le CPU monte brièvement à 0,52 %, le temps que les pages utiles reviennent ; le régime stable est de 0,31 %.
+- Défilement : à 1920×1040, l'appli réelle perd **5 frames sur 1 950** à 400 Hz, contre 70 à 132 pour le spike de la phase 0. Ses lignes sont plus simples (pas de fond alterné par rectangle, etc.).

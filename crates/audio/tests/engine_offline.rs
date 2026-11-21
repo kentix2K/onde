@@ -334,3 +334,46 @@ fn channel_mapping_mono_and_surround_devices() {
             .all(|f| f[2..].iter().all(|&s| s == 0.0))
     );
 }
+
+#[test]
+fn upcoming_tracks_can_be_replaced_without_interrupting() {
+    let mut p = Pipeline::new(OutputFormat {
+        rate: 44_100,
+        channels: 2,
+    });
+    let mut ev = Vec::new();
+    p.load(
+        vec![fixture("tone.flac"), fixture("tone.mp3")],
+        0,
+        0.0,
+        &mut ev,
+    );
+    // Le 2e morceau n'est pas encore ouvert : on le remplace par deux autres.
+    assert!(p.set_upcoming(0, vec![fixture("tone.ogg"), fixture("tone.wav")]));
+    let mut out = Vec::new();
+    while !p.is_finished() {
+        p.fill(4096, &mut ev);
+        let n = p.pending().len();
+        out.extend_from_slice(p.pending());
+        p.consume(n);
+    }
+    let started: Vec<usize> = ev
+        .iter()
+        .filter_map(|e| {
+            if let PipeEvent::TrackStart { index, .. } = e {
+                Some(*index)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(started, vec![0, 1, 2]);
+    assert_eq!(p.queue()[1], fixture("tone.ogg"));
+    assert_eq!(
+        out.len(),
+        3 * 44_100 * 2,
+        "trois morceaux d'une seconde, rien de perdu"
+    );
+    // Une fois le suivant ouvert, le remplacement est refusé.
+    assert!(!p.set_upcoming(0, vec![]));
+}

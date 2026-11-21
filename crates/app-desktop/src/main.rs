@@ -1,6 +1,226 @@
-//! `onde` : application de bureau (UI + glue). Seul crate qui connaît l'UI.
+//! `onde` : application de bureau. Seul crate qui connaît l'UI ; la logique vit dans
+//! `onde-core`, `onde-audio` et `onde-library`.
 
-fn main() {
-    // L'UI arrive en phase 3 ; la phase 0 sert à choisir le toolkit par la mesure.
-    println!("onde — phase 0");
+// Pas de console noire au lancement en version release (Windows).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod bench;
+mod covers_ui;
+mod models;
+mod paths;
+mod platform;
+mod workers;
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::{ComponentHandle, Model};
+
+use app::{App, View, post, with_app};
+
+/// Code Rust généré à partir de `ui/app.slint`. Il contient des `unwrap()` internes
+/// (invariants garantis par le compilateur Slint) : on les autorise uniquement ici.
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod generated {
+    slint::include_modules!();
+}
+use generated::AppWindow;
+
+fn main() -> Result<(), slint::PlatformError> {
+    let bench = Rc::new(RefCell::new(bench::BenchState {
+        cfg: bench::BenchConfig::from_env(),
+        ready_sent: false,
+        rec: bench::Recorder::default(),
+        scroll_to: None,
+    }));
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("software".into())
+        .with_winit_custom_application_handler(bench::FrameHook(bench.clone()))
+        .select()?;
+
+    // L'index se charge en ~1 ms (snapshot rkyv) : on l'a avant la première frame.
+    let paths = paths::AppPaths::resolve();
+    let roots = paths.load_roots();
+    let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());
+
+    let ui = AppWindow::new()?;
+    bench::attach(ui.window());
+    // Mesures : taille de fenêtre imposée (`ONDE_WINDOW_SIZE=1920x1040`).
+    if let Some((w, h)) = std::env::var("ONDE_WINDOW_SIZE")
+        .ok()
+        .and_then(|v| {
+            v.split_once('x')
+                .map(|(w, h)| (w.parse::<f32>().ok(), h.parse::<f32>().ok()))
+        })
+        .and_then(|(w, h)| Some((w?, h?)))
+    {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
+
+    // Moteur audio (s'il n'y a pas de sortie audio, l'appli reste utilisable).
+    let player = onde_audio::Player::new().ok();
+    if let Some(p) = &player {
+        let events = p.events().clone();
+        let _ = std::thread::Builder::new()
+            .name("onde-events".into())
+            .spawn(move || {
+                while let Ok(ev) = events.recv() {
+                    post(move |app| app.on_player_event(ev));
+                }
+            });
+    }
+
+    let cover_tx =
+        covers_ui::spawn_loader(paths.covers(), |l| post(move |app| app.cover_loaded(l)));
+    let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(cover_tx)));
+    let search_tx = workers::spawn_search(lib.clone(), |generation, ids| {
+        post(move |app| app.search_done(generation, ids))
+    });
+
+    let app = Rc::new(RefCell::new(App::new(
+        &ui,
+        lib.clone(),
+        paths,
+        roots,
+        player,
+        covers,
+        search_tx,
+    )));
+    app::APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    with_app(|a| {
+        a.set_library(lib);
+        a.set_volume(80.0);
+        a.start_scan();
+    });
+
+    wire_callbacks(&ui);
+    wire_window_events(&ui);
+
+    // Mode mesure : défilement automatique de la liste des morceaux.
+    if let Ok(mut b) = bench.try_borrow_mut()
+        && b.cfg.scroll.is_some()
+    {
+        let weak = ui.as_weak();
+        b.scroll_to = Some(Box::new(move |t: Duration| {
+            if let Some(ui) = weak.upgrade() {
+                let rows = ui.get_tracks().row_count() as f32;
+                let content = rows * 32.0;
+                let view = ui.window().size().height as f32 / ui.window().scale_factor() - 200.0;
+                let max = (content - view).max(1.0);
+                let d = (t.as_secs_f32() * 24_000.0) % (2.0 * max);
+                let y = if d <= max { d } else { 2.0 * max - d };
+                ui.set_tracks_scroll(-y);
+            }
+        }));
+    }
+
+    let r = ui.run();
+    // Fermeture propre : le moteur audio s'arrête avec l'appli.
+    app::APP.with(|a| *a.borrow_mut() = None);
+    drop(app);
+    r
+}
+
+fn wire_callbacks(ui: &AppWindow) {
+    ui.on_navigate(|v| {
+        with_app(|a| {
+            a.navigate(match v {
+                1 => View::Albums,
+                2 => View::Artists,
+                3 => View::Playlists,
+                4 => View::Queue,
+                _ => View::Tracks,
+            })
+        })
+    });
+    ui.on_play_track(|row| with_app(|a| a.play_row(row.max(0) as usize)));
+    ui.on_play_next(|row| with_app(|a| a.play_next_row(row.max(0) as usize)));
+    ui.on_enqueue(|row| with_app(|a| a.enqueue_row(row.max(0) as usize)));
+    ui.on_sort_by(|c| with_app(|a| a.sort_by(c)));
+    ui.on_search_changed(|t| with_app(|a| a.search_changed(t.to_string())));
+    ui.on_search_accepted(|| with_app(|a| a.play_row(0)));
+    ui.on_open_album(|id| with_app(|a| a.navigate(View::Album(id.max(0) as u32))));
+    ui.on_open_artist(|id| with_app(|a| a.navigate(View::Artist(id.max(0) as u32))));
+    ui.on_toggle_play(|| with_app(|a| a.toggle_play()));
+    ui.on_next(|| with_app(|a| a.next()));
+    ui.on_previous(|| with_app(|a| a.previous()));
+    ui.on_seek(|v| with_app(|a| a.seek(v)));
+    ui.on_volume_changed(|v| with_app(|a| a.set_volume(v)));
+    ui.on_toggle_shuffle(|| with_app(|a| a.toggle_shuffle()));
+    ui.on_cycle_repeat(|| with_app(|a| a.cycle_repeat()));
+    ui.on_queue_play(|i| with_app(|a| a.queue_play(i.max(0) as usize)));
+    ui.on_queue_remove(|i| with_app(|a| a.queue_remove(i.max(0) as usize)));
+    ui.on_queue_move(|from, to| with_app(|a| a.queue_move(from.max(0) as usize, to)));
+    ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
+    ui.on_add_folder(|| {
+        // Le dialogue système tourne sur son propre thread : l'UI ne bloque pas.
+        let _ = std::thread::Builder::new()
+            .name("onde-dialog".into())
+            .spawn(|| {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Ajouter des dossiers de musique")
+                    .pick_folders();
+                if let Some(folders) = picked {
+                    post(move |a| a.add_roots(folders));
+                }
+            });
+    });
+}
+
+/// Événements de fenêtre bruts (winit) : glisser-déposer depuis l'Explorateur, fenêtre réduite.
+fn wire_window_events(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    let flush_timer = Rc::new(slint::Timer::default());
+    ui.window().on_winit_window_event(move |_w, ev| {
+        match ev {
+            WindowEvent::HoveredFile(_) => {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_drop_hover(true);
+                }
+            }
+            WindowEvent::HoveredFileCancelled => {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_drop_hover(false);
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                // winit envoie un événement par fichier : on les regroupe (100 ms) avant de scanner.
+                let p: PathBuf = path.clone();
+                with_app(|a| a.pending_drops.push(p));
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_drop_hover(false);
+                }
+                flush_timer.start(
+                    slint::TimerMode::SingleShot,
+                    Duration::from_millis(100),
+                    || {
+                        with_app(|a| {
+                            let dropped = std::mem::take(&mut a.pending_drops);
+                            let added: Vec<PathBuf> = dropped
+                                .into_iter()
+                                .filter(|p| p.is_dir() || paths::is_audio_file(p))
+                                .collect();
+                            a.add_roots(added);
+                        })
+                    },
+                );
+            }
+            WindowEvent::Occluded(hidden) => {
+                let hidden = *hidden;
+                with_app(|a| a.set_minimized(hidden));
+            }
+            WindowEvent::Resized(size) => {
+                let zero = size.width == 0 || size.height == 0;
+                with_app(|a| a.set_minimized(zero));
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
 }

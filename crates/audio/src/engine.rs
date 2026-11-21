@@ -199,6 +199,17 @@ impl Engine {
                     }
                 }
             }
+            Command::SetUpcoming(paths) => {
+                let heard = self.heard().map(|h| h.0);
+                if let (Some(pipe), Some(i)) = (self.pipe.as_mut(), heard)
+                    && pipe.decoding_index().is_none_or(|d| d == i)
+                    && pipe.set_upcoming(i, paths)
+                    && self.state == PlayState::Playing
+                {
+                    self.end_at_frame = None;
+                    self.shared.expect_data.store(true, Ordering::Relaxed);
+                }
+            }
             Command::Pause => self.pause(),
             Command::Resume => self.resume(),
             Command::TogglePause => match self.state {

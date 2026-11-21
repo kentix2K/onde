@@ -1,12 +1,32 @@
 [package]
 name = "onde"
+description = "onde : lecteur de musique hors ligne (application de bureau)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+# Deux appels FFI Win32 (priorité de thread, GdiFlush), chacun justifié par SAFETY.
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
 
 [dependencies]
+crossbeam-channel = "=0.5.17"
+directories = "=6.0.0"
+onde-audio = { version = "0.1.0", path = "../audio" }
+onde-core = { version = "0.1.0", path = "../core" }
+onde-library = { version = "0.1.0", path = "../library" }
+rfd = "=0.18.0"
+slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
+
+[build-dependencies]
+slint-build = { version = "=1.19.0", default-features = false, features = ["compat-1-18"] }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Graphics_Gdi"] }

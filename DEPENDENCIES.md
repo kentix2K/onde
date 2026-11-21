@@ -5,7 +5,7 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 ## 1. Utilisées en phase 0
 
 ### Produit (crates `crates/*`)
-`core` et `app-desktop` : encore vides. `audio` et `library` : voir ci-dessous.
+`core` : aucune dépendance (logique pure). `audio`, `library`, `app-desktop` : voir ci-dessous.
 
 ### Moteur audio (`crates/audio`, phase 1)
 
@@ -35,6 +35,18 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 | `crossbeam-channel` | 0.5.17 | Avancement du scan | Oui | défaut |
 | `thiserror` | 2.0.21 | `LibraryError` | Oui | défaut |
 | `redb` (dev) | 5.0.0 | **Comparaison seulement** (`examples/store_compare.rs`), pas livré | Oui | défaut |
+
+### Application (`crates/app-desktop`, phase 3)
+
+| Crate | Version | Pourquoi | Pur Rust ? | Features |
+|---|---|---|---|---|
+| `slint` / `slint-build` | 1.19.0 | UI (décision de la phase 0 : renderer logiciel seul) | Oui | `std compat-1-2 backend-winit renderer-software unstable-winit-030` (glisser-déposer, fenêtre réduite, mesure des frames) |
+| `rfd` | 0.18.0 | Dialogue « Ajouter un dossier » (natif Win32 ; portail XDG sous Linux) | Oui (Windows) | défaut |
+| `directories` | 6.0.0 | `%APPDATA%\onde` / `~/.local/share/onde` | Oui | — |
+| `crossbeam-channel` | 0.5.17 | Threads de recherche et de pochettes | Oui | défaut |
+| `windows-sys` | 0.61.2 | Priorité basse des threads de fond, délestage du working set, `GdiFlush` (mesure) | Bindings | `Win32_Foundation Win32_System_Threading Win32_Graphics_Gdi` |
+
+**Icônes** : tracés SVG de **Material Icons** (Google, licence Apache-2.0), intégrés dans `ui/app.slint` (`global Icons`).
 
 ### CLI (`crates/cli`)
 

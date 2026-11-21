@@ -54,6 +54,10 @@ pub enum Command {
     },
     /// Ajoute des morceaux en fin de file.
     Append(Vec<PathBuf>),
+    /// Remplace les morceaux qui suivent celui qu'on entend (édition de la file, aléatoire,
+    /// répétition) sans couper le morceau en cours. Ignoré si le suivant est déjà en cours de
+    /// préparation (dernières ~400 ms du morceau).
+    SetUpcoming(Vec<PathBuf>),
     Pause,
     Resume,
     TogglePause,

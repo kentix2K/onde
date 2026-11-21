@@ -1,0 +1,535 @@
+// Interface d'onde (phase 3, MVP). Tout le texte est en français ; la logique est en Rust.
+import { ListView, LineEdit, Slider, Palette, ScrollView } from "std-widgets.slint";
+
+export struct TrackRow {
+    title: string,
+    artist: string,
+    album: string,
+    duration: string,
+    playing: bool,
+}
+
+export struct AlbumCell {
+    id: int,
+    title: string,
+    artist: string,
+    cover: image,
+    has-cover: bool,
+}
+
+export struct AlbumRow {
+    cells: [AlbumCell],
+}
+
+export struct ArtistRow {
+    id: int,
+    name: string,
+    info: string,
+}
+
+export struct QueueRow {
+    title: string,
+    artist: string,
+    duration: string,
+    current: bool,
+}
+
+export global Theme {
+    out property <color> bg: #121214;
+    out property <color> panel: #18181c;
+    out property <color> raised: #202026;
+    out property <color> hover: #26262e;
+    out property <color> accent: #7c8cff;
+    out property <color> text: #ececf1;
+    out property <color> text-dim: #a2a2ad;
+    out property <color> text-faint: #70707a;
+    out property <length> row-height: 32px;
+}
+
+// Indices des vues (gardés en phase avec `View` côté Rust).
+export global Views {
+    out property <int> tracks: 0;
+    out property <int> albums: 1;
+    out property <int> artists: 2;
+    out property <int> playlists: 3;
+    out property <int> queue: 4;
+    out property <int> detail: 5;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    height: 34px;
+    border-radius: 6px;
+    background: active ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
+    Text {
+        x: 12px;
+        text: root.text;
+        color: root.active ? Theme.text : Theme.text-dim;
+        vertical-alignment: center;
+        height: parent.height;
+        font-weight: root.active ? 600 : 400;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// Tracés d'icônes (Material Icons, Google, licence Apache-2.0), boîte de 24 × 24.
+export global Icons {
+    out property <string> play: "M8 5v14l11-7z";
+    out property <string> pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
+    out property <string> next: "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z";
+    out property <string> previous: "M6 6h2v12H6zm3.5 6l8.5 6V6z";
+    out property <string> shuffle: "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z";
+    out property <string> repeat: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z";
+    out property <string> repeat-one: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z";
+    out property <string> volume: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
+    out property <string> up: "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z";
+    out property <string> down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
+    out property <string> close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
+}
+
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> active;
+    in property <length> size: 32px;
+    in property <length> icon-size: 20px;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: ta.pressed ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
+    Path {
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        fill: root.active ? Theme.accent : Theme.text;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    preferred-width: 0px;
+    min-width: 0px;
+    in property <string> text;
+    in property <int> column;
+    in property <int> sort-column;
+    in property <bool> sort-desc;
+    in property <bool> align-right;
+    callback clicked(int);
+    Text {
+        width: 100%;
+        text: root.text + (root.column == root.sort-column ? (root.sort-desc ? " ↓" : " ↑") : "");
+        color: root.column == root.sort-column ? Theme.text : Theme.text-faint;
+        vertical-alignment: center;
+        horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        overflow: elide;
+    }
+    TouchArea {
+        clicked => { root.clicked(root.column); }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "onde";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 820px;
+    min-height: 520px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    // ---- État fourni par Rust
+    in property <int> view: Views.tracks;
+    in property <string> view-title;
+    in property <string> view-subtitle;
+    in property <[TrackRow]> tracks;
+    in property <[AlbumRow]> album-rows;
+    in property <[ArtistRow]> artists;
+    in property <[QueueRow]> queue;
+    in property <int> sort-column: -1;
+    in property <bool> sort-desc;
+    in property <string> status-text;
+    in property <bool> empty-library;
+    in property <bool> drop-hover;
+    in-out property <string> query;
+    in-out property <length> tracks-scroll: 0px;
+
+    in property <string> now-title: "Rien en lecture";
+    in property <string> now-artist;
+    in property <image> now-cover;
+    in property <bool> now-has-cover;
+    in property <bool> playing;
+    in property <float> duration: 0;
+    in property <string> position-text: "0:00";
+    in property <string> duration-text: "0:00";
+    in-out property <float> position: 0;
+    in-out property <float> volume: 80;
+    in property <bool> shuffle;
+    in property <int> repeat; // 0 : off, 1 : tout, 2 : un
+
+    // Largeur de la zone principale (pour calculer le nombre d'albums par ligne).
+    out property <length> content-width: main.width;
+
+    // ---- Actions vers Rust
+    callback navigate(int);
+    callback play-track(int);
+    callback play-next(int);
+    callback enqueue(int);
+    callback sort-by(int);
+    callback search-changed(string);
+    callback search-accepted();
+    callback open-album(int);
+    callback open-artist(int);
+    callback toggle-play();
+    callback next();
+    callback previous();
+    callback seek(float);
+    callback volume-changed(float);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback add-folder();
+    callback queue-play(int);
+    callback queue-remove(int);
+    callback queue-move(int, int);
+    callback layout-changed();
+
+    public function focus-search() {
+        search.focus();
+        search.select-all();
+    }
+
+    changed content-width => { root.layout-changed(); }
+
+    init => {
+        Palette.color-scheme = ColorScheme.dark;
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "f" || event.text == "k" || event.text == "F" || event.text == "K")) {
+                root.focus-search();
+                return accept;
+            }
+            if (event.text == " ") {
+                root.toggle-play();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.RightArrow) {
+                root.next();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == Key.LeftArrow) {
+                root.previous();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+                // ---- Barre latérale
+                Rectangle {
+                    width: 210px;
+                    background: Theme.panel;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 4px;
+                        Text {
+                            text: "onde";
+                            font-size: 22px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            height: 44px;
+                            vertical-alignment: center;
+                        }
+                        NavItem { text: "Morceaux"; active: root.view == Views.tracks; clicked => { root.navigate(Views.tracks); } }
+                        NavItem { text: "Albums"; active: root.view == Views.albums; clicked => { root.navigate(Views.albums); } }
+                        NavItem { text: "Artistes"; active: root.view == Views.artists; clicked => { root.navigate(Views.artists); } }
+                        NavItem { text: "Playlists"; active: root.view == Views.playlists; clicked => { root.navigate(Views.playlists); } }
+                        NavItem { text: "File d'attente"; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: root.status-text;
+                            color: Theme.text-faint;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            height: 36px;
+                            border-radius: 6px;
+                            background: add-ta.has-hover ? Theme.hover : Theme.raised;
+                            Text { text: "+ Ajouter un dossier"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                            add-ta := TouchArea { clicked => { root.add-folder(); } }
+                        }
+                    }
+                }
+
+                // ---- Zone principale
+                main := VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 12px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        height: 40px;
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: root.view-title; font-size: 20px; font-weight: 700; color: Theme.text; overflow: elide; }
+                            Text { text: root.view-subtitle; font-size: 12px; color: Theme.text-faint; overflow: elide; }
+                        }
+                        search := LineEdit {
+                            width: 320px;
+                            placeholder-text: "Rechercher (Ctrl+K)";
+                            text <=> root.query;
+                            edited(t) => { root.search-changed(t); }
+                            accepted => { root.search-accepted(); }
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    self.text = "";
+                                    root.search-changed("");
+                                    keys.focus();
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                    }
+
+                    // -- Vue « morceaux » (aussi utilisée pour un album, un artiste, une recherche)
+                    if root.view == Views.tracks || root.view == Views.detail: VerticalLayout {
+                        Rectangle {
+                            height: 28px;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 12px;
+                                HeaderCell { horizontal-stretch: 4; text: "Titre"; column: 0; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                HeaderCell { horizontal-stretch: 3; text: "Artiste"; column: 1; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                HeaderCell { horizontal-stretch: 3; text: "Album"; column: 2; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                HeaderCell { width: 64px; text: "Durée"; column: 3; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                            }
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            content-y <=> root.tracks-scroll;
+                            for row[i] in root.tracks: Rectangle {
+                                height: Theme.row-height;
+                                border-radius: 4px;
+                                background: row-ta.has-hover ? Theme.hover : (mod(i, 2) == 0 ? transparent : #15151a);
+                                ContextMenuArea {
+                                    Menu {
+                                        MenuItem { title: "Lire"; activated => { root.play-track(i); } }
+                                        MenuItem { title: "Lire ensuite"; activated => { root.play-next(i); } }
+                                        MenuItem { title: "Ajouter à la file d'attente"; activated => { root.enqueue(i); } }
+                                    }
+                                    row-ta := TouchArea {
+                                        double-clicked => { root.play-track(i); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 12px;
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: (row.playing ? "▶ " : "") + row.title; color: row.playing ? Theme.accent : Theme.text; vertical-alignment: center; overflow: elide; }
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.artist; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.album; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
+                                    Text { width: 64px; text: row.duration; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
+                                }
+                            }
+                        }
+                    }
+
+                    // -- Vue « albums » : grille virtualisée (une ligne de la liste = plusieurs albums)
+                    if root.view == Views.albums: ListView {
+                        vertical-stretch: 1;
+                        for arow in root.album-rows: HorizontalLayout {
+                            height: 236px;
+                            spacing: 16px;
+                            alignment: start;
+                            for cell in arow.cells: Rectangle {
+                                width: 176px;
+                                border-radius: 8px;
+                                background: cell-ta.has-hover ? Theme.hover : transparent;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 4px;
+                                    Rectangle {
+                                        width: 160px;
+                                        height: 160px;
+                                        border-radius: 6px;
+                                        background: Theme.raised;
+                                        clip: true;
+                                        if cell.has-cover: Image {
+                                            width: 160px;
+                                            height: 160px;
+                                            source: cell.cover;
+                                            image-fit: cover;
+                                        }
+                                        if !cell.has-cover: Text { text: "♪"; font-size: 48px; color: Theme.text-faint; horizontal-alignment: center; vertical-alignment: center; }
+                                    }
+                                    Text { text: cell.title; color: Theme.text; overflow: elide; font-weight: 600; }
+                                    Text { text: cell.artist; color: Theme.text-dim; overflow: elide; font-size: 12px; }
+                                }
+                                cell-ta := TouchArea { clicked => { root.open-album(cell.id); } }
+                            }
+                        }
+                    }
+
+                    // -- Vue « artistes »
+                    if root.view == Views.artists: ListView {
+                        vertical-stretch: 1;
+                        for a in root.artists: Rectangle {
+                            height: 40px;
+                            border-radius: 4px;
+                            background: art-ta.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text { horizontal-stretch: 1; text: a.name; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                                Text { text: a.info; color: Theme.text-faint; vertical-alignment: center; }
+                            }
+                            art-ta := TouchArea { clicked => { root.open-artist(a.id); } }
+                        }
+                    }
+
+                    // -- Vue « playlists » (phase 4)
+                    if root.view == Views.playlists: Rectangle {
+                        vertical-stretch: 1;
+                        Text { text: "Les playlists arrivent à la phase 4."; color: Theme.text-faint; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+
+                    // -- Vue « file d'attente », éditable
+                    if root.view == Views.queue: ListView {
+                        vertical-stretch: 1;
+                        for q[i] in root.queue: Rectangle {
+                            height: Theme.row-height;
+                            border-radius: 4px;
+                            background: q-ta.has-hover ? Theme.hover : transparent;
+                            q-ta := TouchArea { double-clicked => { root.queue-play(i); } }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                spacing: 8px;
+                                Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: (q.current ? "▶ " : "") + q.title; color: q.current ? Theme.accent : Theme.text; vertical-alignment: center; overflow: elide; }
+                                Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: q.artist; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
+                                Text { width: 52px; text: q.duration; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
+                                IconButton { icon: Icons.up; size: 28px; icon-size: 18px; clicked => { root.queue-move(i, i - 1); } }
+                                IconButton { icon: Icons.down; size: 28px; icon-size: 18px; clicked => { root.queue-move(i, i + 1); } }
+                                IconButton { icon: Icons.close; size: 28px; icon-size: 16px; clicked => { root.queue-remove(i); } }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Barre de lecture
+            Rectangle {
+                height: 84px;
+                background: Theme.panel;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 18px;
+                    spacing: 14px;
+                    // Morceau en cours
+                    HorizontalLayout {
+                        width: 300px;
+                        spacing: 12px;
+                        alignment: start;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 56px;
+                            height: 56px;
+                            border-radius: 6px;
+                            background: Theme.raised;
+                            clip: true;
+                            if root.now-has-cover: Image { width: 56px; height: 56px; source: root.now-cover; image-fit: cover; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: root.now-title; color: Theme.text; overflow: elide; font-weight: 600; }
+                            Text { text: root.now-artist; color: Theme.text-dim; overflow: elide; font-size: 12px; }
+                        }
+                    }
+                    // Contrôles + progression
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            IconButton { icon: Icons.shuffle; active: root.shuffle; clicked => { root.toggle-shuffle(); } }
+                            IconButton { icon: Icons.previous; clicked => { root.previous(); } }
+                            IconButton { icon: root.playing ? Icons.pause : Icons.play; size: 42px; icon-size: 28px; clicked => { root.toggle-play(); } }
+                            IconButton { icon: Icons.next; clicked => { root.next(); } }
+                            IconButton { icon: root.repeat == 2 ? Icons.repeat-one : Icons.repeat; active: root.repeat != 0; clicked => { root.cycle-repeat(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { width: 44px; text: root.position-text; color: Theme.text-faint; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+                            Slider {
+                                horizontal-stretch: 1;
+                                minimum: 0;
+                                maximum: max(root.duration, 1);
+                                value <=> root.position;
+                                released(v) => { root.seek(v); }
+                            }
+                            Text { width: 44px; text: root.duration-text; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+                        }
+                    }
+                    // Volume
+                    HorizontalLayout {
+                        width: 170px;
+                        spacing: 6px;
+                        Path { width: 18px; height: 18px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.volume; fill: Theme.text-dim; }
+                        Slider {
+                            minimum: 0;
+                            maximum: 100;
+                            value <=> root.volume;
+                            changed(v) => { root.volume-changed(v); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Bibliothèque vide : invitation à ajouter de la musique.
+    if root.empty-library && !root.drop-hover: Rectangle {
+        x: 210px;
+        y: 80px;
+        width: root.width - 210px;
+        height: root.height - 80px - 84px;
+        Text {
+            text: "Ta bibliothèque est vide.\nGlisse un dossier de musique ici, ou clique sur « + Ajouter un dossier ».";
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // Survol d'un glisser-déposer depuis l'Explorateur.
+    if root.drop-hover: Rectangle {
+        background: #7c8cff22;
+        border-color: Theme.accent;
+        border-width: 2px;
+        border-radius: 12px;
+        Text {
+            text: "Dépose tes dossiers ou fichiers pour les ajouter à la bibliothèque";
+            color: Theme.text;
+            font-size: 18px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
