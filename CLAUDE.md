@@ -98,10 +98,27 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
   - Avec le renderer logiciel, la présentation est un BitBlt GDI mis en file : appeler `GdiFlush` avant de chronométrer.
 - **Écosystème** : `bincode` est mort (3.0.0 = `compile_error!`), `jwalk` est archivé, `symphonia` 0.6 casse l'API de la 0.5, et `cpal` 0.18 ne démarre plus les flux tout seul (`play()`). Détails dans `DEPENDENCIES.md`.
 
+## Moteur audio (phase 1) : ce qu'il faut savoir
+
+- Threads : appelant (UI/CLI) → `Player` (canal de commandes) → thread `onde-audio` (décodage, ring buffer de 400 ms, seek, périphérique) → callback cpal (temps réel : lecture du ring, volume, fondus de 8 ms, position atomique).
+- **Seul réveil temporisé** du code : le thread moteur attend les commandes avec une échéance quand une lecture est en cours (le tampon redescend à 70 %, soit environ 8 réveils/s), parce que le callback n'a pas le droit de le réveiller. En pause ou à l'arrêt : attente sans échéance, et flux cpal suspendu, donc **0 % de CPU**.
+- Seek / changement de périphérique : on crée un **nouveau** ring buffer et on le passe au callback par une file sans verrou. L'ancien revient au moteur pour être libéré hors temps réel.
+- Gapless : les morceaux consécutifs à la même fréquence **partagent le rééchantillonneur**. Les longueurs rééchantillonnées se calculent **en entiers** (le flottant donnait +1 trame).
+- Pièges symphonia 0.6 et `symphonia-opus` 0.1.3 :
+  - `symphonia-opus` ignore `trim_start`/`trim_end` et le pré-skip. `TrackDecoder` découpe lui-même quand un décodeur rend des trames non découpées.
+  - Les MP3 (réservoir de bits) et Opus ont besoin d'un pré-roll après un seek : on se place 100 ms avant la cible, puis on jette jusqu'à la position exacte.
+  - **AAC/M4A n'est pas gapless** : symphonia ignore la liste d'édition MP4 (`elst`) et l'amorce de l'encodeur reste, soit environ 23-46 ms de silence en tête.
+  - symphonia refuse un FLAC dont STREAMINFO a `min_blocksize ≠ max_blocksize` avec des blocs de taille fixe ; ffmpeg l'accepte. `flacenc` produit ce cas (corrigé dans le générateur).
+- Le moteur ne ré-annonce pas `TrackStarted` après un seek ou un changement de périphérique (important pour le compteur d'écoutes).
+- Le Realtek de l'utilisateur a un mix WASAPI à **192 kHz** : tout y est rééchantillonné.
+- `onde-cli` : `play`, `devices`, `probe <dossier>` (lisibilité de chaque fichier), `speed` (coût de décodage), `bench` (CPU/RAM/seek/charge).
+- Fichiers de test audio commités dans `crates/audio/tests/fixtures`, générés par `tools/make-audio-fixtures.sh` (ffmpeg).
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :
   - toolchain installée ; workspace, profils, documents, `check.ps1` en place ;
   - générateur de bibliothèque (10k morceaux, 9 formats, 21 corrompus, 2,6 Go, 11,5 s) et outil de bench opérationnels ;
   - 4 spikes UI mesurés (voir `PERF.md`). **Décision : Slint + renderer logiciel (option A)**, Opus via `symphonia-opus`.
-- Phase 1 (moteur audio CLI) : pas commencée.
+- **Phase 1 — terminée, en attente du « go »** : moteur `onde-audio` + `onde-cli`. 13 tests (gapless bit à bit, Opus face à libopus à 92 dB, seek exact, fichiers cassés). CPU en lecture de 0,16 à 0,44 % d'un cœur, 0,000 % en pause ; RAM de 3,6 à 4 Mo ; seek ≤ 3,4 ms côté moteur ; 0 coupure sous charge. Restent à tester par l'utilisateur : l'écoute réelle et le débranchement à chaud du casque.
+- Phase 2 (bibliothèque) : pas commencée.

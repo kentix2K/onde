@@ -151,7 +151,16 @@ fn write_flac(path: &Path, samples: &[i16]) -> Res<()> {
     stream
         .write(&mut sink)
         .map_err(|e| format!("écriture FLAC : {e:?}"))?;
-    std::fs::write(path, sink.as_slice()).map_err(|e| format!("{path:?} : {e}"))
+    let mut bytes = sink.as_slice().to_vec();
+    // flacenc 0.5.1 écrit dans STREAMINFO un « bloc minimal » qui inclut le dernier bloc
+    // (plus court), alors que la spécification FLAC l'exclut. symphonia en déduit à tort un
+    // flux à taille de blocs variable et refuse le fichier. Les blocs étant ici de taille fixe,
+    // la valeur conforme est min = max (octets 8-9 = min, 10-11 = max, après « fLaC » + en-tête).
+    if bytes.len() > 12 && &bytes[0..4] == b"fLaC" {
+        let (lo, hi) = bytes.split_at_mut(10);
+        lo[8..10].copy_from_slice(&hi[0..2]);
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("{path:?} : {e}"))
 }
 
 /// ffmpeg : dans le PATH, ou dans le dossier de liens de winget.

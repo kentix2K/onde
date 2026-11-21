@@ -68,3 +68,64 @@ Fenêtre 1280×800 sauf mention. Tour 1 = `phase0.jsonl` ; tour 2 = `phase0-roun
 **`release` contre `release-small`** : `opt-level = "s"` gagne 1,3 Mo sur Slint (9,1 → 7,8 Mo) et 0,5 Mo sur egui, sans changement de RAM. En revanche, le travail par frame de Slint logiciel se dégrade de 20 à 70 % (p99 à 10k : 2,17 → 3,68 ms). On garde `release` (`opt-level = 3`).
 
 **Constat principal** : tous les renderers GPU coûtent entre **84 et 143 Mo** de working set privé sur ce PC (pilote AMD OpenGL/DX et atlas de glyphes), soit 2 à 3,5 fois le plafond de 40 Mo. Seuls les renderers logiciels tiennent le budget RAM. Parmi eux, seul Slint tient la cadence ; tiny-skia plafonne à 76 fps.
+
+## Phase 1 — moteur audio (CLI)
+
+Mesures en build release, faites avec `onde-cli bench`, qui mesure son propre processus par `GetProcessTimes` et `PrivateWorkingSetSize`. Fenêtres de 60 s, soit une résolution CPU de 0,026 %. Scripts : `tools/run-bench-phase1*.sh`.
+Périphériques : « Haut-parleurs Realtek » (mix WASAPI à **192 kHz**, blocs de 1 920 trames) et casque USB HyperX (48 kHz, blocs de 480 trames). Les sources à 44,1 kHz sont donc **toujours rééchantillonnées**, vers 48 ou 192 kHz.
+
+### Tour final (après correction de la fuite mémoire, Realtek 192 kHz)
+
+| Lecture (60 s) | CPU (% d'un cœur) | RAM (WS privé) | Coupures |
+|---|---|---|---|
+| AAC réel (eSound), essai 1 / 2 / 3 | 0,156 / 0,182 / 0,338 % | 3,7 Mo | 0 |
+| FLAC 2 min, essai 1 / 2 | 0,338 / 0,443 % | 3,6 Mo | 0 |
+| FLAC album 28 pistes de 4 s (27 jonctions gapless) | 0,339 % | 4,0 Mo | 0 |
+| Opus 2 min (48 kHz → 192 kHz) | 0,417 % | 3,6 Mo | 0 |
+| MP3 320k 2 min | 0,391 % | 3,7 Mo | 0 |
+| **En pause** (flux suspendu) | **0,000 %** | 3,3 Mo | — |
+
+### Seek (moteur prêt = de la commande au nouveau tampon plein)
+
+| Fichier | Seeks | p50 | max |
+|---|---|---|---|
+| AAC réel | 50 | 1,04 ms | 2,29 ms |
+| AAC réel (2ᵉ fichier) | 50 | 1,12 ms | 2,20 ms |
+| FLAC 2 min | 50 | 1,50 ms | 2,67 ms |
+| MP3 2 min | 50 | 1,87 ms | 3,02 ms |
+| Opus 2 min | 50 | 2,46 ms | 3,38 ms |
+
+Latence perçue = moteur prêt (≤ 3,4 ms) + au plus un bloc WASAPI (10 ms à 48 kHz) + la latence du périphérique. On reste nettement sous le budget de 30 ms, mais **la latence perçue n'est pas mesurée de bout en bout**.
+
+### Coupures sous charge CPU artificielle
+
+16 threads de calcul, autant que de cœurs logiques, tournent dans le processus pendant 60 s :
+
+| Lecture | Coupures |
+|---|---|
+| AAC réel, sur le casque à 48 kHz | **0** |
+| FLAC album, sur Realtek à 192 kHz | **0** |
+
+Le premier test de charge sur l'album FLAC, au tour 1, n'est pas compté : les FLAC de test étaient alors illisibles, donc rien n'était joué.
+
+### Coût de décodage pur (`onde-cli speed`, hors carte son)
+
+| Format | × temps réel à la fréquence d'origine | % d'un cœur | Avec rééchantillonnage à 48 kHz |
+|---|---|---|---|
+| FLAC 44,1 kHz | ≈ 1 360× | 0,07 % | 0,12 % |
+| MP3 320k | ≈ 1 360× | 0,07 % | 0,12 % |
+| AAC | ≈ 1 950× | 0,05 % | 0,10 % |
+| Vorbis | ≈ 1 360× | 0,07 % | 0,12 % |
+| Opus (`symphonia-opus`) | ≈ 545× | 0,18 % | — |
+
+La précision est limitée (quelques ticks de 15,6 ms par mesure), seul l'ordre de grandeur est fiable. Le reste du CPU en lecture (0,1 à 0,3 %) vient du flux WASAPI (100 callbacks par seconde) et des réveils du moteur (environ 8 par seconde).
+
+### Bugs trouvés par les mesures (corrigés)
+
+- **Fuite mémoire** : le tampon intermédiaire du pipeline gardait tout l'historique décodé, environ 23 Mo par minute. La RAM montait à 31-77 Mo après 60 s ; elle est maintenant de **3,6-4,0 Mo**. Un test de non-régression a été ajouté, et vérifié : sans le correctif, il échoue avec 5,3 millions d'échantillons.
+- **Erreur d'arrondi flottant** dans la longueur rééchantillonnée : une trame de trop par morceau. Calcul passé en entiers.
+- **Bibliothèque de test** : les FLAC de `flacenc` ont un STREAMINFO non conforme et symphonia les refusait (2 366 FLAC illisibles). Le générateur est corrigé ; les 10 000 morceaux sont maintenant tous lisibles (`onde-cli probe`).
+
+### Tours précédents (pour mémoire, avant correctifs)
+- Tour 1 : CPU de 0,26 à 1,04 % ; RAM de 6 à 11 Mo, gonflée par la fuite ; FLAC illisibles.
+- Tour 2 : CPU de 0,31 à 0,61 % ; RAM de 26 à 77 Mo à cause de la fuite.

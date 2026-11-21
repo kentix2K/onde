@@ -5,7 +5,27 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 ## 1. Utilisées en phase 0
 
 ### Produit (crates `crates/*`)
-Aucune dépendance pour l'instant : les crates `core`, `library`, `audio` et `app-desktop` sont vides.
+`core`, `library` et `app-desktop` : encore vides. `audio` : voir ci-dessous.
+
+### Moteur audio (`crates/audio`, phase 1)
+
+| Crate | Version | Pourquoi | Pur Rust ? | Features |
+|---|---|---|---|---|
+| `symphonia` | 0.6.1 | Démultiplexage + décodage de tous les formats ciblés | Oui | `mp3 flac aac alac isomp4 vorbis ogg wav aiff pcm opt-simd id3v1 id3v2 ape` (les `id3`/`ape` servent à sauter les tags en tête des MP3) |
+| `symphonia-opus` | 0.1.3 | Opus en pur Rust (validé par l'utilisateur) | Oui | feature `opus` d'onde-audio (activée par défaut, désactivable) |
+| `cpal` | 0.18.2 | Sortie audio (WASAPI partagé / ALSA) | Windows : oui ; Linux : lie `libasound` (C système) | aucune |
+| `rtrb` | 0.4.1 | Ring buffer SPSC sans verrou décodeur → callback | Oui, 0 dépendance | défaut |
+| `rubato` | 5.1.0 | Rééchantillonnage FFT synchrone | Oui | défaut (`fft_resampler`) |
+| `crossbeam-channel` | 0.5.17 | Commandes et événements (`select!`, `recv_timeout`) | Oui | défaut |
+| `thiserror` | 2.0.21 | Type d'erreur `AudioError` | Oui | défaut |
+| `hound` (dev) | 3.5.1 | Lecture des WAV de référence dans les tests | Oui | — |
+
+### CLI (`crates/cli`)
+
+| Crate | Version | Pourquoi |
+|---|---|---|
+| `onde-audio`, `crossbeam-channel` | — / 0.5.17 | Moteur + boucle d'événements |
+| `windows-sys` | 0.61.2 | Auto-mesure du mode `bench` (`GetProcessTimes`, `GetProcessMemoryInfo`) |
 
 ### Spikes UI (`spikes/*`, jetables, hors produit)
 
