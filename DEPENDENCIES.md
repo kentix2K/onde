@@ -34,7 +34,7 @@ Aucune dépendance pour l'instant : les crates `core`, `library`, `audio` et `ap
 | Rôle | Crate | Version | État au 2026-11-21 | Décision provisoire |
 |---|---|---|---|---|
 | Décodage | `symphonia` | 0.6.1 | Actif. 0.6 = grosse refonte d'API (≠ tutos 0.5) | ✅ Features : `mp3 flac aac alac isomp4 vorbis ogg wav aiff pcm opt-simd` |
-| Opus | `symphonia-opus` | 0.1.3 | Pur Rust mais **9 jours d'existence, 1 auteur** | ⚠️ À te soumettre en phase 1 (alternative : libopus = C) |
+| Opus | `symphonia-opus` | 0.1.3 | Pur Rust mais **9 jours d’existence, 1 auteur** | ✅ **Validé par l’utilisateur** : feature cargo, `Tier::Fallback`, tests contre une référence ffmpeg |
 | Sortie audio | `cpal` | 0.18.2 | Actif. 0.18 : les flux ne démarrent plus tout seuls (`play()`) | ✅ Sous Linux, lie `libasound` (C système, inévitable pour l'audio) |
 | Rééchantillonnage | `rubato` | 5.1.0 | Actif, **4 versions majeures en 2026** | ✅ Épingler avec `audioadapter` |
 | Ring buffer | `rtrb` | 0.4.1 | Actif, 0 dépendance. ≥ 0.4.1 obligatoire (double free corrigé) | ✅ |

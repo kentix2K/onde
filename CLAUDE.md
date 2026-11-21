@@ -70,6 +70,8 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - **Racine du workspace = ce dossier** (`C:\code\music app`) : il joue le rôle du dossier `onde/` de PROMPT.md §5.
 - **Spikes UI** dans `spikes/` (jetables, hors produit final) : ils servent uniquement à la mesure de la phase 0.
 - **Renderer GPU de Slint pour le spike = FemtoVG** (OpenGL, pur Rust) plutôt que Skia (C++, interdit sans accord).
+- **Arbitrage UI (utilisateur, 2026-11-21) : option A = Slint 1.19 + renderer logiciel seul.** Pas de renderer GPU. Accepté en connaissance de cause : environ 4-7 % de frames perdues à 400 Hz en quasi plein écran pendant un défilement très rapide, 0 à 144 Hz (voir `PERF.md`). En phase 3 : tenter d'alléger le rendu des lignes pour réduire le travail par frame (p99 ≈ 4 ms en 1920×1040).
+- **Opus (utilisateur, 2026-11-21) : utiliser `symphonia-opus`** (pur Rust, très jeune). Précautions : derrière une feature cargo, enregistré en `Tier::Fallback`, décodage vérifié contre une référence (ffmpeg) dans les tests.
 
 - Toolchain : **rustc 1.100.0** (stable, MSVC), édition 2024, VS Build Tools 2022 (17.14). Le PATH de la session ne contient pas toujours `~/.cargo/bin` : préfixer `export PATH="$USERPROFILE/.cargo/bin:$PATH"`.
 - ffmpeg 9.1 (winget `Gyan.FFmpeg`) installé **comme outil de dev** pour les fixtures audio, jamais lié à l'appli.
@@ -98,8 +100,8 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 
 ## État d'avancement
 
-- **Phase 0 — terminée, en attente d'arbitrage** :
+- **Phase 0 — terminée et arbitrée** :
   - toolchain installée ; workspace, profils, documents, `check.ps1` en place ;
   - générateur de bibliothèque (10k morceaux, 9 formats, 21 corrompus, 2,6 Go, 11,5 s) et outil de bench opérationnels ;
-  - 4 spikes UI mesurés (voir `PERF.md`). Recommandation : **Slint + renderer logiciel**, en attente de la décision de l'utilisateur.
+  - 4 spikes UI mesurés (voir `PERF.md`). **Décision : Slint + renderer logiciel (option A)**, Opus via `symphonia-opus`.
 - Phase 1 (moteur audio CLI) : pas commencée.
