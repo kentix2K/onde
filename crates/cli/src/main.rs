@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, select};
 use onde_audio::{Command, Event, PlayState, Player};
 
+mod libcmd;
 mod selfmeasure;
 
 const HELP: &str = "\
@@ -39,6 +40,7 @@ fn main() {
         Some("play") => cmd_play(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("speed") => cmd_speed(&args[1..]),
+        Some("lib") => libcmd::run(&args[1..]),
         Some("bench") => cmd_bench(&args[1..]),
         _ => Err(
             "usage : onde-cli devices | play [--device NOM] [--volume 0-100] <fichiers...> | \
@@ -290,6 +292,7 @@ fn cmd_speed(inputs: &[String]) -> Result<(), String> {
 
 /// Ouvre et décode le début de chaque fichier : vérifie qu'une bibliothèque est lisible.
 fn cmd_probe(inputs: &[String]) -> Result<(), String> {
+    let show_all = inputs.iter().any(|a| a == "--all");
     let files = collect_files(inputs);
     let t0 = Instant::now();
     let mut by_ext: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
@@ -324,10 +327,11 @@ fn cmd_probe(inputs: &[String]) -> Result<(), String> {
     for (ext, (ok, ko)) in &by_ext {
         println!("  .{ext:<5} {ok:>6} lisibles  {ko:>4} illisibles");
     }
-    for f in failures.iter().take(30) {
+    let shown = if show_all { failures.len() } else { 30 };
+    for f in failures.iter().take(shown) {
         println!("  ✗ {f}");
     }
-    if failures.len() > 30 {
+    if failures.len() > shown {
         println!("  ... et {} autres", failures.len() - 30);
     }
     Ok(())

@@ -114,6 +114,18 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - `onde-cli` : `play`, `devices`, `probe <dossier>` (lisibilité de chaque fichier), `speed` (coût de décodage), `bench` (CPU/RAM/seek/charge).
 - Fichiers de test audio commités dans `crates/audio/tests/fixtures`, générés par `tools/make-audio-fixtures.sh` (ffmpeg).
 
+## Bibliothèque (phase 2) : ce qu'il faut savoir
+
+- **Index** : `StringPool` (un seul tampon pour toutes les chaînes) ; `TrackRec` de 64 octets ; dossiers internés (chemin = dossier + nom). Tris précalculés et **sauvegardés** (`Sorts`), insensibles à la casse et aux accents, articles « The / Le / La / Les / L' » ignorés pour les artistes.
+- **`TrackId` = position dans l'index courant, elle change à chaque rescan.** Playlists, favoris et compteur d'écoutes (phase 4) doivent se rattacher au **chemin** du fichier.
+- Albums = (artiste de l'album, sinon artiste ; titre). Les morceaux sans album sont regroupés par dossier. Un dossier « disque » (`CD 1`, `Disc 2`, `Disque 1`…) hérite de la pochette du dossier parent.
+- Persistance : snapshot **rkyv** (`store.rs`), en-tête `ONDELIB\0` + version, écriture via fichier temporaire puis `rename`. Un snapshot illisible ou d'une autre version se reconstruit par un scan (c'est un cache). **Incrémenter `FORMAT_VERSION` à chaque changement de structure.**
+- Scan : `walkdir` (les métadonnées viennent du listing), lecture des tags par lofty sur min(cœurs, 8) threads. Le crochet `ScanOptions::on_worker_start` sert à l'appli pour baisser la priorité des threads (le crate reste sans dépendance à Windows).
+- Recherche : passe fuzzy nucleo (parallèle au-delà de 16 384 candidats), puis passe « fautes de frappe » sur un **index de vocabulaire** construit une fois (`Searcher::prepare`, à appeler en arrière-plan après le chargement). Le `Searcher` doit être **unique et persistant** ; appeler `reset()` quand l'index change.
+- Pochettes : miniatures de 64 et 256 px en JPEG dans un cache disque, clé = FNV-1a(source + taille + date) ; `CoverCache` en RAM plafonné en octets, `clear()` quand la fenêtre est réduite.
+- `onde-cli lib scan|bench|synth|verify|search` ; `probe --all` affiche tous les échecs.
+- Les vrais fichiers eSound n'ont **aucun tag** : un seul album « sans titre », artiste vide, titre = nom du fichier. **1 fichier est en HE-AAC, non décodable par symphonia** (AAC-LC seulement).
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :
@@ -121,4 +133,5 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
   - générateur de bibliothèque (10k morceaux, 9 formats, 21 corrompus, 2,6 Go, 11,5 s) et outil de bench opérationnels ;
   - 4 spikes UI mesurés (voir `PERF.md`). **Décision : Slint + renderer logiciel (option A)**, Opus via `symphonia-opus`.
 - **Phase 1 — terminée, en attente du « go »** : moteur `onde-audio` + `onde-cli`. 13 tests (gapless bit à bit, Opus face à libopus à 92 dB, seek exact, fichiers cassés). CPU en lecture de 0,16 à 0,44 % d'un cœur, 0,000 % en pause ; RAM de 3,6 à 4 Mo ; seek ≤ 3,4 ms côté moteur ; 0 coupure sous charge. Restent à tester par l'utilisateur : l'écoute réelle et le débranchement à chaud du casque.
-- Phase 2 (bibliothèque) : pas commencée.
+- **Phase 2 — terminée** (l'utilisateur a autorisé à enchaîner sans attendre de « go » pendant son absence du 2026-11-21) : `onde-library` (scan incrémental, index compact, snapshot rkyv, recherche fuzzy + fautes de frappe, miniatures). 19 tests. Scan des vrais fichiers à 1 680 fichiers/s (cache froid) sans coupure audio ; rescan 10k en 56-60 ms ; chargement 1,1 ms ; recherche p99 3,96 ms à 10k.
+- Phase 3 (UI MVP) : en cours.

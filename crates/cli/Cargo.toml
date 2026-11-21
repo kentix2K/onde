@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 onde-audio = { path = "../audio" }
 crossbeam-channel = "=0.5.17"
+onde-library = { version = "0.1.0", path = "../library" }
 
 [target.'cfg(windows)'.dependencies]
 # Auto-mesure du mode `bench` : temps CPU et working set privé du processus.

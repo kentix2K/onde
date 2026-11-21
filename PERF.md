@@ -129,3 +129,56 @@ La précision est limitée (quelques ticks de 15,6 ms par mesure), seul l'ordre 
 ### Tours précédents (pour mémoire, avant correctifs)
 - Tour 1 : CPU de 0,26 à 1,04 % ; RAM de 6 à 11 Mo, gonflée par la fuite ; FLAC illisibles.
 - Tour 2 : CPU de 0,31 à 0,61 % ; RAM de 26 à 77 Mo à cause de la fuite.
+
+## Phase 2 — bibliothèque (CLI)
+
+Mesures en build release avec `onde-cli lib scan|bench` et l'exemple `store_compare`. La bibliothèque de test fait 10 007 morceaux : 10 000 générés, plus 7 FLAC tronqués volontairement, qui restent lisibles jusqu'à leur point de coupure. L'index synthétique de 100k est construit directement en mémoire, sans fichiers.
+
+### Scan
+
+| Scan | Fichiers | Durée | Débit | Remarque |
+|---|---|---|---|---|
+| Initial, bibliothèque de test 10k | 10 021 | 183 ms | 54 770 fichiers/s | ⚠️ cache disque **chaud** (fichiers tout juste générés) |
+| **Initial, vrais fichiers eSound** (13 Go, MP4) | 3 629 | 2 160 ms | **1 680 fichiers/s** | cache majoritairement **froid** ; **pendant une lecture audio : 0 coupure** |
+| Incrémental, 10k inchangés | 10 021 | **56-60 ms** | — | parcours 45-49 ms, construction 8-9 ms |
+| Incrémental, eSound inchangé | 3 629 | 7 ms | — | |
+| Miniatures, 726 albums (64 + 256 px) | — | 1 101 ms puis 59 ms | — | 8 threads ; 2ᵉ passe : déjà en cache |
+
+- Exactitude : **10 000/10 000 morceaux** ont exactement les tags attendus (`onde-cli lib verify` face au manifeste du générateur).
+- Fichiers refusés sans crash : les 14 fichiers corrompus de la bibliothèque de test et les 76 fichiers vides d'eSound.
+
+### Index, chargement, RAM
+
+| Mesure | 10k | 100k |
+|---|---|---|
+| Fichier d'index (rkyv) | 1,46 Mo | 12,2 Mo |
+| Chargement complet, tris compris | **1,1 ms** (p50 sur 20) | **9,0 ms** |
+| RAM de l'index (données) | **1,46 Mo** | 12,2 Mo |
+| WS privé du processus après chargement | 2,2 Mo | 13,0 Mo |
+| Index de vocabulaire (fautes de frappe), construit au 1er besoin | 7 ms, 1,0 Mo | 60 ms, 8,0 Mo |
+
+### Recherche (un seul `Searcher`, frappe par frappe sur 30 noms réels d'albums et d'artistes)
+
+| Mesure | 10k | 100k |
+|---|---|---|
+| Par frappe : p50 / p99 / max | **0,61 / 3,96 / 5,08 ms** | 4,5 / 12,1 / 14,6 ms |
+| Première lettre seule (la requête qui trouve le plus) : p50 / max | 2,60 / 2,95 ms | 10,1 / 11,2 ms |
+| Fautes de frappe (deux lettres inversées) | **26/26 retrouvées**, p50 2,6 ms | 26/26, p50 8,8 ms |
+
+Avant optimisation, la passe « fautes de frappe » parcourait tous les morceaux, avec un p99 de 77 ms à 10k et 2,2 s à 100k. Elle passe désormais par un index de vocabulaire. Au-delà de 16 384 candidats, la passe fuzzy est répartie sur 8 cœurs.
+
+### Persistance : rkyv contre redb (`cargo run --release -p onde-library --example store_compare`)
+
+| | Écriture | Fichier | Chargement prêt à l'emploi |
+|---|---|---|---|
+| **rkyv**, 10k | 3 ms | 1,3 Mo | **0,8 ms** |
+| redb, 10k | 22 ms | 2,4 Mo | 17,3 ms (lecture + reconstruction de l'index) |
+| **rkyv**, 100k | 17 ms | 12,8 Mo | **7,9 ms** |
+| redb, 100k | 110 ms | 35,7 Mo | 158,8 ms |
+
+**Choix : snapshot rkyv.** Il charge 20 fois plus vite et prend 3 fois moins de place. Le « journal incrémental » est inutile, puisque réécrire tout l'index ne coûte que 3 ms à 10k.
+
+### Bugs trouvés et corrigés pendant la phase
+- La passe « fautes de frappe » était trop lente (voir plus haut).
+- Le cache de scores de la recherche occupait une case par chaîne du pool et par mot (environ 5 Mo par frappe à 100k). Il est remplacé par une table limitée aux champs partagés.
+- **Albums multi-disques** : leur pochette `cover.jpg` (rangée dans le dossier de l'album, au-dessus de `CD 1/`) était ignorée, soit 33 albums sans pochette. Corrigé et testé.

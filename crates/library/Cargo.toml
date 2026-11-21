@@ -1,5 +1,6 @@
 [package]
 name = "onde-library"
+description = "Bibliothèque d'onde : scan, tags, index compact, persistance, recherche, pochettes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,3 +11,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+crossbeam-channel = "=0.5.17"
+fast_image_resize = { version = "=6.2.0", default-features = false, features = ["std"] }
+jpeg-encoder = "=0.7.1"
+lofty = "=0.25.5"
+nucleo-matcher = "=0.3.1"
+png = "=0.18.1"
+rkyv = "=0.8.18"
+thiserror = "=2.0.21"
+walkdir = "=2.5.1"
+zune-jpeg = "=0.5.15"
+
+[dev-dependencies]
+redb = "=5.0.0"

@@ -5,7 +5,7 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 ## 1. Utilisées en phase 0
 
 ### Produit (crates `crates/*`)
-`core`, `library` et `app-desktop` : encore vides. `audio` : voir ci-dessous.
+`core` et `app-desktop` : encore vides. `audio` et `library` : voir ci-dessous.
 
 ### Moteur audio (`crates/audio`, phase 1)
 
@@ -19,6 +19,22 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 | `crossbeam-channel` | 0.5.17 | Commandes et événements (`select!`, `recv_timeout`) | Oui | défaut |
 | `thiserror` | 2.0.21 | Type d'erreur `AudioError` | Oui | défaut |
 | `hound` (dev) | 3.5.1 | Lecture des WAV de référence dans les tests | Oui | — |
+
+### Bibliothèque (`crates/library`, phase 2)
+
+| Crate | Version | Pourquoi | Pur Rust ? | Features |
+|---|---|---|---|---|
+| `lofty` | 0.25.5 | Lecture des tags et des pochettes intégrées (lecture seule) | Oui | défaut |
+| `walkdir` | 2.5.1 | Parcours des dossiers (`jwalk` est archivé) | Oui | — |
+| `nucleo-matcher` | 0.3.1 | Recherche fuzzy façon fzf (passe 1) | Oui | défaut (normalisation Unicode) |
+| `rkyv` | 0.8.18 | Snapshot de l'index (validé au chargement) | Oui | défaut (`std`, `bytecheck`) |
+| `zune-jpeg` | 0.5.15 | Décodage des pochettes JPEG (0.5.16 n'est qu'une release candidate) | Oui | défaut |
+| `png` | 0.18.1 | Décodage des pochettes PNG | Oui | — |
+| `fast_image_resize` | 6.2.0 | Miniatures (SIMD), **sans** la crate `image` | Oui | `std` seulement |
+| `jpeg-encoder` | 0.7.1 | Encodage des miniatures dans le cache disque | Oui | défaut |
+| `crossbeam-channel` | 0.5.17 | Avancement du scan | Oui | défaut |
+| `thiserror` | 2.0.21 | `LibraryError` | Oui | défaut |
+| `redb` (dev) | 5.0.0 | **Comparaison seulement** (`examples/store_compare.rs`), pas livré | Oui | défaut |
 
 ### CLI (`crates/cli`)
 
@@ -59,7 +75,7 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 | Rééchantillonnage | `rubato` | 5.1.0 | Actif, **4 versions majeures en 2026** | ✅ Épingler avec `audioadapter` |
 | Ring buffer | `rtrb` | 0.4.1 | Actif, 0 dépendance. ≥ 0.4.1 obligatoire (double free corrigé) | ✅ |
 | Tags (lecture) | `lofty` | 0.25.5 | Très actif | ✅ |
-| Persistance | `redb` | 5.0.0 | Actif, mais 3 majeures en 15 mois (format disque changé) | ⚖️ À comparer en phase 2 avec un snapshot `rkyv` |
+| Persistance | `redb` | 5.0.0 | Actif, mais 3 majeures en 15 mois (format disque changé) | ❌ Mesuré en phase 2 : 20× plus lent au chargement que le snapshot rkyv |
 | Sérialisation | `rkyv` | 0.8.18 | Actif, accès zéro-copie | ✅ candidat snapshot |
 | Sérialisation | `bincode` | 3.0.0 | **MORT** : la 3.0.0 est un `compile_error!`, RUSTSEC-2025-0141 | ❌ Ne pas utiliser |
 | Recherche fuzzy | `nucleo-matcher` | 0.3.1 | Pas de version depuis 2024, mais « terminé » selon ses auteurs | ✅ (repli : `frizbee`) |
