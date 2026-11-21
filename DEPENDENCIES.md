@@ -1,0 +1,57 @@
+# DEPENDENCIES.md — justification de chaque dépendance
+
+Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléchargées par cargo, double vérification adversariale). Toutes épinglées en `=x.y.z`.
+
+## 1. Utilisées en phase 0
+
+### Produit (crates `crates/*`)
+Aucune dépendance pour l'instant : les crates `core`, `library`, `audio` et `app-desktop` sont vides.
+
+### Spikes UI (`spikes/*`, jetables, hors produit)
+
+| Crate | Version | Utilisée par | Pourquoi | Pur Rust ? | Features |
+|---|---|---|---|---|---|
+| `slint` | 1.19.0 | spike-slint | Candidat UI principal | Oui (renderer logiciel et FemtoVG) | `std`, `compat-1-2`, `backend-winit`, `unstable-winit-030` + `renderer-software` **ou** `renderer-femtovg` |
+| `slint-build` | 1.19.0 | spike-slint (build) | Compile le `.slint` en Rust au build | Oui | `compat-1-18` |
+| `eframe` (egui) | 0.37.0 | spike-egui | Témoin, mode immédiat | Oui (`opengl32` lié au link) | `glow`, `default_fonts` |
+| `iced` | 0.14.0 | spike-iced | Témoin, architecture Elm | Oui | `wgpu`, `tiny-skia`, `thread-pool`, `crisp`, `web-colors` |
+| `windows-sys` | 0.61.2 | spike-slint | `GdiFlush` (chronométrer la présentation logicielle) | Bindings | `Win32_Graphics_Gdi` |
+
+### Outils (`tools/*`)
+
+| Crate | Version | Utilisée par | Pourquoi | Pur Rust ? | Features |
+|---|---|---|---|---|---|
+| `windows-sys` | 0.61.2 | bench | Working set privé (`PROCESS_MEMORY_COUNTERS_EX2`), temps CPU | Bindings | `Win32_Foundation`, `Win32_System_ProcessStatus`, `Win32_System_Threading` |
+| `lofty` | 0.25.5 | gen-test-library | Écriture des tags + pochettes (tous formats) | Oui | défaut (`id3v2_compression_support`) |
+| `hound` | 3.5.1 | gen-test-library | Écriture WAV | Oui, 0 dépendance | — |
+| `flacenc` | 0.5.1 | gen-test-library | Encodage FLAC | Oui | aucune (`default-features = false`) |
+| `jpeg-encoder` | 0.7.1 | gen-test-library | Pochettes JPEG générées | Oui | `std` |
+
+**ffmpeg 9.1** (winget `Gyan.FFmpeg`) : **outil de dev uniquement**. Il est appelé par `gen-test-library sources` pour fabriquer des clips MP3/OGG/AAC/ALAC/AIFF/Opus. Il n'est jamais lié à l'application.
+
+## 2. Pistes pour les phases suivantes (vérifiées, pas encore ajoutées)
+
+| Rôle | Crate | Version | État au 2026-11-21 | Décision provisoire |
+|---|---|---|---|---|
+| Décodage | `symphonia` | 0.6.1 | Actif. 0.6 = grosse refonte d'API (≠ tutos 0.5) | ✅ Features : `mp3 flac aac alac isomp4 vorbis ogg wav aiff pcm opt-simd` |
+| Opus | `symphonia-opus` | 0.1.3 | Pur Rust mais **9 jours d'existence, 1 auteur** | ⚠️ À te soumettre en phase 1 (alternative : libopus = C) |
+| Sortie audio | `cpal` | 0.18.2 | Actif. 0.18 : les flux ne démarrent plus tout seuls (`play()`) | ✅ Sous Linux, lie `libasound` (C système, inévitable pour l'audio) |
+| Rééchantillonnage | `rubato` | 5.1.0 | Actif, **4 versions majeures en 2026** | ✅ Épingler avec `audioadapter` |
+| Ring buffer | `rtrb` | 0.4.1 | Actif, 0 dépendance. ≥ 0.4.1 obligatoire (double free corrigé) | ✅ |
+| Tags (lecture) | `lofty` | 0.25.5 | Très actif | ✅ |
+| Persistance | `redb` | 5.0.0 | Actif, mais 3 majeures en 15 mois (format disque changé) | ⚖️ À comparer en phase 2 avec un snapshot `rkyv` |
+| Sérialisation | `rkyv` | 0.8.18 | Actif, accès zéro-copie | ✅ candidat snapshot |
+| Sérialisation | `bincode` | 3.0.0 | **MORT** : la 3.0.0 est un `compile_error!`, RUSTSEC-2025-0141 | ❌ Ne pas utiliser |
+| Recherche fuzzy | `nucleo-matcher` | 0.3.1 | Pas de version depuis 2024, mais « terminé » selon ses auteurs | ✅ (repli : `frizbee`) |
+| Parcours dossiers | `jwalk` | 0.9.0 | **ARCHIVÉ** (2026-08) | ❌ |
+| Parcours dossiers | `walkdir` | 2.5.1 | Maintenu (version du jour) | ✅ + parallélisme maison par sous-dossier |
+| Surveillance | `notify` | 9.0.0 | Sortie **aujourd'hui** ; 8.2.2 encore maintenue | ⏳ Phase 5 |
+| Dialogues | `rfd` | 0.18.0 | Actif. Linux : xdg-portal (pas de GTK à la compilation) | ✅ |
+| JPEG | `zune-jpeg` | 0.5.15 | Actif | ✅ |
+| PNG | `png` | 0.18.1 | Actif | ✅ |
+| Redimensionnement | `fast_image_resize` | 6.2.0 | Actif. Ne pas activer la feature `image` | ✅ |
+| Touches média / SMTC | `souvlaki` | 0.9.3 | Relancé en 10/2026. Exige un HWND ; pochette seulement via fichier | ✅ Phase 5 |
+| Dossiers de données | `directories` | 6.0.0 | Repo GitHub archivé (migré sur Codeberg), stable | ✅ (repli : `etcetera`) |
+| Canaux | `crossbeam-channel` | 0.5.17 | Actif. 0.5.12–0.5.14 retirées (bug) | ✅ |
+| Erreurs | `thiserror` / `anyhow` | 2.0.21 / 1.0.104 | Actifs | ✅ |
+| Logs | `tracing` / `tracing-subscriber` | 0.1.44 / 0.3.23 | Actifs (0.1.42 / 0.3.21 retirées) | ✅ |

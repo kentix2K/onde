@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "spikes/spike-common", "spikes/spike-egui", "spikes/spike-iced", "spikes/spike-slint", "tools/bench", "tools/gen-test-library"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-only"
+publish = false
+
+# Règles communes à tout le workspace (chaque crate fait `[lints] workspace = true`).
+# `unsafe` est interdit par défaut ; seuls les outils qui parlent à l'API Win32 le réautorisent localement.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+
+# Profil de production (PROMPT.md §7).
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Variante optimisée pour la taille, à comparer dans PERF.md.
+[profile.release-small]
+inherits = "release"
+opt-level = "s"
+
+# En dev, on optimise les dépendances (décodage audio, rendu) pour garder des temps réalistes.
+[profile.dev.package."*"]
+opt-level = 2

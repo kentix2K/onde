@@ -1,0 +1,3 @@
+# Les tests ont le droit d'utiliser unwrap/expect : un échec doit y faire paniquer le test.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

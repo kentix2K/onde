@@ -1,0 +1,37 @@
+[package]
+name = "spike-slint"
+description = "Spike UI phase 0 : liste virtualisée en Slint (renderer logiciel ou FemtoVG)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Un seul renderer par binaire, pour mesurer honnêtement taille et RAM de chacun :
+#   cargo build --release -p spike-slint --features sw   -> renderer logiciel
+#   cargo build --release -p spike-slint --no-default-features --features gl -> FemtoVG (OpenGL)
+[features]
+default = ["sw"]
+sw = ["slint/renderer-software"]
+gl = ["slint/renderer-femtovg"]
+
+[dependencies]
+# `unstable-winit-030` : accès aux événements winit, nécessaire pour mesurer le temps de
+# chaque frame avec le renderer logiciel (il n'a pas de « rendering notifier »).
+slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030"] }
+spike-common = { path = "../spike-common" }
+
+[target.'cfg(windows)'.dependencies]
+# GdiFlush : force l'exécution du BitBlt de présentation avant de chronométrer la frame.
+windows-sys = { version = "=0.61.2", features = ["Win32_Graphics_Gdi"] }
+
+[build-dependencies]
+slint-build = { version = "=1.19.0", default-features = false, features = ["compat-1-18"] }
+
+[lints.rust]
+# Un seul appel FFI (GdiFlush), justifié par un commentaire SAFETY.
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

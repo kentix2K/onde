@@ -1,0 +1,105 @@
+# CLAUDE.md — projet `onde`
+
+Lecteur de musique **hors ligne**, **100 % Rust**, ultra fluide et ultra léger. Le cahier des charges complet est dans `PROMPT.md` : le relire en entier en début de session.
+
+## Règles de travail (résumé de PROMPT.md)
+
+- L'utilisateur débute en Rust (à l'aise en C) : expliquer chaque choix important en 2-3 phrases **en français**.
+- Identifiants du code en anglais ; commentaires, README, rapports et échanges en **français**.
+- Travail **par phases** (PROMPT.md §6). Fin de phase = build release + mesures + rapport (format §8) + commit git, puis **attendre le « go »**.
+- **Ne jamais se fier à la mémoire pour les API des crates** : vérifier version, maintenance et doc (crates.io / docs.rs / `cargo info`) avant d'ajouter une dépendance. Versions épinglées dans `Cargo.toml`, justifiées dans `DEPENDENCIES.md`.
+- Ne jamais déclarer une tâche terminée sans l'avoir compilée, lancée et testée. Dire explicitement ce qui n'a pas pu être testé (son réel, Linux...).
+- Exigence impossible ou trop chère en perf → le dire chiffres à l'appui et proposer une alternative.
+
+## Contraintes non négociables
+
+1. 100 % Rust : pas de WebView (pas de Tauri/Dioxus desktop/Electron), pas de HTML/CSS/JS, pas de GC. Bindings système (`windows`, `windows-sys`, WASAPI via `cpal`) OK.
+2. **Dépendance C/C++ = demander avant** (libopus, SQLite, skia...).
+3. Zéro réseau, zéro télémétrie.
+4. Windows 11 x64 d'abord ; doit aussi compiler et tourner sous Linux (Fedora).
+5. Logique (biblio, lecture, playlists, recherche) dans des crates **sans dépendance UI ni Windows** (Android plus tard).
+6. Fichiers de l'utilisateur sacrés : jamais déplacés, supprimés ni réécrits.
+7. Interdits : `tokio` / tout runtime async, crates tirant une WebView, gros frameworks tout-en-un.
+
+## Budgets de performance (build release, Windows 11, biblio 10k ; stress UI 100k)
+
+| Métrique | Cible | Plafond |
+|---|---|---|
+| RAM repos, fenêtre ouverte (working set privé) | ≤ 25 Mo | ≤ 40 Mo |
+| RAM en lecture | ≤ 35 Mo | ≤ 50 Mo |
+| RAM fenêtre réduite + lecture | ≤ 15 Mo | ≤ 25 Mo |
+| Démarrage à froid → fenêtre interactive | ≤ 150 ms | ≤ 300 ms |
+| Défilement 10k / 100k | 0 frame perdue à 400 Hz (2,5 ms) | 0 saccade à 144 Hz |
+| Latence entrée → frame | ≤ 1 frame | ≤ 2 frames |
+| CPU repos | 0 % | < 0,1 % |
+| CPU lecture, fenêtre réduite | < 0,5 % d'un cœur | < 1 % |
+| Recherche fuzzy 10k par frappe | < 5 ms | < 16 ms |
+| Scan initial SSD | ≥ 1000 fichiers/s | ≥ 500 fichiers/s |
+| Rescan incrémental 10k inchangés | < 500 ms | < 1 s |
+| Seek | < 30 ms | < 50 ms |
+| Binaire release | ≤ 10 Mo | ≤ 20 Mo |
+| Audio | zéro craquement, gapless si possible | — |
+
+Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans `PERF.md`.
+
+## Règles de code
+
+- Rust stable, dernière édition. `cargo fmt` + `cargo clippy --all-targets -- -D warnings` propres à chaque commit.
+- Pas de `unwrap()`/`expect()` en production (sauf invariant prouvé et commenté). Un fichier corrompu est ignoré et logué, jamais de crash.
+- `unsafe` interdit sauf nécessité absolue, avec `// SAFETY:`.
+- Callback audio : aucune allocation, aucun verrou, aucun appel système, aucun log.
+- Thread UI : jamais d'I/O, de décodage ni d'accès base. Redessin uniquement quand quelque chose change.
+- Aucune boucle de polling (`loop { sleep(..) }` interdit) : canaux bloquants, callbacks, timers si nécessaire.
+- `default-features = false` partout où c'est possible.
+
+## Environnement constaté (2026-11-21)
+
+- PC : i5-12600KF (10 cœurs / 16 threads), 32 Go, RX 6950 XT, écran principal 1920×1080 @ 400 Hz (un seul écran détecté par Windows au moment du constat).
+- Git 2.55 présent. **Rust, rustup et les MSVC Build Tools absents** au démarrage de la phase 0 (installation demandée à l'utilisateur).
+- Pas de WSL : la compilation Linux ne peut pas être vérifiée sur cette machine ; elle sera validée par l'utilisateur sur son portable Fedora **à la fin** (décision de l'utilisateur).
+- L'utilisateur m'autorise à installer moi-même les outils nécessaires (winget).
+
+## Fichiers audio réels de l'utilisateur (sources de test)
+
+- `C:\Users\quent\AppData\Roaming\eSound Music\tracks` : ~3 600 fichiers `.mp4` (13 Go), **lecture seule**, ne jamais rien y écrire.
+  - Constat : MP4 **fragmenté** (brand `dash`, `moof`/`sidx`), codec **AAC** (`mp4a`), **aucun tag** (noms = identifiants opaques), **76 fichiers de 0 octet** → bon cas de test « fichier corrompu ignoré sans crash ».
+- L'utilisateur accepte aussi des FLAC / MP3 / WAV de test générés.
+
+## Décisions prises (et pourquoi)
+
+- **Racine du workspace = ce dossier** (`C:\code\music app`) : il joue le rôle du dossier `onde/` de PROMPT.md §5.
+- **Spikes UI** dans `spikes/` (jetables, hors produit final) : ils servent uniquement à la mesure de la phase 0.
+- **Renderer GPU de Slint pour le spike = FemtoVG** (OpenGL, pur Rust) plutôt que Skia (C++, interdit sans accord).
+
+- Toolchain : **rustc 1.100.0** (stable, MSVC), édition 2024, VS Build Tools 2022 (17.14). Le PATH de la session ne contient pas toujours `~/.cargo/bin` : préfixer `export PATH="$USERPROFILE/.cargo/bin:$PATH"`.
+- ffmpeg 9.1 (winget `Gyan.FFmpeg`) installé **comme outil de dev** pour les fixtures audio, jamais lié à l'appli.
+- Membres du workspace listés **explicitement** dans `Cargo.toml` (`cargo new` réécrit la liste ; un glob sur `tools/*` casse à cause des scripts `.sh`).
+
+## Outillage
+
+- `check.ps1` : fmt + clippy `-D warnings` + tests (à lancer avant chaque commit).
+- `tools/build-spikes.sh` : builds release des spikes vers `target/spikes-bin/`.
+- `tools/run-bench-phase0*.sh` : campagnes de mesure. Résultats bruts versionnés dans `bench-results/*.jsonl`.
+- `onde-bench` : protocole stdout `READY` (première frame) / `FRAMES {json}`. Fenêtre surchargeable par `ONDE_SPIKE_SIZE=LxH`.
+- `gen-test-library sources|build` : bibliothèque de test déterministe dans `test-library/` (ignoré par git) + `manifest.tsv` (tags attendus).
+
+## Enseignements techniques (à ne pas redécouvrir)
+
+- **Slint 1.19** :
+  - Le renderer logiciel n'a pas de `set_rendering_notifier`. Pour chronométrer une frame, il faut un `CustomApplicationHandler` (feature `unstable-winit-030`, à épingler `=1.19.x`).
+  - Le code généré par `include_modules!` contient des `unwrap()` : l'isoler dans un `mod generated` avec `#[allow(clippy::unwrap_used, clippy::expect_used)]`.
+  - Le glisser-déposer depuis l'Explorateur n'arrive **pas** dans `DropArea` sous winit. Il faut passer par `on_winit_window_event` (`DroppedFile`), et toute la fenêtre devient la zone de dépôt.
+  - winit appelle `OleInitialize` sur le thread UI : **ne jamais initialiser COM en MTA sur le thread UI**, garder WASAPI/COM sur le thread audio.
+- **Mesure** :
+  - Le premier lancement d'un exe neuf est faussé par le scan de Defender (démarrage × 5-10, CPU parasite) : toujours jeter le premier lancement après un build.
+  - `GetProcessTimes` a une granularité de 15,6 ms : pour vérifier « CPU < 0,1 % », mesurer sur 30 s ou plus, ou passer à `QueryProcessCycleTime`.
+  - Avec le renderer logiciel, la présentation est un BitBlt GDI mis en file : appeler `GdiFlush` avant de chronométrer.
+- **Écosystème** : `bincode` est mort (3.0.0 = `compile_error!`), `jwalk` est archivé, `symphonia` 0.6 casse l'API de la 0.5, et `cpal` 0.18 ne démarre plus les flux tout seul (`play()`). Détails dans `DEPENDENCIES.md`.
+
+## État d'avancement
+
+- **Phase 0 — terminée, en attente d'arbitrage** :
+  - toolchain installée ; workspace, profils, documents, `check.ps1` en place ;
+  - générateur de bibliothèque (10k morceaux, 9 formats, 21 corrompus, 2,6 Go, 11,5 s) et outil de bench opérationnels ;
+  - 4 spikes UI mesurés (voir `PERF.md`). Recommandation : **Slint + renderer logiciel**, en attente de la décision de l'utilisateur.
+- Phase 1 (moteur audio CLI) : pas commencée.

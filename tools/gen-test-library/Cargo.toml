@@ -1,0 +1,17 @@
+[package]
+name = "gen-test-library"
+description = "Génère une bibliothèque de test (10k morceaux uniques, tags et pochettes variés)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lofty = { version = "=0.25.5" }
+hound = { version = "=3.5.1" }
+flacenc = { version = "=0.5.1", default-features = false }
+jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

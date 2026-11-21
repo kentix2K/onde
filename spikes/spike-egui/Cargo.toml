@@ -1,0 +1,16 @@
+[package]
+name = "spike-egui"
+description = "Spike UI phase 0 (témoin) : liste virtualisée en egui/eframe, backend glow (OpenGL)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# glow uniquement (pas de wgpu), polices par défaut (sinon aucun texte en 0.37), pas de persistance ni d'accesskit.
+eframe = { version = "=0.37.0", default-features = false, features = ["glow", "default_fonts"] }
+spike-common = { path = "../spike-common" }
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "onde-bench"
+description = "Mesure outillée : démarrage, working set privé, CPU, temps de frame (Windows)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "onde-bench"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",           # HANDLE, FILETIME
+    "Win32_System_ProcessStatus", # GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2
+    "Win32_System_Threading",     # GetProcessTimes
+] }
+
+[lints.rust]
+# Appels FFI Win32 (lecture des compteurs du processus mesuré), chacun justifié par SAFETY.
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
