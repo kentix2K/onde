@@ -27,6 +27,7 @@ onde-core = { version = "0.1.0", path = "../core" }
 onde-appdata = { version = "0.1.0", path = "../appdata" }
 onde-import = { version = "0.1.0", path = "../import" }
 onde-library = { version = "0.1.0", path = "../library" }
+onde-sync = { version = "0.1.0", path = "../sync" }
 slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit"] }
 
 # Sur PC (tests de l'interface en fenêtre de téléphone) : rendu logiciel + moteur audio d'onde.

@@ -43,4 +43,38 @@ impl MobilePaths {
     pub fn covers(&self) -> PathBuf {
         self.data_dir.join("covers")
     }
+
+    /// Musique reçue du PC (gérée par la synchronisation, invisible dans l'app Fichiers).
+    pub fn sync_dir(&self) -> PathBuf {
+        self.data_dir.join("music")
+    }
+
+    /// Association avec le PC (adresse, jeton, nom) et changements à lui envoyer.
+    pub fn sync_state(&self) -> PathBuf {
+        self.data_dir.join("sync.txt")
+    }
+
+    pub fn sync_pending(&self) -> PathBuf {
+        self.data_dir.join("sync-pending.txt")
+    }
+
+    /// Crée le dossier de musique synchronisée et l'exclut de la sauvegarde iCloud (la
+    /// musique est déjà sur le PC : inutile d'occuper des Go de stockage iCloud).
+    pub fn prepare_sync_dir(&self) {
+        let dir = self.sync_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        #[cfg(target_os = "ios")]
+        exclude_from_backup(&dir);
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn exclude_from_backup(dir: &std::path::Path) {
+    use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsExcludedFromBackupKey};
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&dir.to_string_lossy()));
+    let yes = NSNumber::numberWithBool(true);
+    // SAFETY : URL de fichier valide, clé statique de Foundation, valeur NSNumber.
+    unsafe {
+        let _ = url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey);
+    }
 }

@@ -70,6 +70,7 @@ export global Views {
     out property <int> favorites: 6;
     out property <int> recent: 7;
     out property <int> equalizer: 8;
+    out property <int> sync: 9;
 }
 
 component NavItem inherits Rectangle {
@@ -398,6 +399,13 @@ export component AppWindow inherits Window {
     in property <bool> shuffle;
     in property <int> repeat; // 0 : off, 1 : tout, 2 : un
 
+    // Synchronisation avec le téléphone
+    in property <string> sync-code;
+    in property <bool> sync-pairing;
+    in property <[string]> sync-devices;
+    in property <string> sync-address;
+    in property <string> sync-info;
+
     // Égaliseur
     in property <bool> eq-enabled;
     in property <[float]> eq-gains;
@@ -456,6 +464,9 @@ export component AppWindow inherits Window {
     callback rename-playlist(string);
     callback delete-playlist();
     callback play-all();
+    callback sync-pair();
+    callback sync-cancel-pair();
+    callback sync-forget(string);
 
     // Passe l'en-tête en mode « renommer » (champ prérempli et sélectionné).
     public function begin-rename(name: string) {
@@ -552,6 +563,7 @@ export component AppWindow inherits Window {
                         NavItem { text: "Favoris"; active: root.view == Views.favorites; clicked => { root.navigate(Views.favorites); } }
                         NavItem { text: "File d'attente"; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
                         NavItem { text: "Égaliseur"; active: root.view == Views.equalizer; clicked => { root.navigate(Views.equalizer); } }
+                        NavItem { text: "iPhone"; active: root.view == Views.sync; clicked => { root.navigate(Views.sync); } }
                         HorizontalLayout {
                             height: 36px;
                             padding-top: 8px;
@@ -881,6 +893,54 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    // -- Synchronisation avec le téléphone
+                    if root.view == Views.sync: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 14px;
+                        alignment: start;
+                        padding-top: 8px;
+                        Text {
+                            text: "L'app onde de ton iPhone se synchronise avec ce PC quand tu l'ouvres, si les deux sont sur le même Wi-Fi : musique (sans les doublons), noms, pochettes, playlists, favoris et écoutes. Rien ne passe par Internet.";
+                            color: Theme.text-dim;
+                            wrap: word-wrap;
+                        }
+                        if !root.sync-pairing: HorizontalLayout {
+                            alignment: start;
+                            PillButton { text: "Associer un iPhone"; primary: true; clicked => { root.sync-pair(); } }
+                        }
+                        if root.sync-pairing: Rectangle {
+                            height: 150px;
+                            border-radius: 12px;
+                            background: Theme.raised;
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 6px;
+                                Text { text: "Sur l'iPhone : onde → Synchro → Rechercher mon PC, puis entre ce code :"; color: Theme.text-dim; }
+                                Text { text: root.sync-code; font-size: 44px; font-weight: 800; letter-spacing: 8px; color: Theme.accent; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Text { text: "Valable 5 minutes."; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+                                    PillButton { text: "Annuler"; clicked => { root.sync-cancel-pair(); } }
+                                }
+                            }
+                        }
+                        if root.sync-address != "": Text { text: "Partage actif (port " + root.sync-address + "). Si Windows demande d'autoriser onde sur le réseau, accepte pour les réseaux privés."; color: Theme.text-faint; font-size: 12px; wrap: word-wrap; }
+                        Text { text: root.sync-devices.length > 0 ? "iPhone associés" : "Aucun iPhone associé pour l'instant."; color: Theme.text; font-weight: 600; }
+                        for d in root.sync-devices: Rectangle {
+                            height: 44px;
+                            border-radius: 8px;
+                            background: Theme.panel;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 8px;
+                                Text { horizontal-stretch: 1; text: d; color: Theme.text; vertical-alignment: center; }
+                                PillButton { y: (parent.height - self.height) / 2; text: "Oublier"; clicked => { root.sync-forget(d); } }
+                            }
+                        }
+                        if root.sync-info != "": Text { text: root.sync-info; color: Theme.text-dim; wrap: word-wrap; }
+                    }
+
                     // -- Vue « file d'attente », éditable
                     if root.view == Views.queue: ListView {
                         vertical-stretch: 1;
@@ -1003,7 +1063,7 @@ export component AppWindow inherits Window {
     }
 
     // Bibliothèque vide : invitation à ajouter de la musique.
-    if root.empty-library && !root.drop-hover: Rectangle {
+    if root.empty-library && !root.drop-hover && root.view != Views.sync && root.view != Views.equalizer: Rectangle {
         x: 210px;
         y: 80px;
         width: root.width - 210px;

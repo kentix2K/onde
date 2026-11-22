@@ -54,6 +54,11 @@ impl Overlay {
     pub fn hidden(&self) -> impl Iterator<Item = (&Path, &Path)> {
         self.hidden.iter().map(|(a, b)| (a.as_path(), b.as_path()))
     }
+    /// Ajoute les informations d'une autre source (en cas de doublon, l'autre l'emporte).
+    pub fn extend(&mut self, other: Overlay) {
+        self.by_path.extend(other.by_path);
+        self.hidden.extend(other.hidden);
+    }
     pub fn len(&self) -> usize {
         self.by_path.len()
     }

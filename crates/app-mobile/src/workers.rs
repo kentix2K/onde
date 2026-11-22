@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crossbeam_channel::{Receiver, Sender};
 use onde_import::external::External;
 use onde_library::{Library, ScanOptions, Searcher, TrackId, covers, scan, store};
+use onde_sync::manifest::Manifest;
 
 pub enum SearchMsg {
     SetLibrary(Arc<Library>),
@@ -49,7 +50,8 @@ pub fn spawn_search(
 }
 
 pub enum LibEvent {
-    Scanned(Arc<Library>, String, External),
+    /// Nouvel index, résumé, sources externes, dernière liste reçue du PC.
+    Scanned(Arc<Library>, String, External, Option<Manifest>),
     CoversReady,
 }
 
@@ -57,6 +59,7 @@ pub enum LibEvent {
 pub fn spawn_scan(
     previous: Arc<Library>,
     roots: Vec<PathBuf>,
+    sync_dir: PathBuf,
     db: PathBuf,
     cover_dir: PathBuf,
     events: impl Fn(LibEvent) + Send + Sync + 'static,
@@ -64,7 +67,15 @@ pub fn spawn_scan(
     let _ = std::thread::Builder::new()
         .name("onde-scan".into())
         .spawn(move || {
-            let (overlay, external) = onde_import::external::collect(&roots);
+            let (mut overlay, external) = onde_import::external::collect(&roots);
+            // Musique reçue du PC : titres, artistes, pochettes d'après la liste du PC.
+            let mut manifest = None;
+            if let Some((m, o)) = onde_sync::client::local_overlay(&sync_dir) {
+                overlay.get_or_insert_with(Default::default).extend(o);
+                manifest = Some(m);
+            }
+            let mut roots = roots;
+            roots.push(sync_dir);
             let opts = ScanOptions {
                 // Peu de threads : sur téléphone, finir un peu plus tard coûte moins que
                 // réveiller tous les cœurs.
@@ -82,7 +93,7 @@ pub fn spawn_scan(
                 summary.push_str(&format!(", {} doublons ignorés", st.hidden));
             }
             let lib = Arc::new(lib);
-            events(LibEvent::Scanned(lib.clone(), summary, external));
+            events(LibEvent::Scanned(lib.clone(), summary, external, manifest));
             let cs = covers::generate_all(&lib, &cover_dir, 1, None);
             if cs.generated > 0 {
                 events(LibEvent::CoversReady);

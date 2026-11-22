@@ -4186,6 +4186,7 @@ dependencies = [
  "onde-core",
  "onde-import",
  "onde-library",
+ "onde-sync",
  "rfd",
  "slint",
  "slint-build",
@@ -4278,8 +4279,17 @@ dependencies = [
  "onde-core",
  "onde-import",
  "onde-library",
+ "onde-sync",
  "slint",
  "slint-build",
+]
+
+[[package]]
+name = "onde-sync"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "onde-library",
 ]
 
 [[package]]

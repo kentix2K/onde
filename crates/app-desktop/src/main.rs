@@ -11,6 +11,7 @@ mod models;
 mod paths;
 mod platform;
 mod settings;
+mod sync_host;
 mod workers;
 
 use std::cell::RefCell;
@@ -141,6 +142,7 @@ fn wire_callbacks(ui: &AppWindow) {
                 6 => View::Favorites,
                 7 => View::Recent,
                 8 => View::Equalizer,
+                9 => View::Sync,
                 _ => View::Tracks,
             })
         })
@@ -188,6 +190,9 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_rename_playlist(|t| with_app(|a| a.rename_playlist(t.to_string())));
     ui.on_delete_playlist(|| with_app(|a| a.delete_playlist()));
     ui.on_play_all(|| with_app(|a| a.play_all()));
+    ui.on_sync_pair(|| with_app(|a| a.sync_pair()));
+    ui.on_sync_cancel_pair(|| with_app(|a| a.sync_cancel_pair()));
+    ui.on_sync_forget(|n| with_app(|a| a.sync_forget(&n)));
     ui.on_add_folder(|| {
         // Le dialogue système tourne sur son propre thread : l'UI ne bloque pas.
         let _ = std::thread::Builder::new()

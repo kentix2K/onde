@@ -48,6 +48,14 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 
 **Icônes** : tracés SVG de **Material Icons** (Google, licence Apache-2.0), intégrés dans `ui/app.slint` (`global Icons`).
 
+### Synchronisation (`crates/sync`)
+
+| Crate | Version | Pourquoi | Pur Rust ? |
+|---|---|---|---|
+| `getrandom` | 0.3.4 | Codes d'appairage et jetons secrets tirés par le générateur aléatoire du système (déjà présente dans l'arbre des dépendances) | Oui (appels système) |
+
+Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de runtime asynchrone, pas de TLS (voir CLAUDE.md).
+
 ### Application mobile (`crates/app-mobile`)
 
 | Crate | Version | Cible | Pourquoi | Pur Rust ? |

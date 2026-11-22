@@ -1,0 +1,473 @@
+//! Client de synchronisation (côté téléphone) : recherche du PC, appairage, synchronisation.
+//!
+//! Les fichiers reçus vont dans un dossier réservé à onde (`dir`) : `<clé>.<ext>` pour la
+//! musique, `covers/<clé>.jpg` pour les pochettes, `manifest.tsv` pour la dernière liste
+//! reçue (elle donne titres et artistes au scan). Seuls les fichiers de ce dossier qui
+//! ressemblent à ces noms sont supprimés : jamais autre chose.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{self, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use onde_library::{ExternalMeta, Overlay};
+
+use crate::manifest::Manifest;
+use crate::userdata::{PcState, PhoneChanges};
+use crate::wire::{read_header, read_payload, write_msg};
+use crate::{PROTOCOL, is_key};
+
+#[derive(Debug)]
+pub enum SyncError {
+    Io(io::Error),
+    /// Le PC a refusé (message du serveur).
+    Refused(String),
+    /// Le PC ne reconnaît plus ce téléphone : il faut refaire l'appairage.
+    NotPaired,
+    Cancelled,
+}
+
+impl std::fmt::Display for SyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SyncError::Io(e) => write!(f, "connexion au PC impossible : {e}"),
+            SyncError::Refused(m) => write!(f, "refusé par le PC : {m}"),
+            SyncError::NotPaired => write!(f, "ce téléphone n'est plus associé au PC"),
+            SyncError::Cancelled => write!(f, "synchronisation interrompue"),
+        }
+    }
+}
+
+impl From<io::Error> for SyncError {
+    fn from(e: io::Error) -> Self {
+        SyncError::Io(e)
+    }
+}
+
+/// Une connexion au serveur du PC.
+pub struct Conn {
+    reader: BufReader<TcpStream>,
+    writer: TcpStream,
+}
+
+impl Conn {
+    pub fn connect(addr: SocketAddr, timeout: Duration) -> io::Result<Conn> {
+        let s = TcpStream::connect_timeout(&addr, timeout)?;
+        s.set_read_timeout(Some(Duration::from_secs(30)))?;
+        s.set_write_timeout(Some(Duration::from_secs(30)))?;
+        let _ = s.set_nodelay(true);
+        Ok(Conn {
+            reader: BufReader::with_capacity(256 * 1024, s.try_clone()?),
+            writer: s,
+        })
+    }
+
+    /// Envoie une requête ; attend `OK` (données) ou `ERR` (message).
+    fn request(&mut self, verb: &str, payload: &[u8]) -> Result<Vec<u8>, SyncError> {
+        write_msg(&mut self.writer, verb, payload)?;
+        let (status, len) = read_header(&mut self.reader)?;
+        let data = read_payload(&mut self.reader, len)?;
+        match status.as_str() {
+            "OK" => Ok(data),
+            _ => Err(SyncError::Refused(
+                String::from_utf8_lossy(&data).into_owned(),
+            )),
+        }
+    }
+
+    /// `HELLO` : renvoie (nom du PC, ce téléphone est-il reconnu ?).
+    pub fn hello(&mut self, token: &str, device: &str) -> Result<(String, bool), SyncError> {
+        let reply = self.request(
+            "HELLO",
+            format!("{PROTOCOL}\n{token}\n{device}\n").as_bytes(),
+        )?;
+        let text = String::from_utf8_lossy(&reply);
+        let mut l = text.lines();
+        if l.next() != Some(PROTOCOL) {
+            return Err(SyncError::Refused("version du protocole différente".into()));
+        }
+        let name = l.next().unwrap_or("PC").to_string();
+        Ok((name, l.next() == Some("1")))
+    }
+
+    /// Appairage avec le code affiché par le PC ; renvoie le jeton à conserver.
+    pub fn pair(&mut self, code: &str, device: &str) -> Result<String, SyncError> {
+        let reply = self.request("PAIR", format!("{code}\n{device}\n").as_bytes())?;
+        let token = String::from_utf8_lossy(&reply).trim().to_string();
+        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(SyncError::Refused("réponse inattendue".into()));
+        }
+        Ok(token)
+    }
+
+    pub fn manifest(&mut self) -> Result<Manifest, SyncError> {
+        let data = self.request("MANIFEST", b"")?;
+        Manifest::from_text(&String::from_utf8_lossy(&data))
+            .ok_or_else(|| SyncError::Refused("liste illisible".into()))
+    }
+
+    /// Télécharge la suite d'un fichier (à partir de `offset`) dans `out`.
+    fn file(
+        &mut self,
+        key: &str,
+        offset: u64,
+        out: &mut impl Write,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(u64),
+    ) -> Result<u64, SyncError> {
+        write_msg(
+            &mut self.writer,
+            "FILE",
+            format!("{key}\n{offset}\n").as_bytes(),
+        )?;
+        let (status, len) = read_header(&mut self.reader)?;
+        if status != "OK" {
+            let msg = read_payload(&mut self.reader, len)?;
+            return Err(SyncError::Refused(
+                String::from_utf8_lossy(&msg).into_owned(),
+            ));
+        }
+        let mut left = len;
+        let mut buf = vec![0u8; 256 * 1024];
+        while left > 0 {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(SyncError::Cancelled);
+            }
+            let want = left.min(buf.len() as u64) as usize;
+            let n = self.reader.read(&mut buf[..want])?;
+            if n == 0 {
+                return Err(SyncError::Io(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "transfert coupé",
+                )));
+            }
+            out.write_all(&buf[..n])?;
+            left -= n as u64;
+            progress(n as u64);
+        }
+        Ok(len)
+    }
+
+    fn cover(&mut self, key: &str) -> Result<Vec<u8>, SyncError> {
+        self.request("COVER", format!("{key}\n").as_bytes())
+    }
+
+    pub fn userdata(&mut self, changes: &PhoneChanges) -> Result<PcState, SyncError> {
+        let data = self.request("USERDATA", changes.to_text().as_bytes())?;
+        Ok(PcState::from_text(&String::from_utf8_lossy(&data)))
+    }
+
+    pub fn bye(&mut self) {
+        let _ = self.request("BYE", b"");
+    }
+}
+
+/// Un PC trouvé sur le réseau.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub addr: SocketAddr,
+    pub name: String,
+}
+
+/// Adresse IPv4 locale de l'interface qui sert au réseau local (aucun paquet n'est envoyé :
+/// `connect` sur UDP ne fait que choisir la route).
+pub fn local_ipv4() -> Option<Ipv4Addr> {
+    let s = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    s.connect(("192.168.0.1", 9)).ok()?;
+    match s.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+/// Cherche les PC qui font tourner onde : d'abord les adresses connues (`hints`), puis tout
+/// le sous-réseau local (/24), en parallèle (environ 1 s).
+pub fn discover(port: u16, hints: &[IpAddr]) -> Vec<Found> {
+    let mut candidates: Vec<IpAddr> = hints.to_vec();
+    if let Some(ip) = local_ipv4() {
+        let [a, b, c, _] = ip.octets();
+        candidates.extend((1..=254).map(|d| IpAddr::V4(Ipv4Addr::new(a, b, c, d))));
+    }
+    candidates.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let mut seen = HashSet::new();
+    candidates.retain(|ip| seen.insert(*ip));
+
+    let found = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        // 4 adresses par thread : ~64 threads, environ 1 s pour tout le sous-réseau.
+        for chunk in candidates.chunks(4) {
+            let found = &found;
+            s.spawn(move || {
+                for &ip in chunk {
+                    let addr = SocketAddr::new(ip, port);
+                    if let Ok(mut c) = Conn::connect(addr, Duration::from_millis(300)) {
+                        let _ = c.writer.set_read_timeout(Some(Duration::from_secs(2)));
+                        if let Ok((name, _)) = c.hello("", "") {
+                            c.bye();
+                            if let Ok(mut f) = found.lock() {
+                                f.push(Found { addr, name });
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut out = found.into_inner().unwrap_or_default();
+    // Un même PC vu par 127.0.0.1 et par son adresse : on garde l'adresse réseau.
+    out.sort_by_key(|f| f.addr.ip().is_loopback());
+    let mut names = HashSet::new();
+    out.retain(|f| names.insert(f.name.clone()));
+    out
+}
+
+/// Avancement d'une synchronisation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Progress {
+    Connecting,
+    Comparing,
+    Downloading {
+        file: usize,
+        files: usize,
+        bytes: u64,
+        total_bytes: u64,
+    },
+    Covers,
+    Finishing,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Outcome {
+    pub pc_name: String,
+    pub manifest: Manifest,
+    pub pc: PcState,
+    pub tracks: usize,
+    pub downloaded: usize,
+    pub removed: usize,
+    pub bytes: u64,
+}
+
+const MANIFEST_FILE: &str = "manifest.tsv";
+
+fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Nom d'un fichier géré par la synchronisation (`<clé>.<ext>` ou `<clé>.<ext>.part`) ?
+fn is_managed(name: &str) -> Option<&str> {
+    let key = name.split('.').next()?;
+    is_key(key).then_some(key)
+}
+
+/// Synchronise le dossier `dir` avec le PC `addr`.
+pub fn sync(
+    addr: SocketAddr,
+    token: &str,
+    device: &str,
+    dir: &Path,
+    changes: &PhoneChanges,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<Outcome, SyncError> {
+    progress(Progress::Connecting);
+    let mut c = Conn::connect(addr, Duration::from_secs(3))?;
+    let (pc_name, authorized) = c.hello(token, device)?;
+    if !authorized {
+        return Err(SyncError::NotPaired);
+    }
+    progress(Progress::Comparing);
+    let manifest = c.manifest()?;
+    let covers_dir = dir.join("covers");
+    std::fs::create_dir_all(&covers_dir)?;
+    let previous: HashMap<String, (u64, i64)> = std::fs::read_to_string(dir.join(MANIFEST_FILE))
+        .ok()
+        .and_then(|t| Manifest::from_text(&t))
+        .map(|m| {
+            m.entries
+                .into_iter()
+                .map(|e| (e.key, (e.size, e.mtime_ns)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Fichiers déjà présents (taille), et ce qui doit être (re)téléchargé.
+    let mut present: HashMap<String, u64> = HashMap::new();
+    for e in std::fs::read_dir(dir)?.flatten() {
+        if let (Some(name), Ok(meta)) = (e.file_name().to_str().map(str::to_string), e.metadata())
+            && meta.is_file()
+        {
+            present.insert(name, meta.len());
+        }
+    }
+    let todo: Vec<&crate::manifest::Entry> = manifest
+        .entries
+        .iter()
+        .filter(|e| {
+            let done = present.get(&e.file_name()) == Some(&e.size);
+            // Même taille mais fichier modifié sur le PC (tags réécrits...) : on le reprend.
+            let unchanged = previous
+                .get(&e.key)
+                .is_none_or(|p| *p == (e.size, e.mtime_ns));
+            !(done && unchanged)
+        })
+        .collect();
+    let total_bytes: u64 = todo.iter().map(|e| e.size).sum();
+    let mut bytes = 0u64;
+    let files = todo.len();
+    for (i, e) in todo.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SyncError::Cancelled);
+        }
+        let final_path = dir.join(e.file_name());
+        let part_path = dir.join(format!("{}.part", e.file_name()));
+        let changed = previous
+            .get(&e.key)
+            .is_some_and(|p| *p != (e.size, e.mtime_ns));
+        if changed {
+            let _ = std::fs::remove_file(&final_path);
+            let _ = std::fs::remove_file(&part_path);
+        }
+        // Reprise : on repart de la taille déjà reçue.
+        let offset = std::fs::metadata(&part_path)
+            .map_or(0, |m| m.len())
+            .min(e.size);
+        let mut out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&part_path)?;
+        bytes += offset;
+        progress(Progress::Downloading {
+            file: i + 1,
+            files,
+            bytes,
+            total_bytes,
+        });
+        let mut last_report = bytes;
+        c.file(&e.key, offset, &mut out, cancel, |n| {
+            bytes += n;
+            if bytes - last_report > 1024 * 1024 {
+                last_report = bytes;
+                progress(Progress::Downloading {
+                    file: i + 1,
+                    files,
+                    bytes,
+                    total_bytes,
+                });
+            }
+        })?;
+        out.flush()?;
+        drop(out);
+        if std::fs::metadata(&part_path).map_or(0, |m| m.len()) == e.size {
+            std::fs::rename(&part_path, &final_path)?;
+        } else {
+            // Taille inattendue (fichier changé sur le PC) : on recommencera la prochaine fois.
+            let _ = std::fs::remove_file(&part_path);
+        }
+    }
+
+    // Pochettes manquantes.
+    progress(Progress::Covers);
+    let wanted_covers: HashSet<&str> = manifest
+        .entries
+        .iter()
+        .map(|e| e.cover.as_str())
+        .filter(|k| !k.is_empty())
+        .collect();
+    for k in &wanted_covers {
+        let p = covers_dir.join(format!("{k}.jpg"));
+        if !p.exists()
+            && let Ok(bytes) = c.cover(k)
+        {
+            write_atomic(&p, &bytes)?;
+        }
+    }
+
+    // Miroir : ce que le PC n'a plus est supprimé (seulement nos propres fichiers).
+    progress(Progress::Finishing);
+    let wanted: HashSet<String> = manifest.entries.iter().map(|e| e.file_name()).collect();
+    let mut removed = 0;
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let Some(name) = e.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if e.path().is_file()
+            && is_managed(&name).is_some()
+            && !wanted.contains(&name)
+            && !name.ends_with(".part")
+        {
+            if std::fs::remove_file(e.path()).is_ok() {
+                removed += 1;
+            }
+        } else if name.ends_with(".part")
+            && is_managed(&name).is_some()
+            && !wanted.contains(name.trim_end_matches(".part"))
+        {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    for e in std::fs::read_dir(&covers_dir)?.flatten() {
+        if let Some(name) = e.file_name().to_str()
+            && let Some(key) = name.strip_suffix(".jpg")
+            && is_key(key)
+            && !wanted_covers.contains(key)
+        {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+
+    let pc = c.userdata(changes)?;
+    write_atomic(&dir.join(MANIFEST_FILE), manifest.to_text().as_bytes())?;
+    c.bye();
+    Ok(Outcome {
+        pc_name,
+        pc,
+        manifest: manifest.clone(),
+        tracks: manifest.entries.len(),
+        downloaded: files,
+        removed,
+        bytes,
+    })
+}
+
+/// Métadonnées des fichiers synchronisés (pour le scan), d'après la dernière liste reçue.
+pub fn local_overlay(dir: &Path) -> Option<(Manifest, Overlay)> {
+    let manifest = Manifest::from_text(&std::fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?)?;
+    let mut o = Overlay::new();
+    for e in &manifest.entries {
+        let cover = (!e.cover.is_empty())
+            .then(|| dir.join("covers").join(format!("{}.jpg", e.cover)))
+            .filter(|p| p.exists());
+        o.insert(
+            dir.join(e.file_name()),
+            ExternalMeta {
+                title: e.title.clone(),
+                artist: e.artist.clone(),
+                album: e.album.clone(),
+                album_artist: e.album_artist.clone(),
+                track_no: e.track_no,
+                year: e.year,
+                cover,
+            },
+        );
+    }
+    Some((manifest, o))
+}
+
+/// Chemin local d'un morceau synchronisé (pour traduire favoris et playlists).
+pub fn local_path(dir: &Path, manifest: &Manifest, key: &str) -> Option<PathBuf> {
+    manifest
+        .entries
+        .iter()
+        .find(|e| e.key == key)
+        .map(|e| dir.join(e.file_name()))
+}
+
+/// Clé d'un fichier synchronisé à partir de son chemin local.
+pub fn key_of_local(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    is_managed(name).map(str::to_string)
+}

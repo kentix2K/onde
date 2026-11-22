@@ -24,6 +24,7 @@ onde-audio = { version = "0.1.0", path = "../audio" }
 onde-core = { version = "0.1.0", path = "../core" }
 onde-import = { version = "0.1.0", path = "../import" }
 onde-library = { version = "0.1.0", path = "../library" }
+onde-sync = { version = "0.1.0", path = "../sync" }
 rfd = "=0.18.0"
 slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
 

@@ -88,6 +88,9 @@
 			<string>AppIcon</string>
 		</dict>
 	</dict>
+	<!-- Synchronisation avec le PC sur le Wi-Fi de la maison (iOS demande l'autorisation). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>onde se connecte à ton PC sur le Wi-Fi de la maison pour copier ta musique, tes playlists et tes favoris.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>

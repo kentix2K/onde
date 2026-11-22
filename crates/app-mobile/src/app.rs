@@ -21,8 +21,13 @@ use crate::covers_ui::{CoverUi, Loaded};
 use crate::generated::{MobileWindow, PlaylistItem};
 use crate::models::{AlbumGridModel, TracksModel, fmt_duration, or_unknown};
 use crate::paths::MobilePaths;
+use crate::phone_sync::{SyncMsg, SyncState, spawn_discover, spawn_pair, spawn_sync};
 use crate::playback::{NowPlaying, Playback, PlaybackEvent, Remote};
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
+use onde_sync::manifest::Manifest;
+use onde_sync::userdata::PhoneChanges;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -30,6 +35,7 @@ pub enum Tab {
     Albums,
     Playlists,
     Favorites,
+    Sync,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +69,18 @@ pub struct App {
     foreground: bool,
     player_open: bool,
     scanning: bool,
+    sync_state: SyncState,
+    pending: PhoneChanges,
+    syncing: bool,
+    sync_cancel: Arc<AtomicBool>,
+    sync_found: Vec<onde_sync::client::Found>,
+    sync_found_model: Rc<VecModel<SharedString>>,
+    sync_status: String,
+    /// Dernière liste reçue du PC (clé ↔ fichier local).
+    manifest: Option<Manifest>,
+    auto_synced: bool,
+    counting: Option<(TrackId, Duration, Option<Instant>)>,
+    count_timer: slint::Timer,
 }
 
 thread_local! {
@@ -99,6 +117,12 @@ fn seed() -> u64 {
         .map_or(42, |d| d.as_nanos() as u64)
 }
 
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n > 1 { many } else { one })
 }
@@ -120,6 +144,13 @@ impl App {
         ui.set_playlists(ModelRc::from(playlists_model.clone()));
         let user = UserData::load(&paths.data_dir);
         let playback = Playback::new(on_playback_event, on_remote);
+        paths.prepare_sync_dir();
+        let sync_state = SyncState::load(&paths.sync_state());
+        let pending = std::fs::read_to_string(paths.sync_pending())
+            .map(|t| PhoneChanges::from_text(&t))
+            .unwrap_or_default();
+        let sync_found_model = Rc::new(VecModel::default());
+        ui.set_sync_found(ModelRc::from(sync_found_model.clone()));
         App {
             ui: ui.as_weak(),
             lib,
@@ -145,6 +176,17 @@ impl App {
             foreground: true,
             player_open: false,
             scanning: false,
+            sync_state,
+            pending,
+            syncing: false,
+            sync_cancel: Arc::new(AtomicBool::new(false)),
+            sync_found: Vec::new(),
+            sync_found_model,
+            sync_status: String::new(),
+            manifest: None,
+            auto_synced: false,
+            counting: None,
+            count_timer: slint::Timer::default(),
         }
     }
 
@@ -197,6 +239,7 @@ impl App {
         spawn_scan(
             self.lib.clone(),
             vec![self.paths.music_dir.clone()],
+            self.paths.sync_dir(),
             self.paths.library(),
             self.paths.covers(),
             |ev| post(move |a| a.lib_event(ev)),
@@ -205,8 +248,9 @@ impl App {
 
     fn lib_event(&mut self, ev: LibEvent) {
         match ev {
-            LibEvent::Scanned(lib, summary, external) => {
+            LibEvent::Scanned(lib, summary, external, manifest) => {
                 self.scanning = false;
+                self.manifest = manifest;
                 self.aliases = external.aliases.into_iter().collect();
                 self.set_library(lib);
                 self.set_status(summary);
@@ -220,6 +264,12 @@ impl App {
                     onde_appdata::persist::save(flag, b"1\n".to_vec());
                     self.refresh_playlists_model();
                 }
+                // À l'ouverture de l'app : synchronisation automatique avec le PC.
+                if !self.auto_synced {
+                    self.auto_synced = true;
+                    self.start_sync();
+                }
+                self.sync_refresh_ui();
             }
             LibEvent::CoversReady => {
                 self.covers.borrow_mut().forget_missing();
@@ -261,6 +311,7 @@ impl App {
             1 => Tab::Albums,
             2 => Tab::Playlists,
             3 => Tab::Favorites,
+            4 => Tab::Sync,
             _ => Tab::Tracks,
         };
         self.detail = None;
@@ -350,6 +401,7 @@ impl App {
                     plural(self.user.playlists.all().len(), "playlist", "playlists"),
                     None,
                 ),
+                (None, Tab::Sync) => ("Synchro".into(), String::new(), None),
                 (None, Tab::Favorites) => {
                     let ids: Vec<TrackId> = self
                         .user
@@ -372,6 +424,7 @@ impl App {
             Tab::Albums => 1,
             Tab::Playlists => 2,
             Tab::Favorites => 3,
+            Tab::Sync => 4,
         });
         ui.set_detail(self.detail.is_some());
         ui.set_list_title(title);
@@ -441,6 +494,7 @@ impl App {
         }
         self.now = Some(cur);
         self.playing = true;
+        self.start_counting(cur);
         self.refresh_now_playing();
     }
 
@@ -469,6 +523,9 @@ impl App {
                 }
                 self.queue.advance();
                 self.now = self.queue.current().copied();
+                if let Some(id) = self.now {
+                    self.start_counting(id);
+                }
                 self.sync_next();
                 self.refresh_now_playing();
             }
@@ -481,6 +538,10 @@ impl App {
                 if fg {
                     self.resync_playing();
                     self.refresh_now_playing();
+                    // Retour dans l'app : synchronisation si la dernière date de plus d'une minute.
+                    if self.sync_state.last + 60 < now_secs() {
+                        self.start_sync();
+                    }
                 } else {
                     // Arrière-plan : on libère les images, aucun timer ne reste actif.
                     self.covers.borrow_mut().clear();
@@ -534,6 +595,11 @@ impl App {
                 p.pause();
             }
         }
+        if self.playing {
+            self.resume_counting();
+        } else {
+            self.pause_counting();
+        }
         self.refresh_play_state();
     }
 
@@ -585,6 +651,265 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------------ synchronisation
+
+    /// Clé (côté PC) d'un morceau reçu par synchronisation.
+    fn sync_key(&self, id: TrackId) -> Option<String> {
+        let path = self.lib.path(id)?;
+        if !path.starts_with(self.paths.sync_dir()) {
+            return None;
+        }
+        onde_sync::client::key_of_local(&path)
+    }
+
+    fn save_pending(&self) {
+        onde_appdata::persist::save(
+            self.paths.sync_pending(),
+            self.pending.to_text().into_bytes(),
+        );
+    }
+
+    fn save_favorites(&self) {
+        let text = userdata::to_m3u8("Favoris", self.user.favorites.items(), |_| None);
+        onde_appdata::persist::save(
+            userdata::favorites_file(&self.paths.data_dir),
+            text.into_bytes(),
+        );
+    }
+
+    pub fn start_sync(&mut self) {
+        if self.syncing || !self.sync_state.paired() {
+            return;
+        }
+        self.syncing = true;
+        self.sync_cancel.store(false, Ordering::Relaxed);
+        self.sync_status = "Connexion au PC…".into();
+        spawn_sync(
+            self.sync_state.clone(),
+            self.paths.sync_dir(),
+            self.pending.clone(),
+            self.sync_cancel.clone(),
+        );
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_search(&mut self) {
+        self.sync_status = "Recherche de ton PC sur le Wi-Fi…".into();
+        if let Some(ui) = self.ui() {
+            ui.set_sync_searching(true);
+            ui.set_sync_chosen(-1);
+        }
+        spawn_discover(self.sync_state.addr);
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_pair(&mut self, chosen: i32, code: String) {
+        let Some(f) = usize::try_from(chosen)
+            .ok()
+            .and_then(|i| self.sync_found.get(i))
+        else {
+            return;
+        };
+        self.sync_status = "Association…".into();
+        spawn_pair(f.addr, code);
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_forget(&mut self) {
+        self.sync_state = SyncState::default();
+        onde_appdata::persist::save(
+            self.paths.sync_state(),
+            self.sync_state.to_text().into_bytes(),
+        );
+        self.sync_status =
+            "Association supprimée. La musique déjà reçue reste sur le téléphone.".into();
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_msg(&mut self, m: SyncMsg) {
+        match m {
+            SyncMsg::Progress(text, f) => {
+                self.sync_status = text;
+                if let Some(ui) = self.ui() {
+                    ui.set_sync_progress(f);
+                }
+            }
+            SyncMsg::Found(found) => {
+                self.sync_status = if found.is_empty() {
+                    "Aucun PC trouvé. Vérifie qu'onde est ouvert sur le PC, que les deux sont sur le même Wi-Fi, et que l'accès au réseau local est autorisé (Réglages → onde).".into()
+                } else {
+                    "Choisis ton PC puis entre le code affiché par onde PC.".into()
+                };
+                self.sync_found_model.set_vec(
+                    found
+                        .iter()
+                        .map(|f| SharedString::from(f.name.as_str()))
+                        .collect::<Vec<_>>(),
+                );
+                self.sync_found = found;
+                if let Some(ui) = self.ui() {
+                    ui.set_sync_searching(false);
+                }
+            }
+            SyncMsg::Paired(Ok((addr, token, name))) => {
+                self.sync_state = SyncState {
+                    addr: Some(addr),
+                    token,
+                    pc_name: name,
+                    last: 0,
+                };
+                onde_appdata::persist::save(
+                    self.paths.sync_state(),
+                    self.sync_state.to_text().into_bytes(),
+                );
+                if let Some(ui) = self.ui() {
+                    ui.set_sync_code(SharedString::new());
+                }
+                self.start_sync();
+            }
+            SyncMsg::Paired(Err(e)) => self.sync_status = format!("Association impossible : {e}"),
+            SyncMsg::NotPaired => {
+                self.syncing = false;
+                self.sync_state.token.clear();
+                onde_appdata::persist::save(
+                    self.paths.sync_state(),
+                    self.sync_state.to_text().into_bytes(),
+                );
+                self.sync_status =
+                    "Le PC ne reconnaît plus ce téléphone : associe-le à nouveau.".into();
+            }
+            SyncMsg::Done(Err(e)) => {
+                self.syncing = false;
+                self.sync_status = format!("Pas de synchronisation : {e}");
+            }
+            SyncMsg::Done(Ok((o, addr))) => {
+                self.syncing = false;
+                self.apply_pc_state(&o);
+                self.pending = PhoneChanges::default();
+                self.save_pending();
+                self.sync_state.addr = Some(addr);
+                self.sync_state.pc_name = o.pc_name.clone();
+                self.sync_state.last = now_secs();
+                onde_appdata::persist::save(
+                    self.paths.sync_state(),
+                    self.sync_state.to_text().into_bytes(),
+                );
+                self.sync_status = if o.downloaded + o.removed == 0 {
+                    format!("À jour : {} morceaux.", o.tracks)
+                } else {
+                    format!(
+                        "Synchronisé : {} morceaux ({} reçus, {} retirés).",
+                        o.tracks, o.downloaded, o.removed
+                    )
+                };
+                self.manifest = Some(o.manifest);
+                // Nouveaux fichiers : on met l'index à jour (scan incrémental).
+                self.start_scan();
+            }
+        }
+        self.sync_refresh_ui();
+    }
+
+    /// Le PC est la référence : ses favoris et ses playlists remplacent ceux du téléphone
+    /// (les favoris de fichiers copiés à la main sur le téléphone sont gardés).
+    fn apply_pc_state(&mut self, o: &onde_sync::client::Outcome) {
+        let dir = self.paths.sync_dir();
+        let local = |k: &String| {
+            onde_sync::client::local_path(&dir, &o.manifest, k)
+                .map(|p| p.to_string_lossy().into_owned())
+        };
+        let sync_prefix = dir.to_string_lossy().into_owned();
+        let mut favs: Vec<String> = self
+            .user
+            .favorites
+            .items()
+            .iter()
+            .filter(|p| !p.starts_with(&sync_prefix))
+            .cloned()
+            .collect();
+        favs.extend(o.pc.favorites.iter().filter_map(local));
+        self.user.favorites = onde_core::Favorites::from_vec(favs);
+        self.save_favorites();
+        // Playlists : miroir de celles du PC.
+        for p in self.user.playlists.all() {
+            onde_appdata::persist::remove(userdata::playlist_file(&self.paths.data_dir, p.id));
+        }
+        let lists: Vec<onde_core::Playlist> =
+            o.pc.playlists
+                .iter()
+                .map(|(id, name, keys)| onde_core::Playlist {
+                    id: *id,
+                    name: name.clone(),
+                    items: keys.iter().filter_map(local).collect(),
+                })
+                .collect();
+        self.user.playlists = onde_core::Playlists::from_vec(lists);
+        let ids: Vec<u64> = self.user.playlists.all().iter().map(|p| p.id).collect();
+        for id in ids {
+            self.save_playlist(id);
+        }
+        self.refresh_playlists_model();
+    }
+
+    fn sync_refresh_ui(&self) {
+        let Some(ui) = self.ui() else { return };
+        ui.set_sync_paired(self.sync_state.paired());
+        ui.set_sync_pc(self.sync_state.pc_name.as_str().into());
+        ui.set_sync_busy(self.syncing);
+        let mut status = self.sync_status.clone();
+        if status.is_empty() && self.sync_state.paired() && self.sync_state.last > 0 {
+            let ago = now_secs().saturating_sub(self.sync_state.last) / 60;
+            status = format!("Dernière synchronisation il y a {ago} min.");
+        }
+        ui.set_sync_status(status.into());
+    }
+
+    // ------------------------------------------------------------------ écoutes
+
+    /// Une écoute compte après min(30 s, moitié du morceau) ; elle est envoyée au PC à la
+    /// prochaine synchronisation. Un seul réveil par morceau (timer à un coup).
+    fn start_counting(&mut self, id: TrackId) {
+        let dur = Duration::from_millis(u64::from(self.lib.track(id).map_or(0, |t| t.duration_ms)));
+        let threshold = (dur / 2)
+            .min(Duration::from_secs(30))
+            .max(Duration::from_secs(1));
+        self.counting = Some((id, threshold, None));
+        if self.playing {
+            self.resume_counting();
+        }
+    }
+
+    fn pause_counting(&mut self) {
+        if let Some((_, remaining, since)) = self.counting.as_mut()
+            && let Some(s) = since.take()
+        {
+            *remaining = remaining.saturating_sub(s.elapsed());
+            self.count_timer.stop();
+        }
+    }
+
+    fn resume_counting(&mut self) {
+        if let Some((_, remaining, since)) = self.counting.as_mut()
+            && since.is_none()
+        {
+            *since = Some(Instant::now());
+            self.count_timer
+                .start(slint::TimerMode::SingleShot, *remaining, || {
+                    with_app(|a| a.count_play())
+                });
+        }
+    }
+
+    fn count_play(&mut self) {
+        let Some((id, _, _)) = self.counting.take() else {
+            return;
+        };
+        if let Some(key) = self.sync_key(id) {
+            self.pending.play(&key, now_secs());
+            self.save_pending();
+        }
+    }
+
     // ------------------------------------------------------------------ favoris
 
     fn set_favorite(&mut self, id: TrackId, on: bool) {
@@ -599,11 +924,12 @@ impl App {
         if let Some(v) = self.fav.borrow_mut().get_mut(id as usize) {
             *v = on;
         }
-        let text = userdata::to_m3u8("Favoris", self.user.favorites.items(), |_| None);
-        onde_appdata::persist::save(
-            userdata::favorites_file(&self.paths.data_dir),
-            text.into_bytes(),
-        );
+        // Morceau reçu du PC : le changement lui sera envoyé à la prochaine synchronisation.
+        if let Some(key) = self.sync_key(id) {
+            self.pending.favorite(&key, on);
+            self.save_pending();
+        }
+        self.save_favorites();
         self.tracks.refresh_ids(&[id]);
         if self.tab == Tab::Favorites && self.detail.is_none() {
             self.refresh_list();

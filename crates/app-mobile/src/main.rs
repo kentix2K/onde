@@ -5,6 +5,7 @@ mod app;
 mod covers_ui;
 mod models;
 mod paths;
+mod phone_sync;
 mod playback;
 mod workers;
 
@@ -67,6 +68,10 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_play_all(|| with_app(|a| a.play_all()));
     ui.on_player_opened(|open| with_app(|a| a.player_opened(open)));
     ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
+    ui.on_sync_now(|| with_app(|a| a.start_sync()));
+    ui.on_sync_search(|| with_app(|a| a.sync_search()));
+    ui.on_sync_pair(|i, code| with_app(|a| a.sync_pair(i, code.to_string())));
+    ui.on_sync_forget(|| with_app(|a| a.sync_forget()));
 
     let r = ui.run();
     app::APP.with(|a| *a.borrow_mut() = None);

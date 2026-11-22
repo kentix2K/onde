@@ -48,6 +48,7 @@ export global Tabs {
     out property <int> albums: 1;
     out property <int> playlists: 2;
     out property <int> favorites: 3;
+    out property <int> sync: 4;
 }
 
 // Tracés Material Icons (Google, Apache-2.0), boîte de 24 × 24.
@@ -66,6 +67,8 @@ export global Icons {
     out property <string> favorite-border: "M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z";
     out property <string> back: "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z";
     out property <string> down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
+    out property <string> sync: "M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z";
+    out property <string> computer: "M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z";
 }
 
 // Bouton icône circulaire (zone tactile d'au moins 44 points, recommandation d'Apple).
@@ -186,6 +189,17 @@ export component MobileWindow inherits Window {
     in property <int> repeat;
     in-out property <bool> player-open;
 
+    // Synchronisation avec le PC
+    in property <bool> sync-paired;
+    in property <string> sync-pc;
+    in property <string> sync-status;
+    in property <bool> sync-busy;
+    in property <float> sync-progress;
+    in property <bool> sync-searching;
+    in property <[string]> sync-found;
+    in-out property <int> sync-chosen: -1;
+    in-out property <string> sync-code;
+
     // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
     property <length> safe-top: max(self.safe-area-insets.top, 12px);
     property <length> safe-bottom: self.safe-area-insets.bottom;
@@ -210,6 +224,10 @@ export component MobileWindow inherits Window {
     callback play-all();
     callback player-opened(bool);
     callback layout-changed();
+    callback sync-now();
+    callback sync-search();
+    callback sync-pair(int, string);
+    callback sync-forget();
 
     changed content-width => { root.layout-changed(); }
     changed player-open => { root.player-opened(root.player-open); }
@@ -235,7 +253,7 @@ export component MobileWindow inherits Window {
                 Text { text: root.list-title; font-size: root.detail ? 20px : 28px; font-weight: 800; color: Theme.text; overflow: elide; }
                 if root.list-subtitle != "": Text { text: root.list-subtitle; font-size: 12px; color: Theme.text-faint; overflow: elide; }
             }
-            if root.tab != Tabs.albums || root.detail: Rectangle {
+            if (root.tab != Tabs.albums && root.tab != Tabs.sync) || root.detail: Rectangle {
                 width: 74px;
                 height: 34px;
                 y: (parent.height - self.height) / 2;
@@ -351,10 +369,101 @@ export component MobileWindow inherits Window {
                 }
             }
 
-            if root.empty-library: Text {
+            // Synchronisation avec le PC
+            if root.tab == Tabs.sync && !root.detail: VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 8px;
+                spacing: 14px;
+                alignment: start;
+                if root.sync-paired: Rectangle {
+                    height: 72px;
+                    border-radius: 12px;
+                    background: Theme.raised;
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+                        Path { width: 32px; height: 32px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.computer; fill: Theme.accent; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: root.sync-pc; color: Theme.text; font-weight: 700; overflow: elide; }
+                            Text { text: "Associé · même Wi-Fi requis"; color: Theme.text-faint; font-size: 12px; }
+                        }
+                    }
+                }
+                Text { text: root.sync-status; color: Theme.text-dim; wrap: word-wrap; }
+                if root.sync-busy: Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.rail;
+                    Rectangle { x: 0; width: parent.width * clamp(root.sync-progress, 0, 1); border-radius: 3px; background: Theme.accent; }
+                }
+                if root.sync-paired && !root.sync-busy: Rectangle {
+                    height: 48px;
+                    border-radius: 24px;
+                    background: now-ta.pressed ? #ff79b0 : Theme.accent;
+                    Text { text: "Synchroniser maintenant"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    now-ta := TouchArea { clicked => { root.sync-now(); } }
+                }
+                // Association : recherche du PC puis code affiché par onde PC.
+                if !root.sync-paired: Text {
+                    text: "Sur ton PC : onde → iPhone → « Associer un iPhone ». Puis ici : recherche ton PC et entre le code affiché.";
+                    color: Theme.text-dim;
+                    wrap: word-wrap;
+                }
+                if !root.sync-paired && !root.sync-searching: Rectangle {
+                    height: 48px;
+                    border-radius: 24px;
+                    background: search-ta.pressed ? #ff79b0 : Theme.accent;
+                    Text { text: "Rechercher mon PC"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    search-ta := TouchArea { clicked => { root.sync-search(); } }
+                }
+                if !root.sync-paired: VerticalLayout {
+                    spacing: 6px;
+                    for pc[i] in root.sync-found: Rectangle {
+                        height: 52px;
+                        border-radius: 10px;
+                        background: root.sync-chosen == i ? Theme.accent-tint : Theme.raised;
+                        border-width: root.sync-chosen == i ? 1px : 0px;
+                        border-color: Theme.accent;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            spacing: 10px;
+                            Path { width: 24px; height: 24px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.computer; fill: Theme.text-dim; }
+                            Text { text: pc; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                        }
+                        TouchArea { clicked => { root.sync-chosen = i; } }
+                    }
+                }
+                if !root.sync-paired && root.sync-chosen >= 0: HorizontalLayout {
+                    spacing: 10px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        height: 44px;
+                        placeholder-text: "Code à 6 chiffres";
+                        text <=> root.sync-code;
+                    }
+                    Rectangle {
+                        width: 110px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: pair-ta.pressed ? #ff79b0 : Theme.accent;
+                        Text { text: "Associer"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                        pair-ta := TouchArea { clicked => { root.sync-pair(root.sync-chosen, root.sync-code); } }
+                    }
+                }
+                if root.sync-paired && !root.sync-busy: Text {
+                    text: "Oublier ce PC";
+                    color: Theme.text-faint;
+                    font-size: 13px;
+                    TouchArea { clicked => { root.sync-forget(); } }
+                }
+            }
+
+            if root.empty-library && root.tab != Tabs.sync: Text {
                 x: 24px;
                 width: parent.width - 48px;
-                text: "Ta bibliothèque est vide.\n\nCopie ta musique dans l'app Fichiers → Sur mon iPhone → onde (ou avec l'app « Appareils Apple » sur ton PC), puis rouvre onde.";
+                text: "Ta bibliothèque est vide.\n\nAssocie ce téléphone à onde sur ton PC (onglet Synchro) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde.";
                 color: Theme.text-dim;
                 wrap: word-wrap;
                 horizontal-alignment: center;
@@ -407,6 +516,7 @@ export component MobileWindow inherits Window {
                 TabButton { icon: Icons.album; text: "Albums"; active: root.tab == Tabs.albums; clicked => { root.select-tab(Tabs.albums); } }
                 TabButton { icon: Icons.playlist; text: "Playlists"; active: root.tab == Tabs.playlists; clicked => { root.select-tab(Tabs.playlists); } }
                 TabButton { icon: Icons.favorite; text: "Favoris"; active: root.tab == Tabs.favorites; clicked => { root.select-tab(Tabs.favorites); } }
+                TabButton { icon: Icons.sync; text: "Synchro"; active: root.tab == Tabs.sync; clicked => { root.select-tab(Tabs.sync); } }
             }
         }
     }

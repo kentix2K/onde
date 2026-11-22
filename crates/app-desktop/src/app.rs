@@ -45,6 +45,7 @@ pub enum View {
     Favorites,
     Recent,
     Equalizer,
+    Sync,
 }
 
 impl View {
@@ -59,6 +60,7 @@ impl View {
             View::Favorites => 6,
             View::Recent => 7,
             View::Equalizer => 8,
+            View::Sync => 9,
         }
     }
 }
@@ -119,6 +121,9 @@ pub struct App {
     press_defer: Option<usize>,
     counting: Option<PendingPlay>,
     count_timer: slint::Timer,
+    pub sync: crate::sync_host::SyncHost,
+    sync_devices: Rc<VecModel<SharedString>>,
+    sync_info: String,
 }
 
 thread_local! {
@@ -188,6 +193,9 @@ impl App {
         let playlists_model = Rc::new(VecModel::default());
         ui.set_playlists(ModelRc::from(playlists_model.clone()));
         let user = UserData::load(&paths.data_dir);
+        let sync = crate::sync_host::SyncHost::new(&paths.data_dir);
+        let sync_devices = Rc::new(VecModel::default());
+        ui.set_sync_devices(ModelRc::from(sync_devices.clone()));
         App {
             ui: ui.as_weak(),
             lib,
@@ -228,6 +236,9 @@ impl App {
             press_defer: None,
             counting: None,
             count_timer: slint::Timer::default(),
+            sync,
+            sync_devices,
+            sync_info: String::new(),
         }
     }
 
@@ -359,6 +370,8 @@ impl App {
         if let Some(ui) = self.ui() {
             ui.set_empty_library(lib.track_count() == 0);
         }
+        self.sync.rebuild(lib, self.paths.covers());
+        self.sync_refresh_ui();
     }
 
     /// Favoris et écoutes → vecteurs indexés par numéro de morceau (lus par le modèle).
@@ -430,6 +443,8 @@ impl App {
                 }
             }
             LibEvent::CoversReady => {
+                // Les nouvelles pochettes partent aussi vers le téléphone.
+                self.sync.rebuild(self.lib.clone(), self.paths.covers());
                 self.covers.borrow_mut().forget_missing();
                 self.albums.reset();
                 self.refresh_now_playing();
@@ -694,6 +709,13 @@ impl App {
                 )
             }
             View::Equalizer => ("Égaliseur".into(), "10 bandes, de 31 Hz à 16 kHz".into()),
+            View::Sync => {
+                self.sync_refresh_ui();
+                (
+                    "iPhone".into(),
+                    "Synchronisation sur le Wi-Fi de la maison".into(),
+                )
+            }
         };
         self.anchor = None;
         self.press_defer = None;
@@ -1620,6 +1642,113 @@ impl App {
                     post(move |a| a.set_status(msg));
                 }
             });
+    }
+
+    // ------------------------------------------------------------------ téléphone
+
+    pub fn sync_refresh_ui(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let pairing = self.sync.pairing_open();
+        if !pairing {
+            self.sync.code = None;
+        }
+        ui.set_sync_pairing(pairing);
+        ui.set_sync_code(self.sync.code.clone().unwrap_or_default().into());
+        ui.set_sync_address(self.sync.address().unwrap_or_default().into());
+        let mut info = self.sync_info.clone();
+        if let Some(e) = &self.sync.error {
+            info = e.clone();
+        }
+        ui.set_sync_info(info.into());
+        let devices: Vec<SharedString> = self.sync.devices().into_iter().map(Into::into).collect();
+        self.sync_devices.set_vec(devices);
+    }
+
+    pub fn sync_pair(&mut self) {
+        self.sync.begin_pairing();
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_cancel_pair(&mut self) {
+        if let Some(s) = &self.sync.server {
+            s.cancel_pairing();
+        }
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_forget(&mut self, name: &str) {
+        self.sync.forget(name);
+        self.sync_refresh_ui();
+    }
+
+    fn key_of_id(&self, id: TrackId) -> Option<String> {
+        self.lib
+            .path(id)
+            .map(|p| onde_sync::key_for_path(&p.to_string_lossy()))
+    }
+
+    /// Un téléphone se synchronise : on applique ses favoris et écoutes, puis on lui renvoie
+    /// l'état du PC (favoris et playlists, en clés de fichiers).
+    pub fn sync_exchange(
+        &mut self,
+        device: &str,
+        changes: onde_sync::userdata::PhoneChanges,
+    ) -> onde_sync::userdata::PcState {
+        let snap = onde_sync::server::Provider::snapshot(&*self.sync.provider);
+        let mut fav_changed = false;
+        for (key, on) in &changes.favorites {
+            if let Some(path) = snap.paths.get(key) {
+                fav_changed |= if *on {
+                    self.user.favorites.add(path.clone())
+                } else {
+                    self.user.favorites.remove(path)
+                };
+            }
+        }
+        let mut plays_changed = false;
+        for (key, n, _last) in &changes.plays {
+            if let Some(path) = snap.paths.get(key) {
+                for _ in 0..(*n).min(10_000) {
+                    self.user.plays.increment(path, now_secs());
+                }
+                plays_changed = true;
+            }
+        }
+        if fav_changed {
+            self.save_favorites();
+        }
+        if plays_changed {
+            onde_appdata::persist::save(
+                userdata::plays_file(&self.paths.data_dir),
+                self.user.plays.to_text().into_bytes(),
+            );
+        }
+        if fav_changed || plays_changed {
+            self.rebuild_track_state();
+            self.refresh_view_keep_scroll();
+            self.refresh_now_playing();
+        }
+        let to_keys = |paths: &[String]| -> Vec<String> {
+            paths
+                .iter()
+                .filter_map(|p| self.path_index.get(&self.lib, p))
+                .filter_map(|id| self.key_of_id(id))
+                .collect()
+        };
+        let state = onde_sync::userdata::PcState {
+            favorites: to_keys(self.user.favorites.items()),
+            playlists: self
+                .user
+                .playlists
+                .all()
+                .iter()
+                .map(|p| (p.id, p.name.clone(), to_keys(&p.items)))
+                .collect(),
+        };
+        self.sync_info = format!("Dernière synchronisation : {device}");
+        self.set_status(format!("Synchronisé avec {device}"));
+        self.sync_refresh_ui();
+        state
     }
 
     // ------------------------------------------------------------------ glisser-déposer
