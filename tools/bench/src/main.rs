@@ -1,4 +1,5 @@
-//! `onde-bench` : mesure un binaire UI selon le protocole des spikes (voir `spike-common`).
+//! `onde-bench` : mesure l'appli de bureau (`onde.exe`) selon le protocole `READY` / `FRAMES`
+//! écrit par `crates/app-desktop/src/bench.rs` (variables `ONDE_BENCH=1`, `--bench-scroll S`).
 //!
 //! Pour chaque binaire :
 //! 1. **Démarrage** : `--runs` lancements ; temps entre `spawn()` et la ligne `READY`

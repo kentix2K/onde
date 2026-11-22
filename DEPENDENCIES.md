@@ -79,15 +79,9 @@ Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de
 | `onde-audio`, `crossbeam-channel` | — / 0.5.17 | Moteur + boucle d'événements |
 | `windows-sys` | 0.61.2 | Auto-mesure du mode `bench` (`GetProcessTimes`, `GetProcessMemoryInfo`) |
 
-### Spikes UI (`spikes/*`, jetables, hors produit)
+### Spikes UI (phase 0) : supprimés
 
-| Crate | Version | Utilisée par | Pourquoi | Pur Rust ? | Features |
-|---|---|---|---|---|---|
-| `slint` | 1.19.0 | spike-slint | Candidat UI principal | Oui (renderer logiciel et FemtoVG) | `std`, `compat-1-2`, `backend-winit`, `unstable-winit-030` + `renderer-software` **ou** `renderer-femtovg` |
-| `slint-build` | 1.19.0 | spike-slint (build) | Compile le `.slint` en Rust au build | Oui | `compat-1-18` |
-| `eframe` (egui) | 0.37.0 | spike-egui | Témoin, mode immédiat | Oui (`opengl32` lié au link) | `glow`, `default_fonts` |
-| `iced` | 0.14.0 | spike-iced | Témoin, architecture Elm | Oui | `wgpu`, `tiny-skia`, `thread-pool`, `crisp`, `web-colors` |
-| `windows-sys` | 0.61.2 | spike-slint | `GdiFlush` (chronométrer la présentation logicielle) | Bindings | `Win32_Graphics_Gdi` |
+Les prototypes `spikes/*` (egui, iced, Slint logiciel / FemtoVG) ont servi au choix de la phase 0 puis ont été retirés du dépôt (historique git, commit `e07e5ef`). Leurs dépendances (eframe, iced, femtovg...) ne font plus partie du projet.
 
 ### Outils (`tools/*`)
 

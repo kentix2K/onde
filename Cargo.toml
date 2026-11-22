@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "spikes/spike-common", "spikes/spike-egui", "spikes/spike-iced", "spikes/spike-slint", "tools/bench", "tools/gen-test-library", "tools/make-icon"]
+members = ["crates/*", "tools/bench", "tools/gen-test-library", "tools/make-icon"]
 
 [workspace.package]
 version = "0.1.0"

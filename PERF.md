@@ -19,6 +19,8 @@ Mesures en **build release**, Windows 11 (build 26300), PC de référence : i5-1
 
 ## Phase 0 — comparatif des spikes UI
 
+> Les spikes et leurs résultats bruts (`bench-results/phase0*.jsonl`) ont été supprimés du dépôt après le choix de Slint ; ils restent dans l'historique git (commit `e07e5ef`). Les chiffres ci-dessous sont la trace de ce choix.
+
 Fenêtre 1280×800 sauf mention. Tour 1 = `phase0.jsonl` ; tour 2 = `phase0-round2.jsonl`. La métrique « frames perdues » n'existait qu'à partir du tour 2 (« — » au tour 1).
 
 | Config | Lignes | Fenêtre | Binaire | Démarrage médian (min–max) | RAM repos | RAM après défilement | CPU repos | Travail/frame p50 / p99 / max | Intervalle p99 | Frames perdues 400 Hz | Frames perdues 144 Hz |

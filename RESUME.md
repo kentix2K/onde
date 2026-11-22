@@ -1,0 +1,367 @@
+# RESUME.md — reprendre le projet `onde`
+
+Document de passation : **tout ce qu'il faut savoir pour reprendre onde** (PC Windows et iPhone)
+sans relire l'historique des conversations. À lire avec `CLAUDE.md` (règles de travail, auto-chargé),
+`PROMPT.md` (cahier des charges d'origine), `PERF.md` (toutes les mesures) et `DEPENDENCIES.md`
+(chaque crate, sa version épinglée et pourquoi).
+
+---
+
+## 1. Le projet en bref
+
+**onde** est un lecteur de musique **hors ligne**, écrit **en Rust**, dont la priorité absolue est
+l'efficacité (RAM, CPU, batterie, démarrage, fluidité). Deux applis partagent le même cœur :
+
+| Appli | Plateforme | Interface | Lecture audio |
+|---|---|---|---|
+| `onde` (bureau) | Windows 11 (Linux : doit compiler, pas encore testé) | Slint 1.19, **rendu logiciel** | moteur maison `onde-audio` (symphonia + cpal) |
+| `onde-mobile` | iPhone (iOS 17+), testé dans une fenêtre sur PC | Slint 1.19, **rendu Skia/Metal** | `AVQueuePlayer` d'Apple (décodage matériel) |
+
+Fonctions : bibliothèque (scan incrémental, recherche floue tolérante aux fautes), albums / artistes,
+playlists (M3U8), favoris, écoutes, récemment ajoutés, multi-sélection et glisser-déposer, égaliseur
+10 bandes (PC), import des titres / pochettes / playlists de l'appli **eSound**, et **synchronisation
+PC ↔ iPhone** par câble USB ou par le Wi-Fi de la maison.
+
+### L'utilisateur
+- Débute en Rust (à l'aise en C) : **expliquer les choix importants en 2-3 phrases, en français**.
+  Tout est en français (commentaires, docs, messages, interface) ; identifiants de code en anglais.
+- Windows 11, i5-12600KF, écran 400 Hz, **clavier AZERTY**, **iPhone 15 Pro**, pas de Mac.
+- PC **en Ethernet seulement** (pas de carte Wi-Fi) sur le réseau de l'**école des Mines de
+  Saint-Étienne** (10.163.x.x/16, portail captif, appareils probablement isolés entre eux) → la synchro
+  utilisée en pratique est **par câble USB**.
+- Sa musique : l'appli **eSound** (`%APPDATA%\eSound Music`), fichiers `tracks\<id>.mp4` (AAC, MP4
+  fragmenté) **sans aucun tag**, ~3 600 fichiers dont 1 513 doublons. **Lecture seule : ne jamais rien
+  écrire dans ce dossier.** Ses données onde : `%APPDATA%\onde` (ne pas toucher sans raison).
+- Il utilise l'appli : la version compilée est `target\release\onde.exe` (s'il l'a ouverte, l'exe est
+  verrouillé : le renommer suffit pour recompiler à côté, puis lui dire de relancer).
+
+---
+
+## 2. Règles et décisions qui ne sont pas dans le code
+
+Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
+
+| Sujet | Décision | Pourquoi / conséquence |
+|---|---|---|
+| UI bureau | Slint + **rendu logiciel seul** (phase 0) | mesuré : 0 frame perdue à 144 Hz, quelques-unes à 400 Hz en plein écran ; pas de C++ |
+| Opus | `symphonia-opus` (pur Rust, jeune) | enregistré en `Tier::Fallback`, vérifié contre libopus (92 dB) |
+| Dépendances C/C++ | **interdites sans accord** | seule exception acceptée : **Skia pour iOS** (rendu Slint Metal) |
+| Réseau | « zéro réseau » **assoupli pour le réseau local uniquement** (synchro) | jamais Internet, jamais de télémétrie ; pas de TLS (demanderait du C) |
+| Version téléphone | iPhone d'abord, **Slint + Skia**, compilation **dans le cloud** (GitHub Actions macOS), installation par **Sideloadly** + Apple ID gratuit (réinstaller tous les 7 jours) | l'utilisateur n'a pas de Mac |
+| Synchro | miroir PC → iPhone (un morceau retiré du PC disparaît du téléphone) ; musique + noms + pochettes + playlists ; **favoris et écoutes dans les deux sens** ; à l'ouverture de l'app ; **câble USB** (réseau de l'école) | voir §6 |
+| eSound | noms retrouvés dans sa base SQLite, doublons masqués (jamais supprimés), playlists importées **une seule fois** | voir §5 |
+
+---
+
+## 3. Architecture
+
+### 3.1 Les crates (`crates/`)
+
+```
+                ┌──────────────┐        ┌────────────────┐
+                │ app-desktop  │        │  app-mobile    │   ← seules à dépendre de Slint / de l'OS
+                │ (binaire     │        │ (binaire       │
+                │  `onde`)     │        │  `onde-mobile`)│
+                └──┬───┬───┬───┘        └──┬───┬───┬─────┘
+       onde-audio ─┘   │   └── onde-sync ──┘   │   └── objc2-* (iOS : AVFoundation, MediaPlayer, UIKit)
+                       │                        │
+             onde-appdata (persist, userdata, pathindex)
+                       │
+        onde-import (SQLite pur Rust, eSound) ── onde-library (index, scan, recherche, pochettes)
+                                                      │
+                                                 onde-core (file, playlists, favoris, M3U8)
+```
+
+| Crate | Rôle | Fichiers clés |
+|---|---|---|
+| `core` (`onde-core`) | logique pure, **zéro dépendance** : file d'attente (aléatoire Fisher-Yates réversible, répétition), playlists, favoris, compteur d'écoutes, M3U8 | `queue.rs`, `playlist.rs`, `m3u.rs` |
+| `audio` (`onde-audio`) | moteur de lecture PC : décodage symphonia, rééchantillonnage rubato, ring buffer rtrb, sortie cpal, gapless, seek, égaliseur | `engine.rs`, `pipeline.rs`, `output.rs`, `decode.rs`, `resample.rs`, `eq.rs` |
+| `library` (`onde-library`) | index compact (rkyv), scan incrémental parallèle (lofty), tris précalculés, recherche (nucleo + vocabulaire pour les fautes), miniatures de pochettes, **métadonnées externes** (`overlay.rs`) | `index.rs`, `scan.rs`, `search.rs`, `covers.rs`, `store.rs`, `overlay.rs` |
+| `import` (`onde-import`) | **lecteur SQLite en pur Rust** (lecture seule), interprétation de la base eSound, conversion en overlay pour le scan | `sqlite.rs`, `esound.rs`, `external.rs` |
+| `appdata` (`onde-appdata`) | partagé PC/téléphone : écritures de fichiers en arrière-plan (`persist`), sauvegarde playlists/favoris/écoutes (`userdata`), chemin → morceau (`pathindex`) | |
+| `sync` (`onde-sync`) | synchro PC ↔ téléphone : protocole, serveur (PC), client (téléphone), liste des morceaux, **client usbmux** (câble USB via le service d'Apple) | `wire.rs`, `server.rs`, `client.rs`, `manifest.rs`, `userdata.rs`, `usbmux.rs` |
+| `cli` (`onde-cli`) | outil en ligne de commande : lecture, sondage de fichiers, **mesures** du moteur et de la bibliothèque | `main.rs`, `libcmd.rs` |
+| `app-desktop` (`onde`) | appli Windows | voir 3.3 |
+| `app-mobile` (`onde-mobile`) | appli iPhone (et fenêtre de test sur PC) | voir 3.4 |
+
+### 3.2 Principes transverses (à respecter partout)
+- **Le thread UI ne fait jamais d'I/O, de décodage ni de recherche.** Les autres threads repassent
+  leurs résultats par `app::post(|app| ...)` (= `slint::invoke_from_event_loop`). L'état de l'appli vit
+  dans un `thread_local! APP` accessible par `with_app(|a| ...)`.
+- **Aucune boucle de polling.** Canaux bloquants, `accept`/`read` bloquants, timers à un coup.
+  Exceptions documentées : le moteur audio se réveille quand le tampon tombe à 70 % (~8 fois/s,
+  seulement en lecture) ; le PC réessaie d'ouvrir le tunnel USB toutes les 3 s **seulement pendant
+  qu'un iPhone est branché**.
+- **Les morceaux sont identifiés par leur chemin**, jamais par leur `TrackId` (= position dans l'index,
+  change à chaque rescan). `PathIndex` fait le lien (empreinte FNV-1a 64 bits **vérifiée**).
+- **Les fichiers de l'utilisateur sont sacrés** : jamais écrits, déplacés ni supprimés. Seuls les
+  fichiers qu'onde a lui-même copiés sur le téléphone peuvent être supprimés (miroir).
+- **Écritures atomiques** (fichier `.tmp` puis `rename`) par le thread `persist` ; `persist::flush()`
+  à la fermeture.
+- Callback audio temps réel : aucune allocation, aucun verrou, aucun appel système, aucun log.
+
+### 3.3 Appli de bureau (`crates/app-desktop`)
+- `ui/app.slint` : toute l'interface (barre latérale, listes virtualisées, grille d'albums, lecteur,
+  égaliseur, vue « iPhone »). Composants maison : `Bar` / `VBar` (curseurs roses qui affichent la
+  valeur glissée), `PillButton`, `Toggle`, `IconButton` (icônes = tracés Material Icons).
+- `src/app.rs` : état + toutes les actions (vues, sélection, lecture, playlists, favoris, écoutes,
+  synchro). `src/models.rs` : modèles Slint qui lisent l'index **sans copie** (`TracksModel` avec
+  sélection et `TrackState` favori/écoutes indexé par `TrackId`). `src/workers.rs` : threads de scan
+  et de recherche. `src/covers_ui.rs` : chargement des miniatures hors thread UI + cache plafonné.
+  `src/sync_host.rs` : serveur de synchro (Wi-Fi) + détection des iPhone branchés (USB).
+  `src/settings.rs` : volume, égaliseur. `src/bench.rs` : protocole de mesure. `src/platform.rs` :
+  appels Win32 (priorité des threads, délestage de la mémoire quand la fenêtre est réduite).
+- Lecture : `onde_core::PlayQueue` décide de l'ordre ; le moteur ne reçoit que le morceau courant et le
+  suivant (`Command::Load`), puis `SetUpcoming` à chaque `TrackStarted` → gapless conservé.
+- Icône de l'exe : `assets/onde.res` (généré par `tools/make-icon`) lié par `build.rs` (MSVC).
+
+### 3.4 Appli iPhone (`crates/app-mobile`)
+- `ui/mobile.slint` : onglets Morceaux / Albums / Playlists / Favoris / Synchro, mini-lecteur, lecteur
+  plein écran, zones de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro).
+- `src/playback/` : même interface sur deux plateformes.
+  - `ios.rs` : `AVQueuePlayer` (le système décode, l'app ne se réveille qu'en fin de morceau),
+    `AVAudioSession` « playback » (lecture écran verrouillé, activée à la première lecture),
+    `MPRemoteCommandCenter` + `MPNowPlayingInfoCenter` (écran verrouillé, casque), notifications UIKit
+    premier plan / arrière-plan (aucun timer en arrière-plan), interruptions (appel, casque débranché).
+  - `desktop.rs` : `onde-audio`, pour la fenêtre de test sur PC.
+- `src/phone_sync.rs` : synchro (USB et Wi-Fi). `src/paths.rs` : musique copiée à la main dans
+  `$HOME/Documents` (visible dans l'app Fichiers), données dans `$HOME/Library/Application Support/onde`,
+  musique synchronisée dans `.../onde/music` **exclue de la sauvegarde iCloud**.
+- Empaquetage : `ios/Info.plist` (fond audio, partage de fichiers, réseau local, scène
+  `SlintWindowSceneDelegate`), icônes 120/180 px, `ios/build-ipa.sh` (macOS) → `onde.ipa` **non signé**.
+- Bindings Apple en pur Rust : `objc2` 0.6.5, `objc2-*` 0.3.2, `block2` 0.6.2. `cargo check/clippy
+  --target aarch64-apple-ios` marchent sous Windows ; **l'édition de liens exige le SDK d'Apple → CI**.
+
+---
+
+## 4. Données et formats
+
+### PC (`%APPDATA%\onde`, ou `ONDE_DATA_DIR`)
+| Fichier | Contenu |
+|---|---|
+| `roots.txt` | dossiers de musique ajoutés, un par ligne |
+| `library.bin` | index (snapshot rkyv, en-tête `ONDELIB\0` + version) — un cache : reconstruit par scan s'il est illisible. **Incrémenter `FORMAT_VERSION` si la structure change.** |
+| `covers/<clé>_{64,256}.jpg` | miniatures |
+| `settings.txt` | `volume=`, `eq_enabled=`, `eq_preset=`, `eq_gains=`, `esound_playlists_imported=` |
+| `playlists/<id>.m3u8` | une playlist par fichier, M3U8 standard (`#PLAYLIST:` = nom) |
+| `favorites.m3u8` | favoris dans l'ordre d'ajout |
+| `plays.tsv` | `nombre \t dernière écoute (s Unix) \t chemin` |
+| `sync-devices.tsv` | téléphones associés en Wi-Fi : `nom \t jeton` |
+
+### iPhone (`Library/Application Support/onde`)
+Même chose (`library.bin`, `covers/`, `playlists/`, `favorites.m3u8`) + `music/` (fichiers reçus,
+`<clé>.<ext>`, `covers/<clé>.jpg`, `manifest.tsv` = dernière liste reçue, qui donne titres et artistes
+au scan), `sync.txt` (adresse, jeton, nom du PC, dernière synchro), `sync-pending.txt` (favoris et
+écoutes à envoyer au PC).
+
+---
+
+## 5. eSound (source de la musique de l'utilisateur)
+- Base : `eSound Music\sql-data\esound_main.db` (SQLite, journal `delete`, pages de 4 Ko). Lue par
+  `onde-import::sqlite` (B-arbres, débordement, affinité REAL), **jamais écrite**.
+- Fichier → morceau : le nom du fichier est la clé `songs.id`, sinon `source_id` (souvent un identifiant
+  YouTube), sinon `provider_id`. Artistes : `song_authors` → `authors` (sans le suffixe « - Topic »).
+  Album : `releases` (rare : 69 morceaux sur 2 081). Pochette : `thumbs\<clé>_l.jpg`. Playlists :
+  `collections` (types 0-2, `user_created` ou `is_saved`) + `collection_items`.
+- Vidéos YouTube (`provider_type = 0`) : « Artiste - Titre (Official Audio) » est découpé.
+- **Doublons** : eSound garde souvent 2 fichiers par morceau (id eSound + id YouTube) → 1 513 copies
+  masquées par `Overlay::hide` (le premier fichier non vide par ordre alphabétique est gardé ; les
+  playlists/favoris qui visaient la copie sont redirigés). Il reste 37 couples « même titre, même
+  artiste » : deux entrées différentes chez eSound, gardées.
+- Métadonnées externes (`onde-library::overlay`) : appliquées au scan **seulement aux fichiers sans
+  titre dans leurs tags** (indicateur `EXTERNAL_META`) ; sans album → regroupés par artiste.
+- Résultat chez l'utilisateur : 2 109 morceaux, 13 playlists ; lecture de la base en ~40 ms.
+
+---
+
+## 6. Synchronisation PC ↔ iPhone (`crates/sync`)
+
+**Protocole** (`wire.rs`) : en-tête texte `VERBE longueur\n` puis la charge utile ; réponses `OK n` /
+`ERR n`. Tout est borné (en-tête 256 o, charge 64 Mo). Verbes : `HELLO` (version, jeton → nom du PC,
+autorisé ?), `PAIR` (code → jeton), `MANIFEST`, `FILE clé offset` (flux avec reprise), `COVER clé`,
+`USERDATA` (changements du téléphone → état du PC), `BYE`. **Le téléphone pose toujours les questions,
+le PC répond**, quel que soit celui qui a ouvert la connexion.
+
+**Liste des morceaux** (`manifest.rs`) : TSV `onde-manifest 1`, une ligne par morceau (clé, extension,
+taille, date, durée, piste, disque, année, pochette, titre, artiste, album, artiste de l'album).
+Clé = FNV-1a 64 bits du chemin **sur le PC**. Construite hors du thread UI par `manifest::build`.
+
+**Favoris / écoutes / playlists** (`userdata.rs`) : le téléphone envoie ses changements depuis la
+dernière synchro (`fav+`/`fav-`/`play`) ; le PC les applique puis renvoie l'état de référence (tous ses
+favoris et playlists, en clés). **Le PC est la référence.**
+
+**Par câble USB** (le mode utilisé) — `usbmux.rs` :
+- Le service d'Apple (« Apple Mobile Device Service », installé avec iTunes ; présent et démarré chez
+  l'utilisateur) écoute sur `127.0.0.1:27015`. Messages : en-tête 16 octets petit-boutiste (longueur,
+  version 1, type 8, étiquette) + plist XML. `Listen` → événements `Attached`/`Detached` (lecture
+  bloquante) ; `Connect` (DeviceID, `PortNumber` **octets inversés**) → tunnel TCP vers l'iPhone.
+- Le PC ouvre le tunnel vers `127.0.0.1:47381` de l'iPhone (l'app y écoute, boucle locale seulement),
+  puis sert la connexion avec `Service::serve(stream, trusted)` : une connexion USB est **de confiance**
+  (pas de code ni de jeton : l'iPhone a déjà fait « Faire confiance à cet ordinateur »).
+- Le téléphone synchronise (`client::sync_conn`) puis **garde la connexion ouverte** (0 trafic).
+  Changement sur le PC (bibliothèque, favoris, playlists) → `SyncHost::kick_usb` ferme la connexion →
+  le PC la rouvre → resynchro. Changement sur le téléphone (favori, écoute) → `App::kick_usb`, même effet.
+- Validé contre le **vrai** service d'Apple (abonnement accepté, iPhone vu). Bout en bout testé sur PC
+  avec `ONDE_USB_DIRECT=127.0.0.1:47381` (connexion directe à la place du tunnel). Linux (usbmuxd en
+  socket Unix) non pris en charge.
+
+**Par le Wi-Fi** : le PC écoute sur le port 47380 (seulement si un téléphone est associé ou pendant un
+appairage). Appairage : code à 6 chiffres affiché par le PC (5 min, 5 essais) → jeton de 256 bits
+(`getrandom`). Le téléphone cherche le PC à la dernière adresse connue, à l'adresse tapée, et parcourt
+le /24 **seulement sur un réseau `192.168.x.x`** (sur un grand réseau d'école, ce serait un balayage de
+ports). **Non chiffré** (sur le réseau local seulement).
+
+**Ce qui est synchronisé et où** : fichiers dans `music/<clé>.<ext>` avec reprise (`.part`), pochettes,
+miroir (suppression des seuls fichiers `<clé>.*` gérés par onde), puis `manifest.tsv` → overlay du scan.
+
+---
+
+## 7. Compiler, tester, mesurer
+
+Pré-requis installés sur le PC : rustup / rustc 1.100 (MSVC, édition 2024), VS Build Tools 2022, cibles
+`aarch64-apple-ios` et `aarch64-apple-ios-sim`, ffmpeg (outil de dev seulement), `gh` (connecté au
+compte GitHub `kentix2K`), Python (scripts annexes). Dans Git Bash : `export PATH="$USERPROFILE/.cargo/bin:$PATH"`.
+
+| Quoi | Commande |
+|---|---|
+| Vérifs avant commit (fmt + clippy -D warnings + tests) | `powershell -ExecutionPolicy Bypass -File check.ps1` |
+| Appli PC | `cargo build --release -p onde` → `target\release\onde.exe` |
+| Fenêtre de test « iPhone » sur PC | `cargo build --release -p onde-mobile` puis `ONDE_MOBILE_MUSIC=… ONDE_MOBILE_DATA=… target/release/onde-mobile.exe` |
+| Vérif du code iOS sous Windows | `cargo clippy --release --target aarch64-apple-ios -p onde-mobile -- -D warnings` |
+| IPA iPhone (cloud) | `gh workflow run ios.yml` → `gh run watch <id>` → `gh run download <id> --name onde-ipa --dir <dossier neuf>` (~3 min ; dernier IPA : `target\ios-latest\onde.ipa`) |
+| Installer sur l'iPhone | Sideloadly (iTunes **du site d'Apple**, pas du Store), Apple ID ; sur l'iPhone : mode développeur + « VPN et gestion de l'appareil » → faire confiance |
+| Mesures appli PC | `tools/bench-app.sh` (onde-bench, données isolées `target\bench-data`) |
+| Mesures moteur audio | `tools/bench-audio.sh` (onde-cli bench) |
+| Mesure lecture / fenêtre réduite | `powershell -File tools\ui-test\measure-play.ps1` |
+| Test du service USB d'Apple | `cargo run --release -p onde-sync --example usb_probe` |
+| Dump de l'import eSound | `cargo run --release -p onde-import --example esound_dump -- "<dossier eSound Music>"` |
+| Bibliothèque de test (10k morceaux, 2,6 Go) | `cargo run --release -p gen-test-library -- sources` puis `-- build` → `test-library/` (+ `test-sources/`) |
+| Fixtures audio / SQLite / logo | `tools/make-audio-fixtures.sh`, `python tools/make-sqlite-fixture.py`, `cargo run -p make-icon` |
+
+**Piloter les interfaces sans l'utilisateur** (`tools/ui-test/`) : `shot.ps1` (capture **de la fenêtre
+d'onde seulement**, par `PrintWindow` — ne **jamais** capturer l'écran : on capturerait ses fenêtres
+privées), `input.ps1` (clics, double-clic, clic droit, Ctrl/Maj+clic, touches, frappe, `digits` par le
+pavé numérique à cause de l'AZERTY, glisser), `findwin.cs` (trouve la fenêtre). Option `-Proc onde-mobile`.
+Pour les tests, utiliser des **données isolées** (`ONDE_DATA_DIR`, `ONDE_MOBILE_DATA`) et, si l'utilisateur
+a onde ouvert, une **copie de l'exe sous un autre nom** (sinon les scripts visent sa fenêtre). Les
+fenêtres de test s'ouvrent devant lui : faire vite et les fermer.
+
+Variables utiles : `ONDE_DATA_DIR`, `ONDE_BENCH=1`, `--bench-scroll S`, `ONDE_WINDOW_SIZE=LxH`,
+`ONDE_SYNC_BIND=127.0.0.1` (Wi-Fi sans pare-feu), `ONDE_USB_DIRECT=127.0.0.1:47381` (USB simulé),
+`ONDE_MOBILE_MUSIC`, `ONDE_MOBILE_DATA`.
+
+**Tests** : 62 (`check.ps1`), dont un gapless au bit près, Opus contre libopus, le lecteur SQLite contre le vrai SQLite et contre 200 fichiers corrompus,
+et une synchro de bout en bout avec un vrai serveur TCP.
+
+---
+
+## 8. Où on en est (chiffres principaux, détail dans `PERF.md`)
+
+| Mesure (PC, release, bibliothèque 10k) | Résultat | Cible |
+|---|---|---|
+| Démarrage | 110–130 ms | ≤ 150 ms ✅ |
+| RAM au repos / en lecture / fenêtre réduite | 13 / 16 / 8,6 Mo | 25 / 35 / 15 ✅ |
+| CPU au repos | 0 % | 0 % ✅ |
+| CPU en lecture fenêtre réduite (AAC) | 0,52 % | < 0,5 % ⚠️ (plafond 1 % ✅) |
+| Défilement 400 Hz | 1–5 frames perdues / 2 000 ; 0 à 144 Hz | ⚠️ quasi |
+| Recherche (p99) / rescan 10k / scan | 3,96 ms / 60 ms / 1 680 fichiers/s | ✅ |
+| Binaire `onde.exe` | 15,6 Mo | ≤ 10 Mo ⚠️ (plafond 20 ✅) |
+| IPA iPhone | 7,6 Mo (exécutable 14,6 Mo avec Skia) | — |
+
+Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'origine). Phase 5 et 6
+**pas commencées**.
+
+---
+
+## 9. Problèmes rencontrés et solutions (à ne pas redécouvrir)
+
+**Outillage / Windows**
+- `cargo new` réécrit la liste des membres du workspace ; un glob sur `tools/*` casse → membres listés
+  explicitement dans `Cargo.toml`.
+- PowerShell 5.1 lit mal les `.ps1` UTF-8 sans BOM (accents) → BOM sur les scripts.
+- Le premier lancement d'un exe neuf est ralenti par Defender (×5-10) → jeter la première mesure.
+- `GetProcessTimes` a une granularité de 15,6 ms → mesurer le CPU sur ≥ 30-60 s.
+- Un clic posté doit être précédé d'un `WM_MOUSEMOVE` ; une frappe d'un `WM_KEYDOWN`. **AZERTY** : la
+  rangée des chiffres sans Maj donne « &é"'(… » → taper les chiffres par le pavé numérique.
+- `MainWindowHandle` désigne parfois un menu ou la fenêtre d'IME → `findwin.cs` (plus grande fenêtre).
+- Heredoc bash avec certains caractères → erreurs de citation : écrire les scripts dans des fichiers.
+- `printf '...\t...'` interprète `\t` (chemin « music app\test-library » cassé) → écrire en Python.
+- Le garde-fou de Claude Code refuse `rm -rf` sur un glob ou une variable → chemins littéraux.
+
+**Slint 1.19**
+- Rendu logiciel sans `set_rendering_notifier` → `CustomApplicationHandler` (`unstable-winit-030`).
+- Code généré avec `unwrap()` → isolé dans `mod generated` avec `#[allow]`.
+- Glisser-déposer depuis l'Explorateur : pas via `DropArea` → `on_winit_window_event(DroppedFile)`.
+- `DragArea`/`DropArea` existent mais `DataTransfer` n'est pas public en Rust → glisser-déposer interne
+  fait main (ligne pressée qui suit la souris, cible calculée dans le `.slint`).
+- Les widgets standard prennent la couleur d'accent de Windows et n'exposent pas « en cours de
+  glisser » → curseurs maison `Bar`/`VBar` (corrige aussi le bug « la barre revient au départ »).
+- Glyphes ⏮ ⏭ ⤮ absents des polices Windows → icônes en tracés SVG.
+- Un `Text` étiré doit avoir `preferred-width: 0; min-width: 0` (colonnes alignées).
+- Propriété nommée `color` sur un composant hérité de `Rectangle` : interdit (renommée `tint`).
+- `ContextMenuArea` = **menu natif Windows** (fenêtre séparée).
+- `LineEdit` avec `input-type: number` refusait la saisie simulée → retiré.
+- winit appelle `OleInitialize` sur le thread UI : ne jamais y initialiser COM en MTA.
+
+**Audio** (symphonia 0.6 / cpal 0.18)
+- `cpal` 0.18 ne démarre plus le flux tout seul → `play()`. `symphonia` 0.6 casse l'API de la 0.5.
+- `symphonia-opus` ignore `trim_start/trim_end` et le pré-skip → découpe manuelle dans `TrackDecoder`.
+- MP3 / Opus : pré-roll de 100 ms après un seek.
+- Gapless avec rééchantillonnage : partager le rééchantillonneur entre morceaux de même fréquence ;
+  longueurs calculées en entiers (le flottant donnait +1 trame).
+- Fuite mémoire du tampon « staged » (RAM jusqu'à 77 Mo) → compactage dans `fill` + test.
+- FLAC avec `min_blocksize ≠ max_blocksize` refusé par symphonia (cas produit par `flacenc`).
+- AAC/M4A **pas gapless** (symphonia ignore `elst`) ; HE-AAC non pris en charge (1 fichier eSound).
+- Le Realtek de l'utilisateur mixe à 192 kHz : tout est rééchantillonné.
+
+**Bibliothèque / données**
+- `TrackId` change à chaque rescan → tout rattacher au chemin.
+- Index chemin → morceau en `String` = +2,7 Mo de RAM → empreintes vérifiées (`PathIndex`).
+- Albums multi-disques : pochette dans le dossier parent → héritage.
+- Recherche « fautes de frappe » à 2,2 s sur 100k → index de vocabulaire + distance OSA sur la pile.
+- rkyv choisi contre redb (chargement 0,8 ms contre 17 ms à 10k). `bincode` est mort, `jwalk` archivé.
+- SQLite range `1.0` comme l'entier `1` dans une colonne REAL → appliquer l'affinité.
+- eSound : doublons de fichiers, artistes « - Topic », titres YouTube « Artiste - Titre (Audio) ».
+
+**iPhone / synchro**
+- Pas de Mac : compilation sur GitHub Actions (`macos-15`, dépôt **privé** `kentix2K/onde`). Le jeton
+  `gh` a dû recevoir le droit `workflow` (`gh auth refresh -s workflow`, connexion par code d'appareil).
+- iOS 27 exige le cycle de vie par scènes → `UIApplicationSceneManifest` + `SlintWindowSceneDelegate`.
+- Réseau de l'école : isolation probable, /16 trop grand à parcourir → **USB** ; pas de balayage hors
+  `192.168.x.x`.
+- Une connexion USB inactive ne doit pas expirer (pas de délai de lecture côté PC pour les connexions
+  de confiance), sinon resynchro toutes les minutes.
+- Le PC ne doit pas refermer la connexion USB pendant l'échange `USERDATA` (pas de `kick_usb` dans
+  `sync_exchange`).
+
+---
+
+## 10. Limites connues et ce qui n'a pas été testé
+- **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par
+  `AVQueuePlayer` (dont les MP4 fragmentés d'eSound), écran verrouillé / casque, zones de sécurité,
+  tunnel USB jusqu'à l'app, autorisation réseau local. Premier point à vérifier avec lui.
+- Synchro Wi-Fi non chiffrée ; synchro USB seulement sous Windows (pas Linux).
+- Pas de surveillance des dossiers : une musique ajoutée hors d'onde n'est vue qu'au redémarrage.
+- Linux jamais compilé (pas de WSL) ; l'utilisateur testera sur Fedora.
+- Non testés à la main : dialogues natifs (ajout de dossier, import/export M3U8), clic dans les
+  sous-menus du menu contextuel, débranchement à chaud du casque sur PC, écoute réelle de l'égaliseur.
+- Recherche : à égalité, ordre alphabétique (pas de priorité au titre).
+- Binaire PC au-dessus de la cible (15,6 Mo pour 10) ; CPU fenêtre réduite en AAC à 0,52 %.
+
+## 11. Suite proposée
+1. **Retours de l'utilisateur sur l'iPhone** (installation, synchro USB, lecture) → corriger.
+2. **Phase 5** (PROMPT.md) : touches média / overlay Windows (`souvlaki`), restauration complète de
+   l'état au démarrage, liste des raccourcis (`?`), surveillance des dossiers (`notify`), ReplayGain,
+   passe d'optimisation (taille du binaire : essayer `opt-level = "s"`, `release-small`, retirer des
+   features ; CPU AAC), vérification de tous les budgets.
+3. Côté iPhone : pochette sur l'écran verrouillé (`MPMediaItemArtwork`), recherche, édition des
+   playlists, file d'attente, gapless AAC.
+4. **Phase 6** : exe portable, installateur facultatif, README en français.
+5. Linux (Fedora) : compilation et test par l'utilisateur ; usbmuxd en socket Unix si la synchro USB
+   y est voulue.
+
+## 12. Historique git
+`e07e5ef` phase 0 (outillage, spikes) · `ce8ae93` arbitrage · `0aa1785` phase 1 (moteur) · `66e2758`
+phase 2 (bibliothèque) · `af7057e` phase 3 (UI) · `0f7cd41` logo, thème rose, égaliseur, import eSound,
+correctif de la barre · `a78ac1a` phase 4 (playlists, favoris…) · `838f618` doublons eSound · `39f64d2`
+iPhone · `c072ec5` synchro Wi-Fi · `dc98f08` synchro USB · puis nettoyage et ce document.
