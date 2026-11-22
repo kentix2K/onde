@@ -4,12 +4,16 @@
 //! que le morceau courant et le suivant. Quand un morceau démarre (événement du moteur), on
 //! prépare aussitôt le suivant (`SetUpcoming`) : la lecture reste gapless, et toute
 //! modification de la file (lire ensuite, aléatoire, répétition) s'applique sans coupure.
+//!
+//! Playlists, favoris et écoutes sont rattachés aux **chemins** des fichiers (`path_index`
+//! fait le lien avec les numéros de l'index courant).
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use onde_audio::{Command, Event, Player};
 use onde_core::{PlayQueue, Repeat};
@@ -17,10 +21,14 @@ use onde_library::{AlbumId, Library, TrackId, TrackSort};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::covers_ui::{CoverUi, Loaded};
-use crate::generated::AppWindow;
-use crate::models::{AlbumGridModel, ArtistsModel, QueueModel, TracksModel, fmt_duration};
+use crate::generated::{AppWindow, PlaylistItem};
+use crate::models::{
+    AlbumGridModel, ArtistsModel, QueueModel, TrackState, TracksModel, fmt_duration,
+};
+use crate::pathindex::PathIndex;
 use crate::paths::{AppPaths, merge_roots};
 use crate::settings::Settings;
+use crate::userdata::{self, UserData};
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
 
 /// Vues (mêmes numéros que `Views` dans `app.slint`).
@@ -29,11 +37,13 @@ pub enum View {
     Tracks,
     Albums,
     Artists,
-    Playlists,
     Queue,
     Album(AlbumId),
     Artist(u32),
     Search,
+    Playlist(u64),
+    Favorites,
+    Recent,
     Equalizer,
 }
 
@@ -43,12 +53,23 @@ impl View {
             View::Tracks => 0,
             View::Albums => 1,
             View::Artists => 2,
-            View::Playlists => 3,
+            View::Playlist(_) => 3,
             View::Queue => 4,
             View::Album(_) | View::Artist(_) | View::Search => 5,
+            View::Favorites => 6,
+            View::Recent => 7,
             View::Equalizer => 8,
         }
     }
+}
+
+/// Écoute en cours de comptage : elle compte après min(30 s, moitié du morceau) **entendues**
+/// (le temps en pause ne compte pas).
+struct PendingPlay {
+    id: TrackId,
+    remaining: Duration,
+    /// Début de la période de lecture en cours (`None` en pause).
+    since: Option<Instant>,
 }
 
 pub struct App {
@@ -63,6 +84,7 @@ pub struct App {
     view: View,
     view_before_search: View,
     sort: TrackSort,
+    sort_by_plays: bool,
     sort_desc: bool,
     pub tracks: Rc<TracksModel>,
     pub albums: Rc<AlbumGridModel>,
@@ -81,6 +103,20 @@ pub struct App {
     pub pending_drops: Vec<PathBuf>,
     pub settings: Settings,
     eq_gains: Rc<VecModel<f32>>,
+    pub user: UserData,
+    /// Chemin → numéro de morceau dans l'index courant.
+    path_index: PathIndex,
+    state: Rc<TrackState>,
+    playlists_model: Rc<VecModel<PlaylistItem>>,
+    /// Vue playlist : ligne affichée → indice dans la playlist (les fichiers absents de
+    /// l'index ne sont pas affichés mais restent dans la playlist).
+    playlist_rows: Vec<usize>,
+    anchor: Option<usize>,
+    /// Clic simple sur une ligne déjà sélectionnée : la sélection ne se réduit qu'au
+    /// relâchement (sinon on ne pourrait pas glisser une multi-sélection).
+    press_defer: Option<usize>,
+    counting: Option<PendingPlay>,
+    count_timer: slint::Timer,
 }
 
 thread_local! {
@@ -104,6 +140,21 @@ pub fn post(f: impl FnOnce(&mut App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with_app(f));
 }
 
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Marque du pluriel d'un participe (« ajouté » / « ajoutés »).
+fn pl_s(n: usize) -> &'static str {
+    if n > 1 { "s" } else { "" }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n > 1 { many } else { one })
+}
+
 impl App {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -115,7 +166,8 @@ impl App {
         covers: Rc<RefCell<CoverUi>>,
         search_tx: crossbeam_channel::Sender<SearchMsg>,
     ) -> App {
-        let tracks = Rc::new(TracksModel::new(lib.clone()));
+        let state = Rc::new(TrackState::default());
+        let tracks = Rc::new(TracksModel::new(lib.clone(), state.clone()));
         let albums = Rc::new(AlbumGridModel::new(lib.clone(), covers.clone()));
         let artists = Rc::new(ArtistsModel::new(lib.clone()));
         let queue_model = Rc::new(QueueModel::new(lib.clone()));
@@ -131,6 +183,9 @@ impl App {
             .map(|(n, _)| SharedString::from(*n))
             .collect();
         ui.set_eq_presets(ModelRc::new(VecModel::from(presets)));
+        let playlists_model = Rc::new(VecModel::default());
+        ui.set_playlists(ModelRc::from(playlists_model.clone()));
+        let user = UserData::load(&paths.data_dir);
         App {
             ui: ui.as_weak(),
             lib,
@@ -142,6 +197,7 @@ impl App {
             view: View::Tracks,
             view_before_search: View::Tracks,
             sort: TrackSort::Artist,
+            sort_by_plays: false,
             sort_desc: false,
             tracks,
             albums,
@@ -160,6 +216,15 @@ impl App {
             pending_drops: Vec::new(),
             settings,
             eq_gains,
+            user,
+            path_index: PathIndex::default(),
+            state,
+            playlists_model,
+            playlist_rows: Vec::new(),
+            anchor: None,
+            press_defer: None,
+            counting: None,
+            count_timer: slint::Timer::default(),
         }
     }
 
@@ -171,6 +236,7 @@ impl App {
             ui.set_volume(volume);
         }
         self.refresh_eq();
+        self.refresh_playlists_model();
     }
 
     fn save_settings(&self) {
@@ -249,32 +315,65 @@ impl App {
         }
     }
 
+    fn path_str(&self, id: TrackId) -> Option<String> {
+        self.lib.path(id).map(|p| p.to_string_lossy().into_owned())
+    }
+
     // ------------------------------------------------------------------ bibliothèque
 
     /// Nouvel index (démarrage ou fin de scan) : on rafraîchit tout ce qui en dépend.
     pub fn set_library(&mut self, lib: Arc<Library>) {
         // La file garde ses morceaux : on retrouve leurs nouveaux numéros par le chemin.
         let old = self.lib.clone();
-        let mut by_path = std::collections::HashMap::new();
-        for id in 0..lib.track_count() as TrackId {
-            if let Some(p) = lib.path(id) {
-                by_path.insert(p, id);
-            }
-        }
-        let remap = |id: &TrackId| old.path(*id).and_then(|p| by_path.get(&p).copied());
+        let index = PathIndex::build(&lib);
+        let remap = |id: &TrackId| {
+            old.path(*id)
+                .and_then(|p| index.get(&lib, p.to_string_lossy().as_ref()))
+        };
         self.queue.remap(remap);
         self.engine = self.engine.iter().filter_map(remap).collect();
         self.now = self.now.and_then(|id| remap(&id));
+        if let Some(c) = self.counting.as_mut() {
+            match remap(&c.id) {
+                Some(id) => c.id = id,
+                None => {
+                    self.counting = None;
+                    self.count_timer.stop();
+                }
+            }
+        }
+        self.path_index = index;
         self.lib = lib.clone();
+        self.rebuild_track_state();
         let _ = self.search_tx.send(SearchMsg::SetLibrary(lib.clone()));
         self.covers.borrow_mut().clear();
         self.artists.set(&lib);
         self.refresh_view();
         self.refresh_queue();
         self.refresh_now_playing();
+        self.refresh_playlists_model();
         if let Some(ui) = self.ui() {
             ui.set_empty_library(lib.track_count() == 0);
         }
+    }
+
+    /// Favoris et écoutes → vecteurs indexés par numéro de morceau (lus par le modèle).
+    fn rebuild_track_state(&self) {
+        let n = self.lib.track_count();
+        let mut fav = vec![false; n];
+        for p in self.user.favorites.items() {
+            if let Some(id) = self.path_index.get(&self.lib, p) {
+                fav[id as usize] = true;
+            }
+        }
+        let mut plays = vec![0u32; n];
+        for (p, c) in self.user.plays.iter() {
+            if let Some(id) = self.path_index.get(&self.lib, p) {
+                plays[id as usize] = c;
+            }
+        }
+        *self.state.fav.borrow_mut() = fav;
+        *self.state.plays.borrow_mut() = plays;
     }
 
     pub fn start_scan(&mut self) {
@@ -301,10 +400,23 @@ impl App {
     fn on_lib_event(&mut self, ev: LibEvent) {
         match ev {
             LibEvent::Progress(t) => self.set_status(t),
-            LibEvent::Scanned(lib, summary) => {
+            LibEvent::Scanned(lib, summary, esound_playlists) => {
                 self.scanning = false;
                 self.set_library(lib);
                 self.set_status(summary);
+                // Playlists d'eSound : importées une seule fois (ensuite, ce sont celles
+                // d'onde, que l'utilisateur modifie à sa guise).
+                if !self.settings.esound_imported && !esound_playlists.is_empty() {
+                    self.settings.esound_imported = true;
+                    self.save_settings();
+                    let n = esound_playlists.len();
+                    self.import_playlists(esound_playlists, false);
+                    self.set_status(format!(
+                        "{} importée{} depuis eSound",
+                        plural(n, "playlist", "playlists"),
+                        pl_s(n)
+                    ));
+                }
                 if self.rescan_requested {
                     self.rescan_requested = false;
                     self.start_scan();
@@ -329,7 +441,7 @@ impl App {
         }
     }
 
-    fn set_status(&self, s: String) {
+    pub fn set_status(&self, s: String) {
         if let Some(ui) = self.ui() {
             ui.set_status_text(s.into());
         }
@@ -347,16 +459,41 @@ impl App {
         {
             ui.set_query(SharedString::new());
         }
+        if let Some(ui) = self.ui() {
+            ui.set_renaming(false);
+            ui.set_confirm_delete(false);
+        }
         self.view = v;
         self.refresh_view();
     }
 
     fn track_view_ids(&self) -> Vec<TrackId> {
+        if self.sort_by_plays {
+            let plays = self.state.plays.borrow();
+            let count = |id: &TrackId| plays.get(*id as usize).copied().unwrap_or(0);
+            let mut ids = self.lib.sorted(TrackSort::Artist).to_vec();
+            // Tri stable : à nombre d'écoutes égal, l'ordre par artiste est gardé.
+            if self.sort_desc {
+                ids.sort_by_key(count);
+            } else {
+                ids.sort_by_key(|id| std::cmp::Reverse(count(id)));
+            }
+            return ids;
+        }
         let mut ids = self.lib.sorted(self.sort).to_vec();
         if self.sort_desc {
             ids.reverse();
         }
         ids
+    }
+
+    /// Comme `refresh_view`, mais garde la position de défilement (édition d'une playlist).
+    fn refresh_view_keep_scroll(&mut self) {
+        let scroll = self.ui().map(|ui| ui.get_tracks_scroll());
+        self.refresh_view();
+        if let (Some(ui), Some(y)) = (self.ui(), scroll) {
+            ui.set_tracks_scroll(y);
+        }
     }
 
     pub fn refresh_view(&mut self) {
@@ -382,7 +519,6 @@ impl App {
                 "Artistes".into(),
                 slint::format!("{} artistes", lib.artist_count()),
             ),
-            View::Playlists => ("Playlists".into(), SharedString::new()),
             View::Queue => {
                 self.refresh_queue();
                 (
@@ -439,15 +575,89 @@ impl App {
                 )
             }
             View::Search => ("Recherche".into(), SharedString::new()),
+            View::Playlist(id) => match self.user.playlists.get(id) {
+                Some(p) => {
+                    let mut ids = Vec::with_capacity(p.items.len());
+                    self.playlist_rows.clear();
+                    let mut total_ms = 0u64;
+                    for (i, path) in p.items.iter().enumerate() {
+                        if let Some(t) = self.path_index.get(&lib, path) {
+                            ids.push(t);
+                            self.playlist_rows.push(i);
+                            total_ms += u64::from(lib.track(t).map_or(0, |r| r.duration_ms));
+                        }
+                    }
+                    let missing = p.items.len() - ids.len();
+                    let mut sub = format!(
+                        "{} · {}",
+                        plural(ids.len(), "morceau", "morceaux"),
+                        fmt_duration(total_ms.min(u64::from(u32::MAX)) as u32)
+                    );
+                    if missing > 0 {
+                        sub.push_str(&format!(
+                            " · {} (fichiers absents de la bibliothèque)",
+                            plural(missing, "introuvable", "introuvables")
+                        ));
+                    }
+                    let name = p.name.clone();
+                    self.tracks.set(&lib, ids);
+                    (name.into(), sub.into())
+                }
+                None => {
+                    self.view = View::Tracks;
+                    return self.refresh_view();
+                }
+            },
+            View::Favorites => {
+                // Le plus récemment aimé en premier.
+                let ids: Vec<TrackId> = self
+                    .user
+                    .favorites
+                    .items()
+                    .iter()
+                    .rev()
+                    .filter_map(|p| self.path_index.get(&lib, p))
+                    .collect();
+                let n = ids.len();
+                self.tracks.set(&lib, ids);
+                (
+                    "Favoris".into(),
+                    if n == 0 {
+                        "Clique sur ♡ (ou clic droit → Ajouter aux favoris) pour en ajouter".into()
+                    } else {
+                        plural(n, "morceau", "morceaux").into()
+                    },
+                )
+            }
+            View::Recent => {
+                let mut ids = lib.sorted(TrackSort::Added).to_vec();
+                ids.reverse();
+                let n = ids.len();
+                self.tracks.set(&lib, ids);
+                (
+                    "Récemment ajoutés".into(),
+                    slint::format!("{n} morceaux, du plus récent au plus ancien"),
+                )
+            }
             View::Equalizer => ("Égaliseur".into(), "10 bandes, de 31 Hz à 16 kHz".into()),
         };
+        self.anchor = None;
+        self.press_defer = None;
         ui.set_view(self.view.slint_index());
         ui.set_view_title(title);
         if self.view != View::Search {
             ui.set_view_subtitle(subtitle);
         }
+        ui.set_current_playlist(match self.view {
+            View::Playlist(id) => id as i32,
+            _ => -1,
+        });
         ui.set_sort_column(if self.view == View::Tracks {
-            sort_column(self.sort)
+            if self.sort_by_plays {
+                4
+            } else {
+                sort_column(self.sort)
+            }
         } else {
             -1
         });
@@ -460,16 +670,27 @@ impl App {
         if self.view != View::Tracks {
             return;
         }
+        if column == 4 {
+            if self.sort_by_plays {
+                self.sort_desc = !self.sort_desc;
+            } else {
+                self.sort_by_plays = true;
+                self.sort_desc = false;
+            }
+            self.refresh_view();
+            return;
+        }
         let s = match column {
             0 => TrackSort::Title,
             1 => TrackSort::Artist,
             2 => TrackSort::Album,
             _ => TrackSort::Duration,
         };
-        if s == self.sort {
+        if s == self.sort && !self.sort_by_plays {
             self.sort_desc = !self.sort_desc;
         } else {
             self.sort = s;
+            self.sort_by_plays = false;
             self.sort_desc = false;
         }
         self.refresh_view();
@@ -517,10 +738,99 @@ impl App {
         self.tracks.set_playing(self.now);
     }
 
+    // ------------------------------------------------------------------ sélection
+
+    pub fn row_pressed(&mut self, row: usize, ctrl: bool, shift: bool) {
+        if row >= self.tracks.len() {
+            return;
+        }
+        self.press_defer = None;
+        let mut sel = self.tracks.selected.borrow().clone();
+        if shift {
+            let a = self.anchor.unwrap_or(row);
+            if !ctrl {
+                sel.clear();
+            }
+            sel.extend(a.min(row)..=a.max(row));
+        } else if ctrl {
+            if !sel.remove(&row) {
+                sel.insert(row);
+            }
+            self.anchor = Some(row);
+        } else if sel.contains(&row) {
+            self.press_defer = Some(row);
+            self.anchor = Some(row);
+            return;
+        } else {
+            sel.clear();
+            sel.insert(row);
+            self.anchor = Some(row);
+        }
+        self.tracks.set_selection(sel);
+    }
+
+    pub fn row_released(&mut self, row: usize, ctrl: bool, shift: bool) {
+        if self.press_defer.take() == Some(row) && !ctrl && !shift {
+            self.tracks.set_selection(BTreeSet::from([row]));
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        if self.is_track_list() {
+            self.tracks.set_selection((0..self.tracks.len()).collect());
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.tracks.set_selection(BTreeSet::new());
+    }
+
+    fn is_track_list(&self) -> bool {
+        !matches!(
+            self.view,
+            View::Albums | View::Artists | View::Queue | View::Equalizer
+        )
+    }
+
+    /// Lignes visées par une action sur la ligne `row` (menu contextuel, cœur) : toute la
+    /// sélection si `row` en fait partie, sinon `row` seule (qui devient la sélection).
+    fn action_rows(&mut self, row: usize) -> Vec<usize> {
+        let sel = self.tracks.selected.borrow().clone();
+        if sel.contains(&row) {
+            sel.into_iter().collect()
+        } else if row < self.tracks.len() {
+            self.tracks.set_selection(BTreeSet::from([row]));
+            self.anchor = Some(row);
+            vec![row]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn rows_to_ids(&self, rows: &[usize]) -> Vec<TrackId> {
+        rows.iter().filter_map(|&r| self.tracks.id_at(r)).collect()
+    }
+
+    fn ids_to_paths(&self, ids: &[TrackId]) -> Vec<String> {
+        ids.iter().filter_map(|&id| self.path_str(id)).collect()
+    }
+
     // ------------------------------------------------------------------ lecture
 
-    /// Double-clic : on lit la liste affichée à partir de la ligne cliquée.
+    /// Double-clic ou « Lire » : une multi-sélection qui contient la ligne est lue seule ;
+    /// sinon on lit la liste affichée à partir de la ligne.
     pub fn play_row(&mut self, row: usize) {
+        let sel = self.tracks.selected.borrow().clone();
+        if sel.len() > 1 && sel.contains(&row) {
+            let rows: Vec<usize> = sel.into_iter().collect();
+            let start = rows.iter().position(|&r| r == row).unwrap_or(0);
+            let ids = self.rows_to_ids(&rows);
+            if !ids.is_empty() {
+                self.queue.set(ids, start);
+                self.start_current();
+            }
+            return;
+        }
         let ids = self.tracks.ids.borrow().clone();
         if row < ids.len() {
             self.queue.set(ids, row);
@@ -528,30 +838,69 @@ impl App {
         }
     }
 
+    /// Bouton « Lire » de l'en-tête : toute la liste affichée.
+    pub fn play_all(&mut self) {
+        let ids = self.tracks.ids.borrow().clone();
+        if ids.is_empty() {
+            return;
+        }
+        // En mode aléatoire, on démarre sur un morceau au hasard plutôt que toujours le premier.
+        let start = if self.queue.shuffle() {
+            (seed() as usize) % ids.len()
+        } else {
+            0
+        };
+        self.queue.set(ids, start);
+        self.start_current();
+    }
+
     pub fn play_next_row(&mut self, row: usize) {
-        if let Some(id) = self.tracks.id_at(row) {
-            let was_empty = self.queue.is_empty();
+        let rows = self.action_rows(row);
+        let ids = self.rows_to_ids(&rows);
+        if ids.is_empty() {
+            return;
+        }
+        let was_empty = self.queue.is_empty();
+        // Insérés « juste après le morceau en cours » un par un : à l'envers pour garder l'ordre.
+        for &id in ids.iter().rev() {
             self.queue.play_next(id);
-            if was_empty {
-                self.start_current()
-            } else {
-                self.sync_upcoming()
-            }
-            self.refresh_queue();
+        }
+        if was_empty {
+            self.start_current()
+        } else {
+            self.sync_upcoming()
+        }
+        self.refresh_queue();
+        if ids.len() > 1 {
+            self.set_status(format!(
+                "{} lu{} ensuite",
+                plural(ids.len(), "morceau", "morceaux"),
+                pl_s(ids.len())
+            ));
         }
     }
 
     pub fn enqueue_row(&mut self, row: usize) {
-        if let Some(id) = self.tracks.id_at(row) {
-            let was_empty = self.queue.is_empty();
-            self.queue.enqueue(id);
-            if was_empty {
-                self.start_current()
-            } else {
-                self.sync_upcoming()
-            }
-            self.refresh_queue();
+        let rows = self.action_rows(row);
+        let ids = self.rows_to_ids(&rows);
+        if ids.is_empty() {
+            return;
         }
+        let was_empty = self.queue.is_empty();
+        for &id in &ids {
+            self.queue.enqueue(id);
+        }
+        if was_empty {
+            self.start_current()
+        } else {
+            self.sync_upcoming()
+        }
+        self.refresh_queue();
+        self.set_status(format!(
+            "{} ajouté{} à la file d'attente",
+            plural(ids.len(), "morceau", "morceaux"),
+            pl_s(ids.len())
+        ));
     }
 
     /// Démarre le morceau courant de la file (et prépare le suivant).
@@ -613,6 +962,7 @@ impl App {
                 }
                 self.now = Some(id);
                 self.playing = true;
+                self.start_counting(id);
                 self.sync_upcoming();
                 self.refresh_now_playing();
                 self.refresh_queue();
@@ -628,6 +978,7 @@ impl App {
             }
             Event::EndOfQueue => {
                 self.playing = false;
+                self.pause_counting();
                 self.refresh_play_state();
             }
             Event::DeviceError(e) => self.set_status(format!("Audio : {e}")),
@@ -649,6 +1000,11 @@ impl App {
             _ => {
                 self.send(Command::TogglePause);
                 self.playing = !self.playing;
+                if self.playing {
+                    self.resume_counting();
+                } else {
+                    self.pause_counting();
+                }
                 self.refresh_play_state();
             }
         }
@@ -745,7 +1101,7 @@ impl App {
         let Some(ui) = self.ui() else { return };
         self.tracks.set_playing(self.now);
         match self.now.and_then(|id| self.lib.track(id).map(|t| (id, *t))) {
-            Some((_, t)) => {
+            Some((id, t)) => {
                 ui.set_now_title(self.lib.str(t.title).into());
                 let artist = self.lib.str(t.artist);
                 ui.set_now_artist(if artist.is_empty() {
@@ -753,6 +1109,14 @@ impl App {
                 } else {
                     artist.into()
                 });
+                ui.set_now_favorite(
+                    self.state
+                        .fav
+                        .borrow()
+                        .get(id as usize)
+                        .copied()
+                        .unwrap_or(false),
+                );
                 self.now_duration_ms = t.duration_ms;
                 ui.set_duration(t.duration_ms as f32 / 1000.0);
                 ui.set_duration_text(fmt_duration(t.duration_ms));
@@ -766,6 +1130,7 @@ impl App {
                 ui.set_now_title("Rien en lecture".into());
                 ui.set_now_artist(SharedString::new());
                 ui.set_now_has_cover(false);
+                ui.set_now_favorite(false);
             }
         }
         self.refresh_play_state();
@@ -836,6 +1201,460 @@ impl App {
         }
         self.update_position_timer();
     }
+
+    // ------------------------------------------------------------------ écoutes
+
+    fn start_counting(&mut self, id: TrackId) {
+        let dur = Duration::from_millis(u64::from(self.lib.track(id).map_or(0, |t| t.duration_ms)));
+        let threshold = (dur / 2)
+            .min(Duration::from_secs(30))
+            .max(Duration::from_millis(500));
+        self.counting = Some(PendingPlay {
+            id,
+            remaining: threshold,
+            since: None,
+        });
+        self.resume_counting();
+    }
+
+    fn pause_counting(&mut self) {
+        if let Some(c) = self.counting.as_mut()
+            && let Some(since) = c.since.take()
+        {
+            c.remaining = c.remaining.saturating_sub(since.elapsed());
+            self.count_timer.stop();
+        }
+    }
+
+    fn resume_counting(&mut self) {
+        if let Some(c) = self.counting.as_mut()
+            && c.since.is_none()
+        {
+            c.since = Some(Instant::now());
+            self.count_timer
+                .start(slint::TimerMode::SingleShot, c.remaining, || {
+                    with_app(|a| a.count_play())
+                });
+        }
+    }
+
+    fn count_play(&mut self) {
+        let Some(c) = self.counting.take() else {
+            return;
+        };
+        let Some(path) = self.path_str(c.id) else {
+            return;
+        };
+        let n = self.user.plays.increment(&path, now_secs());
+        if let Some(v) = self.state.plays.borrow_mut().get_mut(c.id as usize) {
+            *v = n;
+        }
+        self.tracks.refresh_ids(&[c.id]);
+        crate::persist::save(
+            userdata::plays_file(&self.paths.data_dir),
+            self.user.plays.to_text().into_bytes(),
+        );
+    }
+
+    // ------------------------------------------------------------------ favoris
+
+    fn save_favorites(&self) {
+        let text = userdata::to_m3u8("Favoris", self.user.favorites.items(), |p| {
+            self.track_info(p)
+        });
+        crate::persist::save(
+            userdata::favorites_file(&self.paths.data_dir),
+            text.into_bytes(),
+        );
+    }
+
+    fn set_favorite(&mut self, ids: &[TrackId], on: bool) {
+        for &id in ids {
+            let Some(path) = self.path_str(id) else {
+                continue;
+            };
+            if on {
+                self.user.favorites.add(path);
+            } else {
+                self.user.favorites.remove(&path);
+            }
+            if let Some(v) = self.state.fav.borrow_mut().get_mut(id as usize) {
+                *v = on;
+            }
+        }
+        self.save_favorites();
+        if self.view == View::Favorites {
+            self.refresh_view_keep_scroll();
+        } else {
+            self.tracks.refresh_ids(ids);
+        }
+        self.refresh_now_playing();
+    }
+
+    /// Cœur d'une ligne ou menu contextuel : bascule (toute la sélection si la ligne en fait
+    /// partie), selon l'état de la ligne cliquée.
+    pub fn toggle_favorite(&mut self, row: usize) {
+        let Some(clicked) = self.tracks.id_at(row) else {
+            return;
+        };
+        let on = !self
+            .state
+            .fav
+            .borrow()
+            .get(clicked as usize)
+            .copied()
+            .unwrap_or(false);
+        let rows = self.action_rows(row);
+        let ids = self.rows_to_ids(&rows);
+        self.set_favorite(&ids, on);
+        if ids.len() > 1 {
+            self.set_status(format!(
+                "{} {}{} des favoris",
+                plural(ids.len(), "morceau", "morceaux"),
+                if on { "ajouté" } else { "retiré" },
+                pl_s(ids.len())
+            ));
+        }
+    }
+
+    pub fn toggle_now_favorite(&mut self) {
+        let Some(id) = self.now else { return };
+        let on = !self
+            .state
+            .fav
+            .borrow()
+            .get(id as usize)
+            .copied()
+            .unwrap_or(false);
+        self.set_favorite(&[id], on);
+    }
+
+    // ------------------------------------------------------------------ playlists
+
+    /// (durée en s, « Artiste - Titre ») d'un chemin connu, pour les fichiers M3U8.
+    fn track_info(&self, path: &str) -> Option<(u32, String)> {
+        let id = self.path_index.get(&self.lib, path)?;
+        let t = self.lib.track(id)?;
+        let artist = self.lib.str(t.artist);
+        let title = self.lib.str(t.title);
+        let label = if artist.is_empty() {
+            title.to_string()
+        } else {
+            format!("{artist} - {title}")
+        };
+        Some((t.duration_ms / 1000, label))
+    }
+
+    fn save_playlist(&self, id: u64) {
+        if let Some(p) = self.user.playlists.get(id) {
+            let text = userdata::to_m3u8(&p.name, &p.items, |path| self.track_info(path));
+            crate::persist::save(
+                userdata::playlist_file(&self.paths.data_dir, id),
+                text.into_bytes(),
+            );
+        }
+    }
+
+    fn refresh_playlists_model(&self) {
+        let items: Vec<PlaylistItem> = self
+            .user
+            .playlists
+            .all()
+            .iter()
+            .map(|p| PlaylistItem {
+                id: p.id as i32,
+                name: p.name.as_str().into(),
+                count: p.items.len() as i32,
+            })
+            .collect();
+        self.playlists_model.set_vec(items);
+    }
+
+    pub fn open_playlist(&mut self, id: i32) {
+        if id >= 0 {
+            self.navigate(View::Playlist(id as u64));
+        }
+    }
+
+    /// Ouvre la playlist et passe son nom en mode édition.
+    fn open_and_rename(&mut self, id: u64) {
+        self.navigate(View::Playlist(id));
+        if let (Some(ui), Some(p)) = (self.ui(), self.user.playlists.get(id)) {
+            ui.invoke_begin_rename(p.name.as_str().into());
+        }
+    }
+
+    pub fn new_playlist(&mut self) {
+        let id = self.user.playlists.create("Nouvelle playlist", Vec::new());
+        self.save_playlist(id);
+        self.refresh_playlists_model();
+        self.open_and_rename(id);
+    }
+
+    pub fn add_to_playlist(&mut self, row: usize, playlist: i32) {
+        let rows = self.action_rows(row);
+        let ids = self.rows_to_ids(&rows);
+        self.add_ids_to_playlist(&ids, playlist as u64);
+    }
+
+    fn add_ids_to_playlist(&mut self, ids: &[TrackId], playlist: u64) {
+        let paths = self.ids_to_paths(ids);
+        if paths.is_empty() {
+            return;
+        }
+        let n = paths.len();
+        let Some(p) = self.user.playlists.get_mut(playlist) else {
+            return;
+        };
+        p.add(paths, None);
+        let name = p.name.clone();
+        self.save_playlist(playlist);
+        self.refresh_playlists_model();
+        if self.view == View::Playlist(playlist) {
+            self.refresh_view_keep_scroll();
+        }
+        self.set_status(format!(
+            "{} ajouté{} à « {name} »",
+            plural(n, "morceau", "morceaux"),
+            pl_s(n)
+        ));
+    }
+
+    pub fn add_to_new_playlist(&mut self, row: usize) {
+        let rows = self.action_rows(row);
+        let ids = self.rows_to_ids(&rows);
+        let paths = self.ids_to_paths(&ids);
+        let id = self.user.playlists.create("Nouvelle playlist", paths);
+        self.save_playlist(id);
+        self.refresh_playlists_model();
+        self.open_and_rename(id);
+    }
+
+    /// Indices dans la playlist ouverte des lignes affichées `rows`.
+    fn playlist_indices(&self, rows: &[usize]) -> Vec<usize> {
+        rows.iter()
+            .filter_map(|&r| self.playlist_rows.get(r).copied())
+            .collect()
+    }
+
+    pub fn remove_from_playlist(&mut self, row: usize) {
+        let View::Playlist(id) = self.view else {
+            return;
+        };
+        let rows = self.action_rows(row);
+        self.remove_rows_from_playlist(id, &rows);
+    }
+
+    fn remove_rows_from_playlist(&mut self, id: u64, rows: &[usize]) {
+        let idx = self.playlist_indices(rows);
+        let Some(p) = self.user.playlists.get_mut(id) else {
+            return;
+        };
+        p.remove_indices(&idx);
+        self.save_playlist(id);
+        self.refresh_playlists_model();
+        self.refresh_view_keep_scroll();
+        self.set_status(format!(
+            "{} retiré{} de la playlist",
+            plural(idx.len(), "morceau", "morceaux"),
+            pl_s(idx.len())
+        ));
+    }
+
+    /// Touche Suppr : retire la sélection de la playlist ouverte, ou des favoris.
+    pub fn delete_selection(&mut self) {
+        let rows: Vec<usize> = self.tracks.selected.borrow().iter().copied().collect();
+        if rows.is_empty() {
+            return;
+        }
+        match self.view {
+            View::Playlist(id) => self.remove_rows_from_playlist(id, &rows),
+            View::Favorites => {
+                let ids = self.rows_to_ids(&rows);
+                self.set_favorite(&ids, false);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn rename_playlist(&mut self, name: String) {
+        let View::Playlist(id) = self.view else {
+            return;
+        };
+        if self.user.playlists.rename(id, &name) {
+            self.save_playlist(id);
+            self.refresh_playlists_model();
+            self.refresh_view_keep_scroll();
+        }
+    }
+
+    pub fn delete_playlist(&mut self) {
+        let View::Playlist(id) = self.view else {
+            return;
+        };
+        if let Some(p) = self.user.playlists.delete(id) {
+            crate::persist::remove(userdata::playlist_file(&self.paths.data_dir, id));
+            self.refresh_playlists_model();
+            self.navigate(View::Tracks);
+            self.set_status(format!("Playlist « {} » supprimée", p.name));
+        }
+    }
+
+    /// Crée des playlists à partir de listes de chemins (import M3U8 ou eSound).
+    pub fn import_playlists(&mut self, lists: Vec<(String, Vec<String>)>, open_last: bool) {
+        let mut found = 0usize;
+        let mut total = 0usize;
+        let mut last = None;
+        for (name, paths) in lists {
+            total += paths.len();
+            found += paths
+                .iter()
+                .filter(|p| self.path_index.get(&self.lib, p).is_some())
+                .count();
+            let id = self.user.playlists.create(&name, paths);
+            self.save_playlist(id);
+            last = Some(id);
+        }
+        self.refresh_playlists_model();
+        if open_last && let Some(id) = last {
+            self.navigate(View::Playlist(id));
+        }
+        if total > found {
+            self.set_status(format!(
+                "Import : {found} morceaux sur {total} trouvés dans la bibliothèque"
+            ));
+        }
+    }
+
+    pub fn import_playlist_dialog(&self) {
+        let _ = std::thread::Builder::new()
+            .name("onde-dialog".into())
+            .spawn(|| {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Importer des playlists")
+                    .add_filter("Playlist M3U / M3U8", &["m3u8", "m3u"])
+                    .pick_files();
+                if let Some(files) = picked {
+                    let lists = read_playlist_files(&files);
+                    post(move |a| a.import_playlists(lists, true));
+                }
+            });
+    }
+
+    pub fn export_playlist_dialog(&self) {
+        let View::Playlist(id) = self.view else {
+            return;
+        };
+        let Some(p) = self.user.playlists.get(id) else {
+            return;
+        };
+        let text = userdata::to_m3u8(&p.name, &p.items, |path| self.track_info(path));
+        let file_name = format!("{}.m3u8", sanitize_file_name(&p.name));
+        let _ = std::thread::Builder::new()
+            .name("onde-dialog".into())
+            .spawn(move || {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Exporter la playlist")
+                    .add_filter("Playlist M3U8", &["m3u8"])
+                    .set_file_name(&file_name)
+                    .save_file();
+                if let Some(dest) = picked {
+                    let msg = match crate::persist::write_atomic(&dest, text.as_bytes()) {
+                        Ok(()) => format!("Playlist exportée : {}", dest.display()),
+                        Err(e) => format!("Export impossible : {e}"),
+                    };
+                    post(move |a| a.set_status(msg));
+                }
+            });
+    }
+
+    // ------------------------------------------------------------------ glisser-déposer
+
+    pub fn drag_begin(&mut self) {
+        self.press_defer = None;
+        let n = self.tracks.selected.borrow().len();
+        if let Some(ui) = self.ui() {
+            ui.set_drag_label(plural(n, "morceau", "morceaux").into());
+        }
+    }
+
+    pub fn drag_drop(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let rows: Vec<usize> = self.tracks.selected.borrow().iter().copied().collect();
+        if rows.is_empty() {
+            return;
+        }
+        // 1. Sur une playlist de la barre latérale : ajout.
+        let target = ui.get_drop_playlist();
+        if target >= 0 {
+            if let Some(p) = self.user.playlists.all().get(target as usize) {
+                let id = p.id;
+                let ids = self.rows_to_ids(&rows);
+                self.add_ids_to_playlist(&ids, id);
+            }
+            return;
+        }
+        // 2. Dans la playlist ouverte : déplacement.
+        let drop_row = ui.get_drop_row();
+        let View::Playlist(id) = self.view else {
+            return;
+        };
+        if drop_row < 0 {
+            return;
+        }
+        let idx = self.playlist_indices(&rows);
+        let to = self
+            .playlist_rows
+            .get(drop_row as usize)
+            .copied()
+            .unwrap_or_else(|| self.user.playlists.get(id).map_or(0, |p| p.items.len()));
+        let Some(p) = self.user.playlists.get_mut(id) else {
+            return;
+        };
+        let new_pos = p.move_indices(&idx, to);
+        self.save_playlist(id);
+        self.refresh_view_keep_scroll();
+        // La sélection suit les morceaux déplacés.
+        let sel: BTreeSet<usize> = new_pos
+            .iter()
+            .filter_map(|i| self.playlist_rows.iter().position(|r| r == i))
+            .collect();
+        self.tracks.set_selection(sel);
+    }
+}
+
+/// Lit des fichiers M3U/M3U8 (hors du thread UI) : (nom, chemins).
+pub fn read_playlist_files(files: &[PathBuf]) -> Vec<(String, Vec<String>)> {
+    files
+        .iter()
+        .filter_map(|f| {
+            let bytes = std::fs::read(f).ok()?;
+            let text = String::from_utf8_lossy(&bytes);
+            let m = onde_core::m3u::parse(&text, f.parent());
+            let name = m.name.unwrap_or_else(|| {
+                f.file_stem().map_or("Playlist importée".into(), |s| {
+                    s.to_string_lossy().into_owned()
+                })
+            });
+            Some((name, m.paths))
+        })
+        .collect()
+}
+
+/// Nom de fichier sûr (Windows interdit `\ / : * ? " < > |`).
+fn sanitize_file_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if "\\/:*?\"<>|".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let s = s.trim().trim_end_matches('.').to_string();
+    if s.is_empty() { "playlist".into() } else { s }
 }
 
 fn sort_column(s: TrackSort) -> i32 {

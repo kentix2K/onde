@@ -66,6 +66,12 @@ pub fn merge_roots(roots: &mut Vec<PathBuf>, added: Vec<PathBuf>) -> bool {
     changed
 }
 
+pub fn is_playlist_file(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("m3u8") || e.eq_ignore_ascii_case("m3u"))
+}
+
 pub fn is_audio_file(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         onde_library::scan::AUDIO_EXTENSIONS

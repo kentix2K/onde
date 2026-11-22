@@ -7,6 +7,15 @@ export struct TrackRow {
     album: string,
     duration: string,
     playing: bool,
+    selected: bool,
+    favorite: bool,
+    plays: int,
+}
+
+export struct PlaylistItem {
+    id: int,
+    name: string,
+    count: int,
 }
 
 export struct AlbumCell {
@@ -96,6 +105,49 @@ export global Icons {
     out property <string> up: "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z";
     out property <string> down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
     out property <string> close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
+    out property <string> favorite: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
+    out property <string> favorite-border: "M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z";
+    out property <string> add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+    out property <string> import: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z";
+    out property <string> export: "M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z";
+    out property <string> edit: "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
+    out property <string> delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+}
+
+// Bouton texte (avec icône facultative) de l'en-tête des vues.
+component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> primary;
+    in property <bool> danger;
+    callback clicked;
+    height: 32px;
+    border-radius: 16px;
+    background: root.primary ? (ta.has-hover ? #ff79b0 : Theme.accent) : (root.danger ? (ta.has-hover ? #c2185b : #a3164d) : (ta.has-hover ? Theme.hover : Theme.raised));
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 6px;
+        if root.icon != "": Path {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.icon;
+            fill: root.primary ? #000000 : Theme.text;
+        }
+        Text {
+            text: root.text;
+            color: root.primary ? #000000 : Theme.text;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 component IconButton inherits Rectangle {
@@ -307,6 +359,24 @@ export component AppWindow inherits Window {
     in property <[AlbumRow]> album-rows;
     in property <[ArtistRow]> artists;
     in property <[QueueRow]> queue;
+    in property <[PlaylistItem]> playlists;
+    // Identifiant de la playlist ouverte (-1 : aucune), pour la surligner dans la barre latérale.
+    in property <int> current-playlist: -1;
+    in property <bool> now-favorite;
+
+    // Renommage d'une playlist (champ dans l'en-tête) et confirmation de suppression.
+    in-out property <bool> renaming;
+    in-out property <bool> confirm-delete;
+
+    // Glisser-déposer interne de morceaux (vers une playlist de la barre latérale, ou pour
+    // réordonner une playlist).
+    in-out property <bool> dragging;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    in property <string> drag-label;
+    in-out property <int> drop-row: -1;
+    out property <int> drop-playlist: (root.dragging && root.drag-x < 210px && root.drag-y >= pl-list.absolute-position.y && root.drag-y < pl-list.absolute-position.y + pl-list.height) ? floor((root.drag-y - pl-list.absolute-position.y - pl-list.content-y) / 30px) : -1;
+    property <bool> reorderable: root.view == Views.playlists && root.sort-column < 0;
     in property <int> sort-column: -1;
     in property <bool> sort-desc;
     in property <string> status-text;
@@ -365,6 +435,35 @@ export component AppWindow inherits Window {
     callback eq-select-preset(int);
     callback eq-band(int, float);
     callback eq-commit();
+    // Sélection et glisser-déposer dans les listes de morceaux
+    callback row-pressed(int, bool, bool);
+    callback row-released(int, bool, bool);
+    callback drag-begin();
+    callback drag-drop();
+    callback select-all();
+    callback clear-selection();
+    callback delete-selection();
+    // Favoris, playlists
+    callback toggle-favorite(int);
+    callback toggle-now-favorite();
+    callback add-to-playlist(int, int);
+    callback add-to-new-playlist(int);
+    callback remove-from-playlist(int);
+    callback open-playlist(int);
+    callback new-playlist();
+    callback import-playlist();
+    callback export-playlist();
+    callback rename-playlist(string);
+    callback delete-playlist();
+    callback play-all();
+
+    // Passe l'en-tête en mode « renommer » (champ prérempli et sélectionné).
+    public function begin-rename(name: string) {
+        rename-edit.text = name;
+        root.renaming = true;
+        rename-edit.focus();
+        rename-edit.select-all();
+    }
 
     // « 3:07 » (ou « 1:02:03 ») à partir de secondes, pour l'aperçu pendant un glisser.
     pure function fmt-time(secs: float) -> string {
@@ -408,6 +507,18 @@ export component AppWindow inherits Window {
                 root.previous();
                 return accept;
             }
+            if (event.modifiers.control && (event.text == "a" || event.text == "A")) {
+                root.select-all();
+                return accept;
+            }
+            if (event.text == Key.Delete) {
+                root.delete-selection();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.clear-selection();
+                return accept;
+            }
             reject
         }
 
@@ -437,10 +548,37 @@ export component AppWindow inherits Window {
                         NavItem { text: "Morceaux"; active: root.view == Views.tracks; clicked => { root.navigate(Views.tracks); } }
                         NavItem { text: "Albums"; active: root.view == Views.albums; clicked => { root.navigate(Views.albums); } }
                         NavItem { text: "Artistes"; active: root.view == Views.artists; clicked => { root.navigate(Views.artists); } }
-                        NavItem { text: "Playlists"; active: root.view == Views.playlists; clicked => { root.navigate(Views.playlists); } }
+                        NavItem { text: "Récemment ajoutés"; active: root.view == Views.recent; clicked => { root.navigate(Views.recent); } }
+                        NavItem { text: "Favoris"; active: root.view == Views.favorites; clicked => { root.navigate(Views.favorites); } }
                         NavItem { text: "File d'attente"; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
                         NavItem { text: "Égaliseur"; active: root.view == Views.equalizer; clicked => { root.navigate(Views.equalizer); } }
-                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            height: 36px;
+                            padding-top: 8px;
+                            padding-left: 12px;
+                            spacing: 2px;
+                            Text { horizontal-stretch: 1; text: "PLAYLISTS"; color: Theme.text-faint; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                            IconButton { icon: Icons.import; size: 26px; icon-size: 16px; clicked => { root.import-playlist(); } }
+                            IconButton { icon: Icons.add; size: 26px; icon-size: 18px; clicked => { root.new-playlist(); } }
+                        }
+                        pl-list := ListView {
+                            vertical-stretch: 1;
+                            for p[k] in root.playlists: Rectangle {
+                                height: 30px;
+                                border-radius: 6px;
+                                background: root.drop-playlist == k ? Theme.accent-tint : (p.id == root.current-playlist && root.view == Views.playlists ? Theme.raised : (pl-ta.has-hover ? Theme.hover : transparent));
+                                border-width: root.drop-playlist == k ? 1px : 0px;
+                                border-color: Theme.accent;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 8px;
+                                    spacing: 6px;
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 1; text: p.name; color: p.id == root.current-playlist && root.view == Views.playlists ? Theme.text : Theme.text-dim; vertical-alignment: center; overflow: elide; }
+                                    Text { text: p.count; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; }
+                                }
+                                pl-ta := TouchArea { clicked => { root.open-playlist(p.id); } }
+                            }
+                        }
                         Text {
                             text: root.status-text;
                             color: Theme.text-faint;
@@ -468,8 +606,33 @@ export component AppWindow inherits Window {
                         height: 40px;
                         VerticalLayout {
                             alignment: center;
-                            Text { text: root.view-title; font-size: 20px; font-weight: 700; color: Theme.text; overflow: elide; }
+                            horizontal-stretch: 1;
+                            Text { visible: !root.renaming; text: root.view-title; font-size: 20px; font-weight: 700; color: Theme.text; overflow: elide; }
+                            rename-edit := LineEdit {
+                                visible: root.renaming;
+                                height: root.renaming ? 32px : 0px;
+                                accepted(t) => { root.renaming = false; root.rename-playlist(t); keys.focus(); }
+                                key-pressed(event) => {
+                                    if (event.text == Key.Escape) {
+                                        root.renaming = false;
+                                        keys.focus();
+                                        return accept;
+                                    }
+                                    reject
+                                }
+                            }
                             Text { text: root.view-subtitle; font-size: 12px; color: Theme.text-faint; overflow: elide; }
+                        }
+                        if root.view == Views.tracks || root.view == Views.detail || root.view == Views.playlists || root.view == Views.favorites || root.view == Views.recent: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            PillButton { text: "Lire"; icon: Icons.play; primary: true; clicked => { root.play-all(); } }
+                            if root.view == Views.playlists: IconButton { icon: Icons.edit; size: 32px; icon-size: 18px; clicked => { root.begin-rename(root.view-title); } }
+                            if root.view == Views.playlists: IconButton { icon: Icons.export; size: 32px; icon-size: 18px; clicked => { root.export-playlist(); } }
+                            if root.view == Views.playlists && !root.confirm-delete: IconButton { icon: Icons.delete; size: 32px; icon-size: 18px; clicked => { root.confirm-delete = true; } }
+                            if root.view == Views.playlists && root.confirm-delete: PillButton { text: "Supprimer la playlist ?"; danger: true; clicked => { root.confirm-delete = false; root.delete-playlist(); } }
                         }
                         search := LineEdit {
                             width: 320px;
@@ -490,7 +653,7 @@ export component AppWindow inherits Window {
                     }
 
                     // -- Vue « morceaux » (aussi utilisée pour un album, un artiste, une recherche)
-                    if root.view == Views.tracks || root.view == Views.detail: VerticalLayout {
+                    if root.view == Views.tracks || root.view == Views.detail || root.view == Views.playlists || root.view == Views.favorites || root.view == Views.recent: VerticalLayout {
                         Rectangle {
                             height: 28px;
                             HorizontalLayout {
@@ -500,7 +663,9 @@ export component AppWindow inherits Window {
                                 HeaderCell { horizontal-stretch: 4; text: "Titre"; column: 0; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
                                 HeaderCell { horizontal-stretch: 3; text: "Artiste"; column: 1; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
                                 HeaderCell { horizontal-stretch: 3; text: "Album"; column: 2; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
-                                HeaderCell { width: 64px; text: "Durée"; column: 3; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                Rectangle { width: 20px; }
+                                HeaderCell { width: 56px; text: "Écoutes"; column: 4; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                HeaderCell { width: 56px; text: "Durée"; column: 3; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
                             }
                         }
                         ListView {
@@ -509,17 +674,58 @@ export component AppWindow inherits Window {
                             for row[i] in root.tracks: Rectangle {
                                 height: Theme.row-height;
                                 border-radius: 4px;
-                                background: row-ta.has-hover ? Theme.hover : (mod(i, 2) == 0 ? transparent : #15151a);
+                                background: row.selected ? Theme.accent-tint : (row-ta.has-hover ? Theme.hover : (mod(i, 2) == 0 ? transparent : #15151a));
                                 ContextMenuArea {
                                     Menu {
                                         MenuItem { title: "Lire"; activated => { root.play-track(i); } }
                                         MenuItem { title: "Lire ensuite"; activated => { root.play-next(i); } }
                                         MenuItem { title: "Ajouter à la file d'attente"; activated => { root.enqueue(i); } }
+                                        MenuSeparator { }
+                                        Menu {
+                                            title: "Ajouter à une playlist";
+                                            MenuItem { title: "Nouvelle playlist…"; activated => { root.add-to-new-playlist(i); } }
+                                            MenuSeparator { }
+                                            for p in root.playlists: MenuItem { title: p.name; activated => { root.add-to-playlist(i, p.id); } }
+                                        }
+                                        MenuItem { title: row.favorite ? "Retirer des favoris" : "Ajouter aux favoris"; activated => { root.toggle-favorite(i); } }
+                                        if root.view == Views.playlists: MenuItem { title: "Retirer de la playlist"; activated => { root.remove-from-playlist(i); } }
                                     }
                                     row-ta := TouchArea {
+                                        pointer-event(e) => {
+                                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                                keys.focus();
+                                                root.row-pressed(i, e.modifiers.control, e.modifiers.shift);
+                                            }
+                                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                                                if (root.dragging) {
+                                                    root.drag-drop();
+                                                    root.dragging = false;
+                                                    root.drop-row = -1;
+                                                } else {
+                                                    root.row-released(i, e.modifiers.control, e.modifiers.shift);
+                                                }
+                                            }
+                                        }
+                                        moved => {
+                                            if (self.pressed) {
+                                                if (!root.dragging && (abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px)) {
+                                                    root.dragging = true;
+                                                    root.drag-begin();
+                                                }
+                                                if (root.dragging) {
+                                                    root.drag-x = self.absolute-position.x + self.mouse-x;
+                                                    root.drag-y = self.absolute-position.y + self.mouse-y;
+                                                    // Ligne d'insertion : les lignes ont toutes la même hauteur.
+                                                    root.drop-row = root.reorderable && root.drag-x >= 210px ? max(0, min(root.tracks.length, i + round(self.mouse-y / Theme.row-height))) : -1;
+                                                }
+                                            }
+                                        }
                                         double-clicked => { root.play-track(i); }
                                     }
                                 }
+                                // Repère d'insertion pendant un glisser dans une playlist.
+                                if root.dragging && root.drop-row == i: Rectangle { y: 0; height: 2px; background: Theme.accent; }
+                                if root.dragging && root.drop-row == root.tracks.length && i == root.tracks.length - 1: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
                                 HorizontalLayout {
                                     padding-left: 10px;
                                     padding-right: 10px;
@@ -527,7 +733,20 @@ export component AppWindow inherits Window {
                                     Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: (row.playing ? "▶ " : "") + row.title; color: row.playing ? Theme.accent : Theme.text; vertical-alignment: center; overflow: elide; }
                                     Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.artist; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
                                     Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.album; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
-                                    Text { width: 64px; text: row.duration; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
+                                    Rectangle {
+                                        width: 20px;
+                                        // Cœur : plein si favori ; contour au survol de la ligne.
+                                        if row.favorite || row-ta.has-hover: Text {
+                                            text: row.favorite ? "♥" : "♡";
+                                            color: row.favorite ? Theme.accent : (heart-ta.has-hover ? Theme.text : Theme.text-faint);
+                                            font-size: 15px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                        heart-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-favorite(i); } }
+                                    }
+                                    Text { width: 56px; text: row.plays > 0 ? row.plays : ""; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
+                                    Text { width: 56px; text: row.duration; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
                                 }
                             }
                         }
@@ -584,12 +803,6 @@ export component AppWindow inherits Window {
                             }
                             art-ta := TouchArea { clicked => { root.open-artist(a.id); } }
                         }
-                    }
-
-                    // -- Vue « playlists » (phase 4)
-                    if root.view == Views.playlists: Rectangle {
-                        vertical-stretch: 1;
-                        Text { text: "Les playlists arrivent à la phase 4."; color: Theme.text-faint; horizontal-alignment: center; vertical-alignment: center; }
                     }
 
                     // -- Égaliseur : préréglages à gauche, 10 bandes à droite
@@ -716,8 +929,15 @@ export component AppWindow inherits Window {
                         }
                         VerticalLayout {
                             alignment: center;
+                            horizontal-stretch: 1;
                             Text { text: root.now-title; color: Theme.text; overflow: elide; font-weight: 600; }
                             Text { text: root.now-artist; color: Theme.text-dim; overflow: elide; font-size: 12px; }
+                        }
+                        if root.now-title != "Rien en lecture": IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: root.now-favorite ? Icons.favorite : Icons.favorite-border;
+                            active: root.now-favorite;
+                            clicked => { root.toggle-now-favorite(); }
                         }
                     }
                     // Contrôles + progression
@@ -761,6 +981,24 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+        }
+    }
+
+    if root.dragging: Rectangle {
+        x: root.drag-x + 14px;
+        y: root.drag-y + 10px;
+        width: ghost-text.preferred-width + 24px;
+        height: 28px;
+        border-radius: 14px;
+        background: Theme.accent;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000080;
+        ghost-text := Text {
+            text: root.drag-label;
+            color: #000000;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 

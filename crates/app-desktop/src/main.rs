@@ -8,10 +8,12 @@ mod app;
 mod bench;
 mod covers_ui;
 mod models;
+mod pathindex;
 mod paths;
 mod persist;
 mod platform;
 mod settings;
+mod userdata;
 mod workers;
 
 use std::cell::RefCell;
@@ -123,9 +125,11 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let r = ui.run();
-    // Fermeture propre : le moteur audio s'arrête avec l'appli.
+    // Fermeture propre : le moteur audio s'arrête avec l'appli, et les dernières écritures
+    // (réglages, playlists, écoutes) sont terminées avant de quitter.
     app::APP.with(|a| *a.borrow_mut() = None);
     drop(app);
+    persist::flush();
     r
 }
 
@@ -135,8 +139,9 @@ fn wire_callbacks(ui: &AppWindow) {
             a.navigate(match v {
                 1 => View::Albums,
                 2 => View::Artists,
-                3 => View::Playlists,
                 4 => View::Queue,
+                6 => View::Favorites,
+                7 => View::Recent,
                 8 => View::Equalizer,
                 _ => View::Tracks,
             })
@@ -166,6 +171,25 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_eq_select_preset(|i| with_app(|a| a.eq_select_preset(i.max(0) as usize)));
     ui.on_eq_band(|i, v| with_app(|a| a.eq_band(i.max(0) as usize, v)));
     ui.on_eq_commit(|| with_app(|a| a.eq_commit()));
+    ui.on_row_pressed(|r, c, s| with_app(|a| a.row_pressed(r.max(0) as usize, c, s)));
+    ui.on_row_released(|r, c, s| with_app(|a| a.row_released(r.max(0) as usize, c, s)));
+    ui.on_drag_begin(|| with_app(|a| a.drag_begin()));
+    ui.on_drag_drop(|| with_app(|a| a.drag_drop()));
+    ui.on_select_all(|| with_app(|a| a.select_all()));
+    ui.on_clear_selection(|| with_app(|a| a.clear_selection()));
+    ui.on_delete_selection(|| with_app(|a| a.delete_selection()));
+    ui.on_toggle_favorite(|r| with_app(|a| a.toggle_favorite(r.max(0) as usize)));
+    ui.on_toggle_now_favorite(|| with_app(|a| a.toggle_now_favorite()));
+    ui.on_add_to_playlist(|r, p| with_app(|a| a.add_to_playlist(r.max(0) as usize, p)));
+    ui.on_add_to_new_playlist(|r| with_app(|a| a.add_to_new_playlist(r.max(0) as usize)));
+    ui.on_remove_from_playlist(|r| with_app(|a| a.remove_from_playlist(r.max(0) as usize)));
+    ui.on_open_playlist(|id| with_app(|a| a.open_playlist(id)));
+    ui.on_new_playlist(|| with_app(|a| a.new_playlist()));
+    ui.on_import_playlist(|| with_app(|a| a.import_playlist_dialog()));
+    ui.on_export_playlist(|| with_app(|a| a.export_playlist_dialog()));
+    ui.on_rename_playlist(|t| with_app(|a| a.rename_playlist(t.to_string())));
+    ui.on_delete_playlist(|| with_app(|a| a.delete_playlist()));
+    ui.on_play_all(|| with_app(|a| a.play_all()));
     ui.on_add_folder(|| {
         // Le dialogue système tourne sur son propre thread : l'UI ne bloque pas.
         let _ = std::thread::Builder::new()
@@ -210,7 +234,19 @@ fn wire_window_events(ui: &AppWindow) {
                     || {
                         with_app(|a| {
                             let dropped = std::mem::take(&mut a.pending_drops);
-                            let added: Vec<PathBuf> = dropped
+                            // Fichiers .m3u / .m3u8 : import de playlists (lus hors du thread UI).
+                            let (lists, others): (Vec<PathBuf>, Vec<PathBuf>) = dropped
+                                .into_iter()
+                                .partition(|p| paths::is_playlist_file(p));
+                            if !lists.is_empty() {
+                                let _ = std::thread::Builder::new()
+                                    .name("onde-import".into())
+                                    .spawn(move || {
+                                        let read = app::read_playlist_files(&lists);
+                                        post(move |a| a.import_playlists(read, true));
+                                    });
+                            }
+                            let added: Vec<PathBuf> = others
                                 .into_iter()
                                 .filter(|p| p.is_dir() || paths::is_audio_file(p))
                                 .collect();

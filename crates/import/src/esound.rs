@@ -212,12 +212,14 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
         let c = Cols::new(t, &[key, "artist_id", "is_main"]);
         let mut by: HashMap<String, Vec<(bool, String)>> = HashMap::new();
         for r in c.rows() {
-            if let Some(name) = author_name.get(c.text(r, "artist_id"))
-                && !name.is_empty()
-            {
-                by.entry(c.text(r, key).to_string())
-                    .or_default()
-                    .push((c.int(r, "is_main") == Some(1), (*name).to_string()));
+            if let Some(name) = author_name.get(c.text(r, "artist_id")) {
+                // Chaînes « Artiste - Topic » générées par YouTube : on garde l'artiste.
+                let name = name.strip_suffix(" - Topic").unwrap_or(name).trim();
+                if !name.is_empty() {
+                    by.entry(c.text(r, key).to_string())
+                        .or_default()
+                        .push((c.int(r, "is_main") == Some(1), name.to_string()));
+                }
             }
         }
         by.into_iter()

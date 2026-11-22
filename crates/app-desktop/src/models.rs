@@ -2,7 +2,7 @@
 //! demande `row_data` que pour les lignes visibles (listes virtualisées).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -37,20 +37,33 @@ fn album_or_unknown(s: &str) -> SharedString {
     }
 }
 
-/// Liste de morceaux (vue Morceaux, détail d'album ou d'artiste, résultats de recherche).
+/// État par morceau qui ne vient pas de l'index (favori, nombre d'écoutes), indexé par
+/// `TrackId` et recalculé à chaque nouvel index (ces données sont rattachées aux chemins).
+#[derive(Default)]
+pub struct TrackState {
+    pub fav: RefCell<Vec<bool>>,
+    pub plays: RefCell<Vec<u32>>,
+}
+
+/// Liste de morceaux (vue Morceaux, album, artiste, recherche, playlist, favoris, récents).
 pub struct TracksModel {
     pub lib: RefCell<Arc<Library>>,
     pub ids: RefCell<Vec<TrackId>>,
     pub playing: Cell<Option<TrackId>>,
+    pub state: Rc<TrackState>,
+    /// Lignes sélectionnées (multi-sélection Ctrl / Maj).
+    pub selected: RefCell<BTreeSet<usize>>,
     notify: ModelNotify,
 }
 
 impl TracksModel {
-    pub fn new(lib: Arc<Library>) -> Self {
+    pub fn new(lib: Arc<Library>, state: Rc<TrackState>) -> Self {
         TracksModel {
             lib: RefCell::new(lib),
             ids: RefCell::new(Vec::new()),
             playing: Cell::new(None),
+            state,
+            selected: RefCell::new(BTreeSet::new()),
             notify: ModelNotify::default(),
         }
     }
@@ -58,7 +71,36 @@ impl TracksModel {
     pub fn set(&self, lib: &Arc<Library>, ids: Vec<TrackId>) {
         *self.lib.borrow_mut() = lib.clone();
         *self.ids.borrow_mut() = ids;
+        self.selected.borrow_mut().clear();
         self.notify.reset();
+    }
+
+    /// Nouvelle sélection : seules les lignes qui changent sont redessinées.
+    pub fn set_selection(&self, new: BTreeSet<usize>) {
+        let old = self.selected.replace(new);
+        let new = self.selected.borrow();
+        let changed: Vec<usize> = old.symmetric_difference(&new).copied().collect();
+        if changed.len() > 256 {
+            self.notify.reset();
+        } else {
+            for r in changed {
+                self.notify.row_changed(r);
+            }
+        }
+    }
+
+    /// Redessine les lignes de ces morceaux (favori ou nombre d'écoutes modifié).
+    pub fn refresh_ids(&self, targets: &[TrackId]) {
+        let ids = self.ids.borrow();
+        for (row, id) in ids.iter().enumerate() {
+            if targets.contains(id) {
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.ids.borrow().len()
     }
 
     pub fn id_at(&self, row: usize) -> Option<TrackId> {
@@ -96,6 +138,20 @@ impl Model for TracksModel {
             album: album_or_unknown(album),
             duration: fmt_duration(t.duration_ms),
             playing: self.playing.get() == Some(id),
+            selected: self.selected.borrow().contains(&row),
+            favorite: self
+                .state
+                .fav
+                .borrow()
+                .get(id as usize)
+                .copied()
+                .unwrap_or(false),
+            plays: self
+                .state
+                .plays
+                .borrow()
+                .get(id as usize)
+                .map_or(0, |&n| n.min(i32::MAX as u32) as i32),
         })
     }
     fn model_tracker(&self) -> &dyn ModelTracker {

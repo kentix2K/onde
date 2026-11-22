@@ -56,15 +56,17 @@ pub fn spawn_search(
 
 pub enum LibEvent {
     Progress(String),
-    Scanned(Arc<Library>, String),
+    /// Nouvel index, résumé, playlists trouvées chez eSound (nom, chemins).
+    Scanned(Arc<Library>, String, Vec<(String, Vec<String>)>),
     CoversReady,
 }
 
 /// Métadonnées externes des dossiers ajoutés : aujourd'hui, la base d'eSound (lue sans rien y
 /// écrire) pour ses fichiers `tracks\*.mp4` qui n'ont aucun tag. `None` si aucune source n'est
 /// trouvée ou lisible : les morceaux déjà enrichis gardent alors leurs informations.
-fn external_metadata(roots: &[PathBuf]) -> Option<Overlay> {
+fn external_metadata(roots: &[PathBuf]) -> (Option<Overlay>, Vec<(String, Vec<String>)>) {
     let mut overlay = Overlay::new();
+    let mut playlists = Vec::new();
     let mut found = false;
     for root in roots {
         let Some(es_root) = onde_import::esound::find_root(root) else {
@@ -79,6 +81,14 @@ fn external_metadata(roots: &[PathBuf]) -> Option<Overlay> {
                 } else {
                     root.clone()
                 };
+                for p in data.playlists {
+                    let paths = p
+                        .files
+                        .iter()
+                        .map(|f| base.join(f).to_string_lossy().into_owned())
+                        .collect();
+                    playlists.push((p.name, paths));
+                }
                 for t in data.tracks {
                     overlay.insert(
                         base.join(&t.file_name),
@@ -97,7 +107,7 @@ fn external_metadata(roots: &[PathBuf]) -> Option<Overlay> {
             Err(e) => eprintln!("onde : base eSound illisible ({}) : {e}", es_root.display()),
         }
     }
-    found.then_some(overlay)
+    (found.then_some(overlay), playlists)
 }
 
 /// Lance un scan (priorité basse) puis la génération des miniatures et la sauvegarde.
@@ -129,7 +139,7 @@ pub fn spawn_scan(
                     ev2(LibEvent::Progress(text));
                 }
             });
-            let overlay = external_metadata(&roots);
+            let (overlay, esound_playlists) = external_metadata(&roots);
             let opts = ScanOptions {
                 threads: 0,
                 on_worker_start: Some(Arc::new(crate::platform::lower_current_thread_priority)),
@@ -151,7 +161,7 @@ pub fn spawn_scan(
                 summary.push_str(&format!(", {} fichier(s) illisible(s)", st.failed.len()));
             }
             let lib = Arc::new(lib);
-            events(LibEvent::Scanned(lib.clone(), summary));
+            events(LibEvent::Scanned(lib.clone(), summary, esound_playlists));
             let threads = std::thread::available_parallelism()
                 .map_or(2, |n| n.get() / 2)
                 .clamp(1, 4);

@@ -146,6 +146,19 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - **Métadonnées externes** (`onde-library::overlay`) : appliquées au scan aux seuls fichiers **sans titre dans leurs tags** ; indicateur `flags::EXTERNAL_META` ; pochette externe = `cover_folder/cover_file` de l'album ; les morceaux sans album d'une source externe sont groupés **par artiste**. Le thread de scan (`workers::external_metadata`) détecte eSound dans les dossiers ajoutés.
 - Fixture SQLite régénérable par `python tools/make-sqlite-fixture.py`.
 
+## Playlists, favoris, écoutes (phase 4) : ce qu'il faut savoir
+
+- Logique dans `onde-core` : `playlist.rs` (`Playlist`, `Playlists` avec noms uniques et identifiants jamais réutilisés, `move_indices` pour déplacer une sélection non contiguë, `Favorites`, `PlayCounts`) et `m3u.rs` (lecture tolérante : BOM, CRLF, `file:///` + `%XX`, chemins relatifs, URL réseau ignorées ; écriture `#EXTM3U` / `#PLAYLIST` / `#EXTINF`).
+- **Tout est rattaché au chemin** (texte). Stockage dans le dossier de données : `playlists/<id>.m3u8` (M3U8 standard), `favorites.m3u8`, `plays.tsv` (`nombre \t dernière écoute \t chemin`). Écritures par `persist` (thread dédié, atomiques, regroupées ; `persist::flush()` à la fermeture). Un fichier absent de la bibliothèque reste dans la playlist (« introuvable »).
+- `pathindex.rs` : chemin → `TrackId` par empreinte FNV-1a 64 bits **vérifiée** (pas de `String` par morceau : 1,3 Mo économisés à 10k).
+- `TrackState` (favori, écoutes) : vecteurs indexés par `TrackId`, partagés avec `TracksModel`, reconstruits à chaque nouvel index.
+- **Écoute comptée** après min(30 s, moitié du morceau) **entendues** : timer à un coup, mis en pause avec la lecture (pas de polling).
+- **Sélection** (`TracksModel::selected`) : clic, Ctrl+clic, Maj+clic, Ctrl+A, Échap ; un clic simple sur une ligne déjà sélectionnée ne réduit la sélection qu'au relâchement (sinon impossible de glisser une multi-sélection). Les actions du menu contextuel portent sur la sélection si la ligne cliquée en fait partie.
+- **Glisser-déposer interne** fait main : `DragArea`/`DropArea` existent dans Slint 1.19 mais `DataTransfer` n'est pas dans l'API Rust publique. La ligne pressée suit la souris (`absolute-position` + `mouse-x/y`) ; la cible playlist est calculée dans `app.slint` (`drop-playlist`), la ligne d'insertion à partir de l'indice de la ligne pressée (toutes les lignes ont la même hauteur).
+- Menus contextuels : `ContextMenuArea` donne un **menu natif Windows** (fenêtre séparée : une capture `shot.ps1` prise pendant qu'il est ouvert capture le menu).
+- **Playlists eSound** : importées **une seule fois** (`esound_playlists_imported=1` dans `settings.txt`) à la fin du premier scan qui les trouve.
+- Glisser un `.m3u`/`.m3u8` depuis l'Explorateur sur la fenêtre = import de playlist.
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :
@@ -156,4 +169,5 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - **Phase 2 — terminée** (l'utilisateur a autorisé à enchaîner sans attendre de « go » pendant son absence du 2026-11-21) : `onde-library` (scan incrémental, index compact, snapshot rkyv, recherche fuzzy + fautes de frappe, miniatures). 19 tests. Scan des vrais fichiers à 1 680 fichiers/s (cache froid) sans coupure audio ; rescan 10k en 56-60 ms ; chargement 1,1 ms ; recherche p99 3,96 ms à 10k.
 - **Phase 3 — terminée** (même autorisation d'enchaîner) : UI Slint complète en MVP. Démarrage en 113 ms, 13,3 Mo au repos, 0 % CPU, 9 Mo fenêtre réduite en lecture, défilement quasi parfait à 400 Hz. Reste au-dessus de la cible : le binaire (13,9 Mo pour une cible de 10).
 - **Avant la phase 4** (demandes de l'utilisateur) : logo, thème rose, bug de la barre de progression, égaliseur, import des noms eSound. Fait.
-- Phase 4 (playlists, favoris, récemment ajoutés, multi-sélection, glisser-déposer interne, M3U8, import des playlists eSound) : en cours.
+- **Phase 4 — terminée** (2026-11-22) : playlists (CRUD, M3U8, glisser-déposer, réordonnancement), favoris, récemment ajoutés, compteur d'écoutes, multi-sélection, import des 13 playlists eSound. 21 tests dans `onde-core`.
+- Phase 5 (touches média / SMTC, restauration de l'état, raccourcis `?`, `notify`, ReplayGain, optimisation finale : binaire 14,65 Mo, CPU réduit 0,52 % en AAC) : pas commencée.

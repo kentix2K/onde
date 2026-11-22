@@ -221,3 +221,29 @@ Application réelle `onde.exe` (Slint 1.19, renderer logiciel) avec la biblioth�
 
 - Égaliseur calculé à la fréquence du fichier (avant rééchantillonnage), en `f64`, une seule passe par canal.
 - Les mesures de CPU en lecture varient de ±0,1 % d'un essai à l'autre (granularité de `GetProcessTimes` + décodage) : le surcoût de l'égaliseur est un ordre de grandeur, pas une valeur précise.
+
+## Phase 4 — playlists, favoris, écoutes (2026-11-22)
+
+Bibliothèque de test (10 007 morceaux, `target\bench-data`) ; défilement automatique 5 s.
+
+| Mesure | 1280×800 | 1920×1040 | Cible | Statut |
+|---|---|---|---|---|
+| Démarrage → première frame (médiane de 8) | 120–129 ms (min 106) | 112 ms | ≤ 150 ms | ✅ (+≈10 ms par rapport à la phase 3) |
+| RAM au repos | **12,9–14,2 Mo** | 18,6 Mo | ≤ 25 Mo | ✅ |
+| CPU au repos | 0,000 % | 0,000 % | 0 % | ✅ |
+| Défilement : travail p50 / p99 | 1,30 / 2,49 ms | 1,82 / 2,77 ms | — | |
+| Frames perdues à 400 Hz | 1 à 4 / ~2 020 | 4 / 2 020 | 0 | ⚠️ quasi |
+| Frames perdues à 144 Hz | 0 | 0 | 0 | ✅ |
+| Binaire | 14,65 Mo | | ≤ 10 Mo | ⚠️ |
+
+Vraie bibliothèque de l'utilisateur (copie de `%APPDATA%\onde` : 3 553 morceaux eSound, AAC, 13 playlists importées), `measure-real.ps1` :
+
+| Mesure | Résultat | Cible |
+|---|---|---|
+| RAM au repos | 13,3 Mo | ≤ 25 Mo ✅ |
+| RAM en lecture, fenêtre visible | 16,2 Mo (CPU 0,37 %) | ≤ 35 Mo ✅ |
+| RAM en lecture, fenêtre réduite | **8,6 Mo** | ≤ 15 Mo ✅ |
+| CPU en lecture, fenêtre réduite | 0,52 % | < 0,5 % ⚠️ (plafond 1 % ✅) |
+
+- **Index chemin → morceau** : une première version gardait les 10 000 chemins en `String` (+2,7 Mo au repos, 15,8 Mo). Remplacée par des empreintes FNV-1a de 64 bits vérifiées à la lecture (`pathindex.rs`) : retour à 13 Mo.
+- Le CPU fenêtre réduite sur les fichiers AAC (0,52 %) est un peu plus élevé que sur les MP3 de test (0,31 % en phase 3) : décodage AAC + rééchantillonnage 44,1 → 48 kHz. À revoir dans la passe d'optimisation de la phase 5.

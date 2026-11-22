@@ -13,6 +13,8 @@ pub struct Settings {
     pub eq: EqSettings,
     /// Nom du préréglage choisi (vide = réglage personnalisé).
     pub eq_preset: String,
+    /// Les playlists d'eSound ont déjà été importées (on ne les réimporte jamais).
+    pub esound_imported: bool,
 }
 
 impl Default for Settings {
@@ -21,6 +23,7 @@ impl Default for Settings {
             volume: 80.0,
             eq: EqSettings::default(),
             eq_preset: "Plat".into(),
+            esound_imported: false,
         }
     }
 }
@@ -44,6 +47,7 @@ impl Settings {
                 }
                 "eq_enabled" => s.eq.enabled = v == "1",
                 "eq_preset" => s.eq_preset = v.to_string(),
+                "esound_playlists_imported" => s.esound_imported = v == "1",
                 "eq_gains" => {
                     let gains: Vec<f32> =
                         v.split(',').filter_map(|g| g.trim().parse().ok()).collect();
@@ -62,11 +66,12 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let gains: Vec<String> = self.eq.gains_db.iter().map(|g| format!("{g}")).collect();
         format!(
-            "volume={}\neq_enabled={}\neq_preset={}\neq_gains={}\n",
+            "volume={}\neq_enabled={}\neq_preset={}\neq_gains={}\nesound_playlists_imported={}\n",
             self.volume,
             u8::from(self.eq.enabled),
             self.eq_preset,
-            gains.join(",")
+            gains.join(","),
+            u8::from(self.esound_imported)
         )
     }
 }
@@ -86,6 +91,7 @@ mod tests {
                 gains_db,
             },
             eq_preset: String::new(),
+            esound_imported: true,
         };
         let dir = std::env::temp_dir().join(format!("onde-settings-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
