@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use onde_sync::client::{self, Conn, SyncError};
 use onde_sync::manifest::{Entry, Manifest, Snapshot};
-use onde_sync::server::{Device, Provider, Server};
+use onde_sync::server::{Device, Provider, Server, Service};
 use onde_sync::userdata::{PcState, PhoneChanges};
 
 struct Fake {
@@ -96,7 +96,8 @@ fn pair_download_resume_mirror_and_exchange() {
         devices: Mutex::new(Vec::new()),
     });
     // Port de test différent du port par défaut (une vraie appli peut tourner à côté).
-    let server = Server::start(fake.clone(), Vec::new(), [127, 0, 0, 1].into(), 47_480).unwrap();
+    let service = Service::new(fake.clone(), Vec::new());
+    let server = Server::start(&service, [127, 0, 0, 1].into(), 47_480).unwrap();
     let addr = SocketAddr::from(([127, 0, 0, 1], server.port()));
 
     // 1. Sans appairage : le nom seulement, rien d'autre.
@@ -106,11 +107,11 @@ fn pair_download_resume_mirror_and_exchange() {
     assert!(c.manifest().is_err());
     // Appairage fermé : refusé ; ouvert : un mauvais code est refusé, le bon accepté.
     assert!(c.pair("000000", "iPhone").is_err());
-    let code = server.begin_pairing().unwrap();
+    let code = service.begin_pairing().unwrap();
     let wrong = if code == "111111" { "222222" } else { "111111" };
     assert!(c.pair(wrong, "iPhone").is_err());
     let token = c.pair(&code, "iPhone").unwrap();
-    assert!(!server.pairing_open());
+    assert!(!service.pairing_open());
     assert_eq!(fake.devices.lock().unwrap()[0].token, token);
     c.bye();
 

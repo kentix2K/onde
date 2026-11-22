@@ -69,9 +69,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_player_opened(|open| with_app(|a| a.player_opened(open)));
     ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
     ui.on_sync_now(|| with_app(|a| a.start_sync()));
-    ui.on_sync_search(|| with_app(|a| a.sync_search()));
+    ui.on_sync_search(|manual| with_app(|a| a.sync_search(manual.to_string())));
     ui.on_sync_pair(|i, code| with_app(|a| a.sync_pair(i, code.to_string())));
     ui.on_sync_forget(|| with_app(|a| a.sync_forget()));
+
+    // Synchronisation par câble : attente du PC sur la boucle locale.
+    phone_sync::spawn_usb_listener();
 
     let r = ui.run();
     app::APP.with(|a| *a.borrow_mut() = None);

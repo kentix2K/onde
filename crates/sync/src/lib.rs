@@ -8,6 +8,8 @@
 //!   morceaux ([`manifest`]), télécharge ce qui manque (avec reprise), supprime ce que le PC
 //!   n'a plus, et échange favoris et écoutes ([`userdata`]).
 //! - Protocole ([`wire`]) : une ligne d'en-tête `VERBE longueur` puis la charge utile.
+//! - **Par câble USB** ([`usbmux`]) : le PC ouvre la connexion vers l'app de l'iPhone par le
+//!   service d'Apple ; ensuite, même protocole (le téléphone pose les questions, le PC répond).
 //!
 //! Sécurité : un jeton secret de 256 bits (tiré par le générateur du système) est remis au
 //! téléphone à l'appairage ; sans lui, le serveur ne donne rien d'autre que son nom. Les
@@ -16,11 +18,14 @@
 pub mod client;
 pub mod manifest;
 pub mod server;
+pub mod usbmux;
 pub mod userdata;
 pub mod wire;
 
 /// Port TCP par défaut du serveur du PC.
 pub const DEFAULT_PORT: u16 = 47_380;
+/// Port sur lequel l'app iPhone attend le PC à travers le câble USB (boucle locale seulement).
+pub const PHONE_USB_PORT: u16 = 47_381;
 /// Version du protocole (incrémentée à chaque changement incompatible).
 pub const PROTOCOL: &str = "onde-sync 1";
 

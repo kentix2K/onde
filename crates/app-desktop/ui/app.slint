@@ -405,6 +405,7 @@ export component AppWindow inherits Window {
     in property <[string]> sync-devices;
     in property <string> sync-address;
     in property <string> sync-info;
+    in property <string> sync-usb;
 
     // Égaliseur
     in property <bool> eq-enabled;
@@ -900,10 +901,18 @@ export component AppWindow inherits Window {
                         alignment: start;
                         padding-top: 8px;
                         Text {
-                            text: "L'app onde de ton iPhone se synchronise avec ce PC quand tu l'ouvres, si les deux sont sur le même Wi-Fi : musique (sans les doublons), noms, pochettes, playlists, favoris et écoutes. Rien ne passe par Internet.";
+                            text: "L'app onde de ton iPhone se synchronise avec ce PC : musique (sans les doublons), noms, pochettes, playlists, favoris et écoutes. Rien ne passe par Internet.";
                             color: Theme.text-dim;
                             wrap: word-wrap;
                         }
+                        Text { text: "Par câble USB"; color: Theme.text; font-weight: 700; font-size: 16px; }
+                        Text {
+                            text: "Branche l'iPhone et ouvre onde dessus : la synchronisation démarre toute seule, et reprend à chaque changement tant qu'il reste branché. Aucune association nécessaire.";
+                            color: Theme.text-dim;
+                            wrap: word-wrap;
+                        }
+                        if root.sync-usb != "": Text { text: root.sync-usb; color: Theme.accent; wrap: word-wrap; }
+                        Text { text: "Par le Wi-Fi de la maison"; color: Theme.text; font-weight: 700; font-size: 16px; }
                         if !root.sync-pairing: HorizontalLayout {
                             alignment: start;
                             PillButton { text: "Associer un iPhone"; primary: true; clicked => { root.sync-pair(); } }

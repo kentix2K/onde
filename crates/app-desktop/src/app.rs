@@ -713,7 +713,7 @@ impl App {
                 self.sync_refresh_ui();
                 (
                     "iPhone".into(),
-                    "Synchronisation sur le Wi-Fi de la maison".into(),
+                    "Synchronisation par câble USB ou par le Wi-Fi de la maison".into(),
                 )
             }
         };
@@ -1359,6 +1359,7 @@ impl App {
             }
         }
         self.save_favorites();
+        self.sync.kick_usb();
         if self.view == View::Favorites {
             self.refresh_view_keep_scroll();
         } else {
@@ -1422,6 +1423,7 @@ impl App {
     }
 
     fn save_playlist(&self, id: u64) {
+        self.sync.kick_usb();
         if let Some(p) = self.user.playlists.get(id) {
             let text = userdata::to_m3u8(&p.name, &p.items, |path| self.track_info(path));
             onde_appdata::persist::save(
@@ -1660,8 +1662,14 @@ impl App {
             info = e.clone();
         }
         ui.set_sync_info(info.into());
+        ui.set_sync_usb(self.sync.usb_status.as_str().into());
         let devices: Vec<SharedString> = self.sync.devices().into_iter().map(Into::into).collect();
         self.sync_devices.set_vec(devices);
+    }
+
+    pub fn sync_usb_status(&mut self, status: String) {
+        self.sync.usb_status = status;
+        self.sync_refresh_ui();
     }
 
     pub fn sync_pair(&mut self) {
@@ -1670,9 +1678,7 @@ impl App {
     }
 
     pub fn sync_cancel_pair(&mut self) {
-        if let Some(s) = &self.sync.server {
-            s.cancel_pairing();
-        }
+        self.sync.service.cancel_pairing();
         self.sync_refresh_ui();
     }
 
@@ -1745,6 +1751,9 @@ impl App {
                 .map(|p| (p.id, p.name.clone(), to_keys(&p.items)))
                 .collect(),
         };
+        if device == crate::sync_host::USB_DEVICE {
+            self.sync.usb_status = "Câble USB : iPhone synchronisé (la connexion reste ouverte tant qu'il est branché).".into();
+        }
         self.sync_info = format!("Dernière synchronisation : {device}");
         self.set_status(format!("Synchronisé avec {device}"));
         self.sync_refresh_ui();

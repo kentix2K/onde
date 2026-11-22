@@ -181,6 +181,15 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - Téléphone : `app-mobile/src/phone_sync.rs` + onglet Synchro ; musique reçue dans `Application Support/onde/music` (exclue de la sauvegarde iCloud), métadonnées via `client::local_overlay` (overlay du scan) ; changements en attente dans `sync-pending.txt`. `NSLocalNetworkUsageDescription` dans `Info.plist` (iOS demande l'autorisation au premier accès réseau).
 - Test de bout en bout réel sur le PC (onde PC + onde-mobile en fenêtre) : appairage, 42 morceaux reçus, favoris dans les deux sens, ajout puis retrait d'un morceau sur le PC propagés. Pièges des tests UI simulés : clavier **AZERTY** de l'utilisateur (taper les chiffres avec les touches du pavé numérique : `%TEMP%	ypedigits.ps1`), fenêtre choisie par `%TEMP%indwin.cs` (la plus grande fenêtre visible du processus).
 
+## Synchronisation par câble USB (2026-11-22)
+
+- Contexte : le PC de l'utilisateur n'a **qu'une carte Ethernet** et il est sur le réseau des Mines de Saint-Étienne (10.163.x.x/16, portail captif, isolation probable des clients). Décision de l'utilisateur : **synchro par câble USB**.
+- `onde_sync::usbmux` : client du service d'Apple (« Apple Mobile Device Service », installé avec iTunes, **présent et démarré** sur le PC de l'utilisateur, `127.0.0.1:27015`) ; en-tête 16 octets LE (longueur, version 1, type 8, étiquette) + plist XML (`Listen`, `Connect` avec `PortNumber` en ordre réseau). Validé contre le vrai service : abonnement accepté, iPhone vu (`Attached(2, "USB")`), `Connect` refusé tant que l'app n'écoute pas. Linux (socket Unix d'usbmuxd) non pris en charge.
+- Sens inversé : le PC ouvre la connexion (tunnel vers `127.0.0.1:47381` de l'iPhone), puis **même protocole** qu'en Wi-Fi (le téléphone pose les questions). `server::Service::serve(stream, trusted)` : une connexion USB est de confiance (pas de jeton, pas de délai d'inactivité). `client::sync_conn` + `Conn::wait_closed` : le téléphone garde la connexion ouverte entre deux synchros (0 trafic). Changement sur le PC (bibliothèque, favoris, playlists) → `SyncHost::kick_usb` ferme les connexions → le PC rouvre → resynchro ; changement sur le téléphone (favori, écoute) → `App::kick_usb` côté téléphone, même effet.
+- Seul réveil périodique : le PC réessaie d'ouvrir le tunnel toutes les 3 s **tant qu'un iPhone est branché** et que l'app n'y est pas ouverte (aucun événement ne signale l'ouverture de l'app).
+- Test sans iPhone : `ONDE_USB_DIRECT=127.0.0.1:47381` (le PC se connecte directement à onde-mobile en fenêtre). Testé : 42 morceaux reçus, favori du téléphone arrivé sur le PC.
+- Prudence réseau : la recherche Wi-Fi ne parcourt le /24 que sur un réseau `192.168.x.x` (`client::home_network`) ; sinon seulement l'adresse tapée par l'utilisateur ou la dernière connue. Plus de recherche automatique après un échec.
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :

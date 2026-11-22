@@ -50,6 +50,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Le service de synchronisation (côté PC) : téléphones associés, appairage, et service
+/// d'une connexion, qu'elle vienne du réseau ([`Server`]) ou du câble USB.
+#[derive(Clone)]
+pub struct Service {
+    shared: Arc<Shared>,
+}
+
+/// Écoute réseau (Wi-Fi) du service.
 pub struct Server {
     shared: Arc<Shared>,
     port: u16,
@@ -60,40 +68,25 @@ const PAIRING_TTL: Duration = Duration::from_secs(300);
 const PAIRING_ATTEMPTS: u32 = 5;
 const MAX_CLIENTS: usize = 4;
 
-impl Server {
-    /// Démarre l'écoute sur `bind:port` (ou l'un des 4 ports suivants s'il est pris).
-    /// `bind` = `0.0.0.0` pour le réseau local, `127.0.0.1` pour les tests.
-    pub fn start(
-        provider: Arc<dyn Provider>,
-        devices: Vec<Device>,
-        bind: IpAddr,
-        port: u16,
-    ) -> io::Result<Server> {
-        let mut last_err = None;
-        for p in port..port.saturating_add(5) {
-            match TcpListener::bind((bind, p)) {
-                Ok(listener) => {
-                    let shared = Arc::new(Shared {
-                        provider,
-                        devices: Mutex::new(devices),
-                        pairing: Mutex::new(None),
-                        active: AtomicUsize::new(0),
-                        stop: AtomicBool::new(false),
-                    });
-                    let s2 = shared.clone();
-                    std::thread::Builder::new()
-                        .name("onde-sync-server".into())
-                        .spawn(move || accept_loop(listener, s2))?;
-                    return Ok(Server { shared, port: p });
-                }
-                Err(e) => last_err = Some(e),
-            }
+impl Service {
+    pub fn new(provider: Arc<dyn Provider>, devices: Vec<Device>) -> Service {
+        Service {
+            shared: Arc::new(Shared {
+                provider,
+                devices: Mutex::new(devices),
+                pairing: Mutex::new(None),
+                active: AtomicUsize::new(0),
+                stop: AtomicBool::new(false),
+            }),
         }
-        Err(last_err.unwrap_or_else(|| io::Error::other("aucun port libre")))
     }
 
-    pub fn port(&self) -> u16 {
-        self.port
+    /// Sert une connexion déjà ouverte, jusqu'à sa fermeture (bloquant). `trusted` : nom du
+    /// téléphone si la connexion est sûre par construction (câble USB vers un iPhone qui a
+    /// déjà fait « Faire confiance à cet ordinateur ») ; il n'a alors pas besoin de jeton, et
+    /// la connexion peut rester ouverte sans limite de temps.
+    pub fn serve(&self, stream: TcpStream, trusted: Option<String>) -> io::Result<()> {
+        serve(stream, &self.shared, trusted)
     }
 
     /// Ouvre l'appairage : renvoie le code à afficher (valable 5 minutes, 5 essais).
@@ -132,6 +125,33 @@ impl Server {
     }
 }
 
+impl Server {
+    /// Démarre l'écoute réseau du service sur `bind:port` (ou l'un des 4 ports suivants).
+    /// `bind` = `0.0.0.0` pour le réseau local, `127.0.0.1` pour les tests.
+    pub fn start(service: &Service, bind: IpAddr, port: u16) -> io::Result<Server> {
+        let mut last_err = None;
+        for p in port..port.saturating_add(5) {
+            match TcpListener::bind((bind, p)) {
+                Ok(listener) => {
+                    let shared = service.shared.clone();
+                    shared.stop.store(false, Ordering::SeqCst);
+                    let s2 = shared.clone();
+                    std::thread::Builder::new()
+                        .name("onde-sync-server".into())
+                        .spawn(move || accept_loop(listener, s2))?;
+                    return Ok(Server { shared, port: p });
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| io::Error::other("aucun port libre")))
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         // Débloque `accept` par une connexion locale, puis le thread s'arrête.
@@ -157,7 +177,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let spawned = std::thread::Builder::new()
             .name("onde-sync-client".into())
             .spawn(move || {
-                let _ = serve(stream, &s2);
+                let _ = serve(stream, &s2, None);
                 s2.active.fetch_sub(1, Ordering::SeqCst);
             });
         if spawned.is_err() {
@@ -174,13 +194,20 @@ fn err(w: &mut impl Write, msg: &str) -> io::Result<()> {
     write_msg(w, "ERR", msg.as_bytes())
 }
 
-fn serve(stream: TcpStream, shared: &Shared) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Result<()> {
+    // Réseau : une connexion muette est fermée au bout d'une minute. USB : le téléphone garde
+    // la connexion ouverte entre deux synchronisations (aucun trafic, aucun réveil).
+    let idle = if trusted.is_some() {
+        None
+    } else {
+        Some(Duration::from_secs(60))
+    };
+    stream.set_read_timeout(idle)?;
     stream.set_write_timeout(Some(Duration::from_secs(60)))?;
     let _ = stream.set_nodelay(true);
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut w = stream;
-    let mut device: Option<String> = None;
+    let mut device: Option<String> = trusted.clone();
     loop {
         let (verb, len) = read_header(&mut reader)?;
         let payload = read_payload(&mut reader, len)?;
@@ -194,10 +221,12 @@ fn serve(stream: TcpStream, shared: &Shared) -> io::Result<()> {
                     err(&mut w, "version du protocole différente : mets à jour onde")?;
                     continue;
                 }
-                device = lock(&shared.devices)
-                    .iter()
-                    .find(|d| !token.is_empty() && d.token == token)
-                    .map(|d| d.name.clone());
+                device = trusted.clone().or_else(|| {
+                    lock(&shared.devices)
+                        .iter()
+                        .find(|d| !token.is_empty() && d.token == token)
+                        .map(|d| d.name.clone())
+                });
                 let reply = format!(
                     "{PROTOCOL}\n{}\n{}\n",
                     shared.provider.name(),

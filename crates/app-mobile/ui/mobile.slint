@@ -199,6 +199,8 @@ export component MobileWindow inherits Window {
     in property <[string]> sync-found;
     in-out property <int> sync-chosen: -1;
     in-out property <string> sync-code;
+    in-out property <string> sync-manual;
+    in property <string> sync-usb;
 
     // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
     property <length> safe-top: max(self.safe-area-insets.top, 12px);
@@ -225,7 +227,7 @@ export component MobileWindow inherits Window {
     callback player-opened(bool);
     callback layout-changed();
     callback sync-now();
-    callback sync-search();
+    callback sync-search(string);
     callback sync-pair(int, string);
     callback sync-forget();
 
@@ -391,6 +393,7 @@ export component MobileWindow inherits Window {
                         }
                     }
                 }
+                if root.sync-usb != "": Text { text: root.sync-usb; color: Theme.accent; font-weight: 700; }
                 Text { text: root.sync-status; color: Theme.text-dim; wrap: word-wrap; }
                 if root.sync-busy: Rectangle {
                     height: 6px;
@@ -407,16 +410,26 @@ export component MobileWindow inherits Window {
                 }
                 // Association : recherche du PC puis code affiché par onde PC.
                 if !root.sync-paired: Text {
-                    text: "Sur ton PC : onde → iPhone → « Associer un iPhone ». Puis ici : recherche ton PC et entre le code affiché.";
+                    text: "Par câble : branche l'iPhone au PC, avec onde ouvert des deux côtés. Rien à configurer.";
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                if !root.sync-paired: Text {
+                    text: "Par le Wi-Fi de la maison : sur ton PC, onde → iPhone → « Associer un iPhone ». Puis ici : recherche ton PC (ou tape son adresse) et entre le code affiché.";
                     color: Theme.text-dim;
                     wrap: word-wrap;
+                }
+                if !root.sync-paired: LineEdit {
+                    height: 40px;
+                    placeholder-text: "Adresse du PC (facultatif)";
+                    text <=> root.sync-manual;
                 }
                 if !root.sync-paired && !root.sync-searching: Rectangle {
                     height: 48px;
                     border-radius: 24px;
                     background: search-ta.pressed ? #ff79b0 : Theme.accent;
                     Text { text: "Rechercher mon PC"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    search-ta := TouchArea { clicked => { root.sync-search(); } }
+                    search-ta := TouchArea { clicked => { root.sync-search(root.sync-manual); } }
                 }
                 if !root.sync-paired: VerticalLayout {
                     spacing: 6px;

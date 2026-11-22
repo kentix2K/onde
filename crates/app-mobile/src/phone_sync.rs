@@ -1,7 +1,7 @@
 //! Synchronisation avec le PC (côté téléphone) : état de l'association et threads de travail.
 //! Tout le réseau se fait hors du thread UI ; les résultats repassent par `app::post`.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -59,7 +59,14 @@ impl SyncState {
 
 pub enum SyncMsg {
     Progress(String, f32),
-    Done(Result<(Outcome, SocketAddr), String>),
+    /// Synchronisation terminée ; adresse du PC si elle s'est faite par le réseau
+    /// (`None` : par câble USB).
+    Done(Result<(Outcome, Option<SocketAddr>), String>),
+    /// Le PC ouvre une connexion à travers le câble USB.
+    UsbConnection(TcpStream),
+    /// Synchro USB terminée : la connexion reste ouverte (fermer ce flux relance une synchro).
+    UsbIdle(TcpStream),
+    UsbClosed,
     NotPaired,
     Found(Vec<Found>),
     Paired(Result<(SocketAddr, String, String), String>),
@@ -77,15 +84,100 @@ fn fmt_mb(b: u64) -> String {
     }
 }
 
-/// Recherche des PC sur le Wi-Fi.
-pub fn spawn_discover(hint: Option<SocketAddr>) {
+/// Recherche des PC sur le Wi-Fi : l'adresse tapée (`manual`) et la dernière connue, puis le
+/// sous-réseau seulement sur un réseau domestique (voir `client::home_network`).
+pub fn spawn_discover(hint: Option<SocketAddr>, manual: Option<IpAddr>) {
     let _ = std::thread::Builder::new()
         .name("onde-discover".into())
         .spawn(move || {
-            let hints: Vec<_> = hint.map(|a| a.ip()).into_iter().collect();
+            let mut hints: Vec<IpAddr> = manual.into_iter().collect();
+            hints.extend(hint.map(|a| a.ip()));
             let port = hint.map_or(onde_sync::DEFAULT_PORT, |a| a.port());
             deliver(SyncMsg::Found(client::discover(port, &hints)));
         });
+}
+
+/// Attend le PC à travers le câble USB : le service d'Apple, côté PC, ouvre une connexion
+/// vers ce port de la boucle locale de l'iPhone (jamais joignable depuis le réseau).
+pub fn spawn_usb_listener() {
+    let _ = std::thread::Builder::new()
+        .name("onde-usb-listen".into())
+        .spawn(move || {
+            let Ok(listener) = TcpListener::bind(("127.0.0.1", onde_sync::PHONE_USB_PORT)) else {
+                return;
+            };
+            for stream in listener.incoming().flatten() {
+                deliver(SyncMsg::UsbConnection(stream));
+            }
+        });
+}
+
+/// Synchronisation par câble : le téléphone pose les questions sur la connexion ouverte par
+/// le PC, puis la garde ouverte (sans trafic) jusqu'à ce que l'un des deux la ferme.
+pub fn spawn_usb_sync(
+    stream: TcpStream,
+    dir: PathBuf,
+    changes: PhoneChanges,
+    cancel: Arc<AtomicBool>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("onde-usb-sync".into())
+        .spawn(move || {
+            let mut conn = match Conn::from_stream(stream) {
+                Ok(c) => c,
+                Err(e) => {
+                    deliver(SyncMsg::Done(Err(e.to_string())));
+                    return;
+                }
+            };
+            let r = client::sync_conn(
+                &mut conn,
+                "",
+                DEVICE_NAME,
+                &dir,
+                &changes,
+                &cancel,
+                progress,
+            );
+            match r {
+                Ok(o) => {
+                    deliver(SyncMsg::Done(Ok((o, None))));
+                    if let Ok(s) = conn.stream() {
+                        deliver(SyncMsg::UsbIdle(s));
+                    }
+                    conn.wait_closed();
+                    deliver(SyncMsg::UsbClosed);
+                }
+                Err(e) => deliver(SyncMsg::Done(Err(e.to_string()))),
+            }
+        });
+}
+
+fn progress(p: Progress) {
+    let (text, f) = match p {
+        Progress::Connecting => ("Connexion au PC…".to_string(), 0.0),
+        Progress::Comparing => ("Comparaison des bibliothèques…".to_string(), 0.0),
+        Progress::Downloading {
+            file,
+            files,
+            bytes,
+            total_bytes,
+        } => (
+            format!(
+                "Téléchargement {file} / {files} ({} sur {})",
+                fmt_mb(bytes),
+                fmt_mb(total_bytes)
+            ),
+            if total_bytes > 0 {
+                bytes as f32 / total_bytes as f32
+            } else {
+                0.0
+            },
+        ),
+        Progress::Covers => ("Pochettes…".to_string(), 1.0),
+        Progress::Finishing => ("Finalisation…".to_string(), 1.0),
+    };
+    deliver(SyncMsg::Progress(text, f));
 }
 
 /// Appairage avec le code affiché par le PC.
@@ -104,43 +196,17 @@ pub fn spawn_pair(addr: SocketAddr, code: String) {
         });
 }
 
-/// Synchronisation complète. Si le PC n'est plus à son adresse (box redémarrée...), on le
-/// recherche sur le réseau par son nom.
+/// Synchronisation complète par le réseau, à la dernière adresse connue du PC. (Pas de
+/// recherche automatique en cas d'échec : sur un grand réseau, ce serait un balayage.)
 pub fn spawn_sync(state: SyncState, dir: PathBuf, changes: PhoneChanges, cancel: Arc<AtomicBool>) {
     let _ = std::thread::Builder::new()
         .name("onde-sync".into())
         .spawn(move || {
-            let progress = |p: Progress| {
-                let (text, f) = match p {
-                    Progress::Connecting => ("Connexion au PC…".to_string(), 0.0),
-                    Progress::Comparing => ("Comparaison des bibliothèques…".to_string(), 0.0),
-                    Progress::Downloading {
-                        file,
-                        files,
-                        bytes,
-                        total_bytes,
-                    } => (
-                        format!(
-                            "Téléchargement {file} / {files} ({} sur {})",
-                            fmt_mb(bytes),
-                            fmt_mb(total_bytes)
-                        ),
-                        if total_bytes > 0 {
-                            bytes as f32 / total_bytes as f32
-                        } else {
-                            0.0
-                        },
-                    ),
-                    Progress::Covers => ("Pochettes…".to_string(), 1.0),
-                    Progress::Finishing => ("Finalisation…".to_string(), 1.0),
-                };
-                deliver(SyncMsg::Progress(text, f));
-            };
-            let Some(mut addr) = state.addr else {
+            let Some(addr) = state.addr else {
                 deliver(SyncMsg::Done(Err("PC inconnu".into())));
                 return;
             };
-            let mut result = client::sync(
+            let result = client::sync(
                 addr,
                 &state.token,
                 DEVICE_NAME,
@@ -149,24 +215,8 @@ pub fn spawn_sync(state: SyncState, dir: PathBuf, changes: PhoneChanges, cancel:
                 &cancel,
                 progress,
             );
-            if matches!(result, Err(SyncError::Io(_))) {
-                // Adresse changée ? On cherche le même PC sur le réseau.
-                let found = client::discover(addr.port(), &[addr.ip()]);
-                if let Some(f) = found.iter().find(|f| f.name == state.pc_name) {
-                    addr = f.addr;
-                    result = client::sync(
-                        addr,
-                        &state.token,
-                        DEVICE_NAME,
-                        &dir,
-                        &changes,
-                        &cancel,
-                        progress,
-                    );
-                }
-            }
             match result {
-                Ok(o) => deliver(SyncMsg::Done(Ok((o, addr)))),
+                Ok(o) => deliver(SyncMsg::Done(Ok((o, Some(addr))))),
                 Err(SyncError::NotPaired) => deliver(SyncMsg::NotPaired),
                 Err(e) => deliver(SyncMsg::Done(Err(e.to_string()))),
             }

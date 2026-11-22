@@ -21,7 +21,9 @@ use crate::covers_ui::{CoverUi, Loaded};
 use crate::generated::{MobileWindow, PlaylistItem};
 use crate::models::{AlbumGridModel, TracksModel, fmt_duration, or_unknown};
 use crate::paths::MobilePaths;
-use crate::phone_sync::{SyncMsg, SyncState, spawn_discover, spawn_pair, spawn_sync};
+use crate::phone_sync::{
+    SyncMsg, SyncState, spawn_discover, spawn_pair, spawn_sync, spawn_usb_sync,
+};
 use crate::playback::{NowPlaying, Playback, PlaybackEvent, Remote};
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
 use onde_sync::manifest::Manifest;
@@ -81,6 +83,10 @@ pub struct App {
     auto_synced: bool,
     counting: Option<(TrackId, Duration, Option<Instant>)>,
     count_timer: slint::Timer,
+    /// Connexion USB ouverte par le PC (gardée entre deux synchros).
+    usb_stream: Option<std::net::TcpStream>,
+    /// Nom du PC relié par câble, s'il y en a un.
+    usb_pc: Option<String>,
 }
 
 thread_local! {
@@ -187,6 +193,8 @@ impl App {
             auto_synced: false,
             counting: None,
             count_timer: slint::Timer::default(),
+            usb_stream: None,
+            usb_pc: None,
         }
     }
 
@@ -678,7 +686,8 @@ impl App {
     }
 
     pub fn start_sync(&mut self) {
-        if self.syncing || !self.sync_state.paired() {
+        // Déjà relié par câble : la synchro USB suffit.
+        if self.syncing || !self.sync_state.paired() || self.usb_stream.is_some() {
             return;
         }
         self.syncing = true;
@@ -693,14 +702,37 @@ impl App {
         self.sync_refresh_ui();
     }
 
-    pub fn sync_search(&mut self) {
+    pub fn sync_search(&mut self, manual: String) {
+        let manual = manual.trim();
+        let ip = if manual.is_empty() {
+            None
+        } else {
+            match manual.parse::<std::net::IpAddr>() {
+                Ok(ip) => Some(ip),
+                Err(_) => {
+                    self.sync_status = format!(
+                        "« {manual} » n'est pas une adresse valide (exemple : 192.168.1.20)."
+                    );
+                    self.sync_refresh_ui();
+                    return;
+                }
+            }
+        };
         self.sync_status = "Recherche de ton PC sur le Wi-Fi…".into();
         if let Some(ui) = self.ui() {
             ui.set_sync_searching(true);
             ui.set_sync_chosen(-1);
         }
-        spawn_discover(self.sync_state.addr);
+        spawn_discover(self.sync_state.addr, ip);
         self.sync_refresh_ui();
+    }
+
+    /// Un changement local (favori, écoute) : si l'iPhone est relié par câble, on ferme la
+    /// connexion ; le PC la rouvre aussitôt et la synchro envoie le changement.
+    fn kick_usb(&mut self) {
+        if let Some(s) = self.usb_stream.take() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
     }
 
     pub fn sync_pair(&mut self, chosen: i32, code: String) {
@@ -782,13 +814,38 @@ impl App {
                 self.syncing = false;
                 self.sync_status = format!("Pas de synchronisation : {e}");
             }
+            SyncMsg::UsbConnection(stream) => {
+                if self.syncing {
+                    // Une synchro est déjà en cours : le PC réessaiera dans quelques secondes.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                } else {
+                    self.syncing = true;
+                    self.sync_cancel.store(false, Ordering::Relaxed);
+                    self.sync_status = "Synchronisation par câble…".into();
+                    spawn_usb_sync(
+                        stream,
+                        self.paths.sync_dir(),
+                        self.pending.clone(),
+                        self.sync_cancel.clone(),
+                    );
+                }
+            }
+            SyncMsg::UsbIdle(stream) => self.usb_stream = Some(stream),
+            SyncMsg::UsbClosed => {
+                self.usb_stream = None;
+            }
             SyncMsg::Done(Ok((o, addr))) => {
                 self.syncing = false;
                 self.apply_pc_state(&o);
                 self.pending = PhoneChanges::default();
                 self.save_pending();
-                self.sync_state.addr = Some(addr);
-                self.sync_state.pc_name = o.pc_name.clone();
+                match addr {
+                    Some(addr) => {
+                        self.sync_state.addr = Some(addr);
+                        self.sync_state.pc_name = o.pc_name.clone();
+                    }
+                    None => self.usb_pc = Some(o.pc_name.clone()),
+                }
                 self.sync_state.last = now_secs();
                 onde_appdata::persist::save(
                     self.paths.sync_state(),
@@ -856,6 +913,14 @@ impl App {
         ui.set_sync_paired(self.sync_state.paired());
         ui.set_sync_pc(self.sync_state.pc_name.as_str().into());
         ui.set_sync_busy(self.syncing);
+        ui.set_sync_usb(
+            self.usb_pc
+                .as_ref()
+                .filter(|_| self.usb_stream.is_some() || self.syncing)
+                .map(|pc| format!("Relié par câble à {pc}"))
+                .unwrap_or_default()
+                .into(),
+        );
         let mut status = self.sync_status.clone();
         if status.is_empty() && self.sync_state.paired() && self.sync_state.last > 0 {
             let ago = now_secs().saturating_sub(self.sync_state.last) / 60;
@@ -928,6 +993,7 @@ impl App {
         if let Some(key) = self.sync_key(id) {
             self.pending.favorite(&key, on);
             self.save_pending();
+            self.kick_usb();
         }
         self.save_favorites();
         self.tracks.refresh_ids(&[id]);

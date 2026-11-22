@@ -54,7 +54,11 @@ pub struct Conn {
 
 impl Conn {
     pub fn connect(addr: SocketAddr, timeout: Duration) -> io::Result<Conn> {
-        let s = TcpStream::connect_timeout(&addr, timeout)?;
+        Conn::from_stream(TcpStream::connect_timeout(&addr, timeout)?)
+    }
+
+    /// Connexion déjà ouverte (ex. : ouverte par le PC à travers le câble USB).
+    pub fn from_stream(s: TcpStream) -> io::Result<Conn> {
         s.set_read_timeout(Some(Duration::from_secs(30)))?;
         s.set_write_timeout(Some(Duration::from_secs(30)))?;
         let _ = s.set_nodelay(true);
@@ -62,6 +66,18 @@ impl Conn {
             reader: BufReader::with_capacity(256 * 1024, s.try_clone()?),
             writer: s,
         })
+    }
+
+    /// Le flux sous-jacent (pour le fermer depuis un autre thread).
+    pub fn stream(&self) -> io::Result<TcpStream> {
+        self.writer.try_clone()
+    }
+
+    /// Attend (sans limite, sans réveil) que l'autre côté ferme la connexion.
+    pub fn wait_closed(&mut self) {
+        let _ = self.writer.set_read_timeout(None);
+        let mut buf = [0u8; 64];
+        while matches!(self.reader.read(&mut buf), Ok(n) if n > 0) {}
     }
 
     /// Envoie une requête ; attend `OK` (données) ou `ERR` (message).
@@ -182,11 +198,19 @@ pub fn local_ipv4() -> Option<Ipv4Addr> {
     }
 }
 
-/// Cherche les PC qui font tourner onde : d'abord les adresses connues (`hints`), puis tout
-/// le sous-réseau local (/24), en parallèle (environ 1 s).
+/// Le réseau ressemble-t-il à un réseau domestique (box) ? Sur un grand réseau (école,
+/// entreprise, `10.x.x.x`), parcourir les adresses voisines ressemble à un balayage de ports
+/// et peut être signalé par la sécurité du réseau : on ne le fait pas.
+pub fn home_network(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 192 && b == 168
+}
+
+/// Cherche les PC qui font tourner onde : d'abord les adresses données (`hints`), puis, sur
+/// un réseau domestique seulement, le sous-réseau local (/24), en parallèle (environ 1 s).
 pub fn discover(port: u16, hints: &[IpAddr]) -> Vec<Found> {
     let mut candidates: Vec<IpAddr> = hints.to_vec();
-    if let Some(ip) = local_ipv4() {
+    if let Some(ip) = local_ipv4().filter(|ip| home_network(*ip)) {
         let [a, b, c, _] = ip.octets();
         candidates.extend((1..=254).map(|d| IpAddr::V4(Ipv4Addr::new(a, b, c, d))));
     }
@@ -263,7 +287,7 @@ fn is_managed(name: &str) -> Option<&str> {
     is_key(key).then_some(key)
 }
 
-/// Synchronise le dossier `dir` avec le PC `addr`.
+/// Synchronise le dossier `dir` avec le PC `addr` (réseau).
 pub fn sync(
     addr: SocketAddr,
     token: &str,
@@ -275,6 +299,22 @@ pub fn sync(
 ) -> Result<Outcome, SyncError> {
     progress(Progress::Connecting);
     let mut c = Conn::connect(addr, Duration::from_secs(3))?;
+    let out = sync_conn(&mut c, token, device, dir, changes, cancel, progress)?;
+    c.bye();
+    Ok(out)
+}
+
+/// Synchronisation sur une connexion déjà ouverte (réseau ou câble USB). La connexion reste
+/// ouverte ensuite (USB : on la garde jusqu'à ce que le PC la ferme).
+pub fn sync_conn(
+    c: &mut Conn,
+    token: &str,
+    device: &str,
+    dir: &Path,
+    changes: &PhoneChanges,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<Outcome, SyncError> {
     let (pc_name, authorized) = c.hello(token, device)?;
     if !authorized {
         return Err(SyncError::NotPaired);
@@ -421,7 +461,6 @@ pub fn sync(
 
     let pc = c.userdata(changes)?;
     write_atomic(&dir.join(MANIFEST_FILE), manifest.to_text().as_bytes())?;
-    c.bye();
     Ok(Outcome {
         pc_name,
         pc,
