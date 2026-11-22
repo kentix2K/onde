@@ -48,6 +48,22 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 
 **Icônes** : tracés SVG de **Material Icons** (Google, licence Apache-2.0), intégrés dans `ui/app.slint` (`global Icons`).
 
+### Application mobile (`crates/app-mobile`)
+
+| Crate | Version | Cible | Pourquoi | Pur Rust ? |
+|---|---|---|---|---|
+| `slint` (`renderer-skia`) | 1.19.0 | iOS | Rendu Metal par Skia : **dépendance C++ acceptée par l'utilisateur pour iOS seulement** (2026-11-22) | Non (Skia) |
+| `slint` (`renderer-software`) | 1.19.0 | PC | Fenêtre de test au format téléphone | Oui |
+| `objc2` | 0.6.5 | iOS | Appels aux API Objective-C d'Apple | Bindings |
+| `block2` | 0.6.2 | iOS | Blocs (rappels) des API d'Apple | Bindings |
+| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications | Bindings |
+| `objc2-av-foundation` | 0.3.2 | iOS | `AVQueuePlayer` (lecture par le système, décodage matériel) | Bindings |
+| `objc2-avf-audio` | 0.3.2 | iOS | `AVAudioSession` (lecture en arrière-plan, interruptions) | Bindings |
+| `objc2-media-player` | 0.3.2 | iOS | Écran verrouillé, Centre de contrôle, boutons du casque | Bindings |
+| `objc2-ui-kit` | 0.3.2 | iOS | Notifications premier plan / arrière-plan | Bindings |
+| `objc2-core-media` | 0.3.2 | iOS | `CMTime` (position, seek) | Bindings |
+| `onde-audio` | — | PC | Lecture dans la fenêtre de test | Oui |
+
 ### CLI (`crates/cli`)
 
 | Crate | Version | Pourquoi |

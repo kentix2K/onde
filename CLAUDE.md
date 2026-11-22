@@ -160,6 +160,16 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - **Playlists eSound** : importées **une seule fois** (`esound_playlists_imported=1` dans `settings.txt`) à la fin du premier scan qui les trouve.
 - Glisser un `.m3u`/`.m3u8` depuis l'Explorateur sur la fenêtre = import de playlist.
 
+## Version téléphone (iPhone, commencée le 2026-11-22)
+
+- Décisions de l'utilisateur : **compilation dans le cloud** (GitHub Actions macOS, il n'a pas de Mac), **interface Slint + Skia** (accord pour Skia en C++ **uniquement pour iOS**), installation par **Sideloadly** avec un Apple ID gratuit (réinstallation tous les 7 jours). Objectif : batterie, coût propre de l'app quasi nul en lecture.
+- `crates/app-mobile` (`onde-mobile`, binaire `onde-mobile`, exécutable `onde` dans le bundle) : `ui/mobile.slint` (onglets Morceaux / Albums / Playlists / Favoris, mini-lecteur, lecteur plein écran, zones de sécurité `safe-area-insets`), `app.rs`, `models.rs`, `workers.rs`, `covers_ui.rs`, `paths.rs` (iOS : musique dans `$HOME/Documents`, données dans `$HOME/Library/Application Support/onde`).
+- **Lecture** (`playback/`) : iPhone = `AVQueuePlayer` (décodage matériel dans le service audio du système, gros tampons, l'app ne se réveille qu'en fin de morceau) + `AVAudioSession` « playback » activée à la première lecture + `MPRemoteCommandCenter` / `MPNowPlayingInfoCenter` (écran verrouillé, mis à jour seulement aux changements) + notifications UIKit premier plan / arrière-plan (aucun timer en arrière-plan). PC = `onde-audio` (fenêtre de test au format téléphone : `ONDE_MOBILE_MUSIC`, `ONDE_MOBILE_DATA`).
+- Bindings Apple en pur Rust : `objc2` 0.6.5, `objc2-av-foundation` / `objc2-avf-audio` / `objc2-media-player` / `objc2-ui-kit` / `objc2-core-media` 0.3.2, `block2` 0.6.2. `cargo check` et `clippy --target aarch64-apple-ios` fonctionnent sous Windows ; **l'édition de liens exige le SDK d'Apple** (donc le CI).
+- Code partagé PC/téléphone : `crates/appdata` (`onde-appdata` : `persist`, `userdata`, `pathindex`) et `onde_import::external::collect` (détecte eSound à la racine, dans `tracks`, ou dans un sous-dossier direct : sur l'iPhone, l'utilisateur copie le dossier « eSound Music »).
+- Empaquetage : `crates/app-mobile/ios/` (`Info.plist` : `UIBackgroundModes=audio`, `UIFileSharingEnabled`, scène `SlintWindowSceneDelegate` ; icônes 120/180 px opaques générées par `make-icon`) ; `build-ipa.sh` (macOS) assemble `target/ios/onde.ipa` non signé ; `.github/workflows/ios.yml` (déclenchement manuel, `macos-15`).
+- Non testé tant que l'IPA n'a pas tourné sur l'iPhone : tout le code `playback/ios.rs`, le rendu Skia/Metal, les zones de sécurité réelles, la lecture des MP4 fragmentés d'eSound par AVFoundation.
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :

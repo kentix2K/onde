@@ -8,12 +8,9 @@ mod app;
 mod bench;
 mod covers_ui;
 mod models;
-mod pathindex;
 mod paths;
-mod persist;
 mod platform;
 mod settings;
-mod userdata;
 mod workers;
 
 use std::cell::RefCell;
@@ -36,6 +33,7 @@ mod generated {
 use generated::AppWindow;
 
 fn main() -> Result<(), slint::PlatformError> {
+    onde_appdata::persist::set_thread_init(platform::lower_current_thread_priority);
     let bench = Rc::new(RefCell::new(bench::BenchState {
         cfg: bench::BenchConfig::from_env(),
         ready_sent: false,
@@ -129,7 +127,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // (réglages, playlists, écoutes) sont terminées avant de quitter.
     app::APP.with(|a| *a.borrow_mut() = None);
     drop(app);
-    persist::flush();
+    onde_appdata::persist::flush();
     r
 }
 

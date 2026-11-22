@@ -1,0 +1,76 @@
+//! `onde` pour téléphone. Sur iPhone : rendu Skia (Metal) et lecture par le moteur audio du
+//! système ; sur PC : fenêtre au format téléphone pour tester l'interface.
+
+mod app;
+mod covers_ui;
+mod models;
+mod paths;
+mod playback;
+mod workers;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use slint::ComponentHandle;
+
+use app::{App, post, with_app};
+
+/// Code Rust généré à partir de `ui/mobile.slint` (contient des `unwrap()` internes, garantis
+/// par le compilateur Slint) : autorisés uniquement ici.
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod generated {
+    slint::include_modules!();
+}
+use generated::MobileWindow;
+
+fn main() -> Result<(), slint::PlatformError> {
+    let paths = paths::MobilePaths::resolve();
+    // Index sauvegardé : chargé en ~1 ms, l'écran s'affiche tout de suite. Le scan (en fond)
+    // met à jour ce qui a changé.
+    let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());
+
+    let ui = MobileWindow::new()?;
+    let cover_tx = covers_ui::spawn_loader(paths.covers(), |l| post(move |a| a.cover_loaded(l)));
+    let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(cover_tx)));
+    let search_tx = workers::spawn_search(lib.clone(), |generation, ids| {
+        post(move |a| a.search_done(generation, ids))
+    });
+
+    let app = Rc::new(RefCell::new(App::new(
+        &ui,
+        lib.clone(),
+        paths,
+        covers,
+        search_tx,
+    )));
+    app::APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    with_app(|a| {
+        a.set_library(lib);
+        a.start_scan();
+    });
+
+    ui.on_select_tab(|t| with_app(|a| a.select_tab(t)));
+    ui.on_back(|| with_app(|a| a.back()));
+    ui.on_play_track(|r| with_app(|a| a.play_row(r.max(0) as usize)));
+    ui.on_toggle_favorite_row(|r| with_app(|a| a.toggle_favorite_row(r.max(0) as usize)));
+    ui.on_open_album(|id| with_app(|a| a.open_album(id)));
+    ui.on_open_playlist(|id| with_app(|a| a.open_playlist(id)));
+    ui.on_search_changed(|t| with_app(|a| a.search_changed(t.to_string())));
+    ui.on_toggle_play(|| with_app(|a| a.toggle_play()));
+    ui.on_next(|| with_app(|a| a.next()));
+    ui.on_previous(|| with_app(|a| a.previous()));
+    ui.on_seek(|v| with_app(|a| a.seek(v)));
+    ui.on_toggle_shuffle(|| with_app(|a| a.toggle_shuffle()));
+    ui.on_cycle_repeat(|| with_app(|a| a.cycle_repeat()));
+    ui.on_toggle_now_favorite(|| with_app(|a| a.toggle_now_favorite()));
+    ui.on_play_all(|| with_app(|a| a.play_all()));
+    ui.on_player_opened(|open| with_app(|a| a.player_opened(open)));
+    ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
+
+    let r = ui.run();
+    app::APP.with(|a| *a.borrow_mut() = None);
+    drop(app);
+    onde_appdata::persist::flush();
+    r
+}

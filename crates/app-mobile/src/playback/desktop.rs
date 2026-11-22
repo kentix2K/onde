@@ -1,0 +1,76 @@
+//! Lecture sur PC (tests de l'appli mobile) : le moteur d'onde.
+
+use std::path::Path;
+
+use onde_audio::{Command, Event, Player};
+
+use super::{EventSink, NowPlaying, PlaybackEvent, RemoteSink};
+
+pub struct Playback {
+    player: Player,
+}
+
+impl Playback {
+    pub fn new(on_event: EventSink, _on_remote: RemoteSink) -> Option<Playback> {
+        let player = Player::new().ok()?;
+        let events = player.events().clone();
+        let _ = std::thread::Builder::new()
+            .name("onde-events".into())
+            .spawn(move || {
+                while let Ok(ev) = events.recv() {
+                    match ev {
+                        Event::TrackStarted { index, .. } if index > 0 => {
+                            on_event(PlaybackEvent::Advanced)
+                        }
+                        Event::EndOfQueue => on_event(PlaybackEvent::Ended),
+                        Event::TrackFailed { error, .. } => on_event(PlaybackEvent::Failed(error)),
+                        _ => {}
+                    }
+                }
+            });
+        Some(Playback { player })
+    }
+
+    pub fn load(&mut self, current: &Path, next: Option<&Path>) {
+        let mut queue = vec![current.to_path_buf()];
+        queue.extend(next.map(Path::to_path_buf));
+        let _ = self.player.send(Command::Load {
+            queue,
+            start: 0,
+            start_secs: 0.0,
+        });
+    }
+
+    pub fn set_next(&mut self, next: Option<&Path>) {
+        let _ = self.player.send(Command::SetUpcoming(
+            next.map(Path::to_path_buf).into_iter().collect(),
+        ));
+    }
+
+    pub fn play(&mut self) {
+        let _ = self.player.send(Command::Resume);
+    }
+
+    pub fn pause(&mut self) {
+        let _ = self.player.send(Command::Pause);
+    }
+
+    pub fn seek(&mut self, secs: f64) {
+        let _ = self.player.send(Command::Seek(secs.max(0.0)));
+    }
+
+    pub fn position(&self) -> f64 {
+        self.player.status().position_secs
+    }
+
+    /// Le lecteur joue-t-il vraiment (et pas seulement d'après l'appli) ?
+    pub fn is_playing(&self) -> Option<bool> {
+        Some(self.player.status().state == onde_audio::PlayState::Playing)
+    }
+
+    pub fn item_ended(&mut self, _item: usize, _failed: bool) -> Option<PlaybackEvent> {
+        None
+    }
+
+    pub fn now_playing(&self, _info: Option<NowPlaying<'_>>) {}
+}

@@ -54,7 +54,8 @@ fn rounded_square(p: (f32, f32), half: f32, radius: f32) -> f32 {
     outside + qx.max(qy).min(0.0) - radius
 }
 
-fn render(size: u32, pts: &[(f32, f32)]) -> Vec<u8> {
+/// `radius` : arrondi des coins (0 = carré plein, pour iOS qui arrondit lui-même).
+fn render(size: u32, pts: &[(f32, f32)], radius: f32) -> Vec<u8> {
     let s = size as f32;
     let px = 1.0 / s; // un pixel en coordonnées normalisées
     // Aux petites tailles, on épaissit un peu le trait pour qu'il reste lisible.
@@ -69,7 +70,7 @@ fn render(size: u32, pts: &[(f32, f32)]) -> Vec<u8> {
     for y in 0..size {
         for x in 0..size {
             let p = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
-            let d_bg = rounded_square(p, 0.5, 0.22);
+            let d_bg = rounded_square(p, 0.5, radius);
             let a_bg = (0.5 - d_bg / px).clamp(0.0, 1.0);
             let d_wave = dist_to_polyline(p, pts) - stroke / 2.0;
             let a_wave = (0.5 - d_wave / px).clamp(0.0, 1.0);
@@ -179,7 +180,7 @@ fn run(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let pts = wave_points();
     let mut images = Vec::new();
     for size in SIZES {
-        let png = encode_png(size, &render(size, &pts))?;
+        let png = encode_png(size, &render(size, &pts, 0.22))?;
         std::fs::write(out.join(format!("logo-{size}.png")), &png)?;
         images.push((size, png));
     }
@@ -191,6 +192,13 @@ fn run(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     std::fs::write(out.join("onde.ico"), ico(&ico_set))?;
     std::fs::write(out.join("onde.res"), res(&ico_set))?;
+    // Icônes iOS : carrées et opaques (le système applique son propre arrondi).
+    let ios = out.join("../../app-mobile/ios");
+    std::fs::create_dir_all(&ios)?;
+    for (size, name) in [(120, "AppIcon60x60@2x.png"), (180, "AppIcon60x60@3x.png")] {
+        let png = encode_png(size, &render(size, &pts, 0.0))?;
+        std::fs::write(ios.join(name), png)?;
+    }
     println!("logo écrit dans {}", out.display());
     Ok(())
 }

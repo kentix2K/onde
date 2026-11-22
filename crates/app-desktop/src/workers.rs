@@ -6,10 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
-use onde_library::{
-    ExternalMeta, Library, Overlay, ScanOptions, ScanProgress, Searcher, TrackId, covers, scan,
-    store,
-};
+pub use onde_import::external::External;
+use onde_library::{Library, ScanOptions, ScanProgress, Searcher, TrackId, covers, scan, store};
 
 pub enum SearchMsg {
     SetLibrary(Arc<Library>),
@@ -61,72 +59,6 @@ pub enum LibEvent {
     CoversReady,
 }
 
-/// Métadonnées externes des dossiers ajoutés : aujourd'hui, la base d'eSound (lue sans rien y
-/// écrire) pour ses fichiers `tracks\*.mp4` qui n'ont aucun tag. `None` si aucune source n'est
-/// trouvée ou lisible : les morceaux déjà enrichis gardent alors leurs informations.
-/// Ce que l'appli reçoit des sources externes, en plus de l'index.
-#[derive(Default)]
-pub struct External {
-    /// Playlists eSound : (nom, chemins).
-    pub playlists: Vec<(String, Vec<String>)>,
-    /// Doublons ignorés : (chemin ignoré, chemin gardé).
-    pub aliases: Vec<(String, String)>,
-}
-
-fn external_metadata(roots: &[PathBuf]) -> (Option<Overlay>, External) {
-    let mut overlay = Overlay::new();
-    let mut ext = External::default();
-    let mut found = false;
-    for root in roots {
-        let Some(es_root) = onde_import::esound::find_root(root) else {
-            continue;
-        };
-        match onde_import::esound::load(&es_root) {
-            Ok(data) => {
-                found = true;
-                // Chemins identiques à ceux que produit le parcours du dossier ajouté.
-                let base = if es_root == *root {
-                    root.join("tracks")
-                } else {
-                    root.clone()
-                };
-                for p in data.playlists {
-                    let paths = p
-                        .files
-                        .iter()
-                        .map(|f| base.join(f).to_string_lossy().into_owned())
-                        .collect();
-                    ext.playlists.push((p.name, paths));
-                }
-                for (dup, kept) in data.duplicates {
-                    let (dup, kept) = (base.join(dup), base.join(kept));
-                    ext.aliases.push((
-                        dup.to_string_lossy().into_owned(),
-                        kept.to_string_lossy().into_owned(),
-                    ));
-                    overlay.hide(dup, kept);
-                }
-                for t in data.tracks {
-                    overlay.insert(
-                        base.join(&t.file_name),
-                        ExternalMeta {
-                            title: t.title,
-                            artist: t.artist,
-                            album: t.album,
-                            album_artist: t.album_artist,
-                            track_no: t.track_no,
-                            year: t.year,
-                            cover: t.cover,
-                        },
-                    );
-                }
-            }
-            Err(e) => eprintln!("onde : base eSound illisible ({}) : {e}", es_root.display()),
-        }
-    }
-    (found.then_some(overlay), ext)
-}
-
 /// Lance un scan (priorité basse) puis la génération des miniatures et la sauvegarde.
 pub fn spawn_scan(
     previous: Arc<Library>,
@@ -156,7 +88,7 @@ pub fn spawn_scan(
                     ev2(LibEvent::Progress(text));
                 }
             });
-            let (overlay, external) = external_metadata(&roots);
+            let (overlay, external) = onde_import::external::collect(&roots);
             let opts = ScanOptions {
                 threads: 0,
                 on_worker_start: Some(Arc::new(crate::platform::lower_current_thread_priority)),

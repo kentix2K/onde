@@ -1,0 +1,40 @@
+# Construit l'app iPhone (onde.ipa, non signée) sur une machine macOS de GitHub.
+# Déclenchement manuel uniquement (les minutes macOS sont comptées) :
+#   gh workflow run ios.yml   puis   gh run download --name onde-ipa
+name: iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust + cible iOS
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ios-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ios-
+
+      - name: Construction de l'IPA
+        run: bash crates/app-mobile/ios/build-ipa.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onde-ipa
+          path: target/ios/onde.ipa
+          retention-days: 14

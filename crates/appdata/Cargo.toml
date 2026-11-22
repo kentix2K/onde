@@ -1,0 +1,16 @@
+[package]
+name = "onde-appdata"
+description = "Données d'onde communes au PC et au téléphone : sauvegardes (playlists, favoris, écoutes), index chemin → morceau"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+crossbeam-channel = "=0.5.17"
+onde-core = { version = "0.1.0", path = "../core" }
+onde-library = { version = "0.1.0", path = "../library" }

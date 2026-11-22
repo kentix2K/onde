@@ -25,11 +25,11 @@ use crate::generated::{AppWindow, PlaylistItem};
 use crate::models::{
     AlbumGridModel, ArtistsModel, QueueModel, TrackState, TracksModel, fmt_duration,
 };
-use crate::pathindex::PathIndex;
 use crate::paths::{AppPaths, merge_roots};
 use crate::settings::Settings;
-use crate::userdata::{self, UserData};
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
+use onde_appdata::pathindex::PathIndex;
+use onde_appdata::userdata::{self, UserData};
 
 /// Vues (mêmes numéros que `Views` dans `app.slint`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,7 +243,7 @@ impl App {
     }
 
     fn save_settings(&self) {
-        crate::persist::save(self.paths.settings(), self.settings.to_text().into_bytes());
+        onde_appdata::persist::save(self.paths.settings(), self.settings.to_text().into_bytes());
     }
 
     // ------------------------------------------------------------------ égaliseur
@@ -477,7 +477,7 @@ impl App {
             self.save_favorites();
         }
         if plays_changed {
-            crate::persist::save(
+            onde_appdata::persist::save(
                 userdata::plays_file(&self.paths.data_dir),
                 self.user.plays.to_text().into_bytes(),
             );
@@ -1304,7 +1304,7 @@ impl App {
             *v = n;
         }
         self.tracks.refresh_ids(&[c.id]);
-        crate::persist::save(
+        onde_appdata::persist::save(
             userdata::plays_file(&self.paths.data_dir),
             self.user.plays.to_text().into_bytes(),
         );
@@ -1316,7 +1316,7 @@ impl App {
         let text = userdata::to_m3u8("Favoris", self.user.favorites.items(), |p| {
             self.track_info(p)
         });
-        crate::persist::save(
+        onde_appdata::persist::save(
             userdata::favorites_file(&self.paths.data_dir),
             text.into_bytes(),
         );
@@ -1402,7 +1402,7 @@ impl App {
     fn save_playlist(&self, id: u64) {
         if let Some(p) = self.user.playlists.get(id) {
             let text = userdata::to_m3u8(&p.name, &p.items, |path| self.track_info(path));
-            crate::persist::save(
+            onde_appdata::persist::save(
                 userdata::playlist_file(&self.paths.data_dir, id),
                 text.into_bytes(),
             );
@@ -1547,7 +1547,7 @@ impl App {
             return;
         };
         if let Some(p) = self.user.playlists.delete(id) {
-            crate::persist::remove(userdata::playlist_file(&self.paths.data_dir, id));
+            onde_appdata::persist::remove(userdata::playlist_file(&self.paths.data_dir, id));
             self.refresh_playlists_model();
             self.navigate(View::Tracks);
             self.set_status(format!("Playlist « {} » supprimée", p.name));
@@ -1613,7 +1613,7 @@ impl App {
                     .set_file_name(&file_name)
                     .save_file();
                 if let Some(dest) = picked {
-                    let msg = match crate::persist::write_atomic(&dest, text.as_bytes()) {
+                    let msg = match onde_appdata::persist::write_atomic(&dest, text.as_bytes()) {
                         Ok(()) => format!("Playlist exportée : {}", dest.display()),
                         Err(e) => format!("Export impossible : {e}"),
                     };

@@ -1,0 +1,52 @@
+[package]
+name = "onde-mobile"
+description = "onde pour téléphone (iPhone d'abord) : interface tactile Slint, lecture par le moteur audio du système"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "onde-mobile"
+path = "src/main.rs"
+
+[lints.rust]
+# Appels aux API d'Apple (AVFoundation, MediaPlayer) par les bindings objc2 : chaque bloc
+# `unsafe` est justifié par un commentaire SAFETY.
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+
+[dependencies]
+crossbeam-channel = "=0.5.17"
+onde-core = { version = "0.1.0", path = "../core" }
+onde-appdata = { version = "0.1.0", path = "../appdata" }
+onde-import = { version = "0.1.0", path = "../import" }
+onde-library = { version = "0.1.0", path = "../library" }
+slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit"] }
+
+# Sur PC (tests de l'interface en fenêtre de téléphone) : rendu logiciel + moteur audio d'onde.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+slint = { version = "=1.19.0", default-features = false, features = ["renderer-software"] }
+onde-audio = { version = "0.1.0", path = "../audio" }
+
+# Sur iPhone : Skia (Metal) pour le rendu, et les API d'Apple pour la lecture (décodage
+# matériel dans le service audio du système, lecture en arrière-plan, écran verrouillé).
+[target.'cfg(target_os = "ios")'.dependencies]
+slint = { version = "=1.19.0", default-features = false, features = ["renderer-skia"] }
+block2 = "=0.6.2"
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError"] }
+objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "AVPlayer", "AVPlayerItem", "AVAsset", "AVTime"] }
+objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMTime"] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = ["std", "UIApplication"] }
+objc2-media-player = { version = "=0.3.2", default-features = false, features = ["std", "block2", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem"] }
+
+[build-dependencies]
+slint-build = { version = "=1.19.0", default-features = false, features = ["compat-1-18"] }
+

@@ -19,6 +19,7 @@ dbg_macro = "deny"
 [dependencies]
 crossbeam-channel = "=0.5.17"
 directories = "=6.0.0"
+onde-appdata = { version = "0.1.0", path = "../appdata" }
 onde-audio = { version = "0.1.0", path = "../audio" }
 onde-core = { version = "0.1.0", path = "../core" }
 onde-import = { version = "0.1.0", path = "../import" }
