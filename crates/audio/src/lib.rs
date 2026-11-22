@@ -9,6 +9,7 @@
 
 mod decode;
 mod engine;
+pub mod eq;
 mod output;
 pub mod pipeline;
 mod resample;
@@ -19,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 pub use decode::TrackDecoder;
+pub use eq::{EQ_BANDS, EQ_MAX_DB, EQ_PRESETS, EqSettings};
 pub use output::output_device_names;
 pub use pipeline::{OutputFormat, PipeEvent, Pipeline};
 
@@ -70,6 +72,8 @@ pub enum Command {
     Stop,
     /// Volume linéaire 0.0..=1.0.
     SetVolume(f32),
+    /// Égaliseur (appliqué aussi aux morceaux suivants et après un seek).
+    SetEq(EqSettings),
     /// Choisit un périphérique par nom (`None` = celui par défaut du système).
     SetDevice(Option<String>),
     Quit,

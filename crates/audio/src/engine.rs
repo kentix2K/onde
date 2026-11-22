@@ -52,6 +52,7 @@ struct Engine {
     epoch: u16,
     state: PlayState,
     preferred_device: Option<String>,
+    eq: crate::eq::EqSettings,
     /// Repères de la génération courante pas encore annoncés.
     pending_marks: Vec<Mark>,
     end_at_frame: Option<u64>,
@@ -77,6 +78,7 @@ impl Engine {
             epoch: 0,
             state: PlayState::Stopped,
             preferred_device: None,
+            eq: crate::eq::EqSettings::default(),
             pending_marks: Vec::new(),
             end_at_frame: None,
             pause_stream_at: None,
@@ -177,6 +179,7 @@ impl Engine {
                     let fmt = self.out.as_ref().map(|o| o.fmt);
                     if let Some(fmt) = fmt {
                         let mut p = Pipeline::new(fmt);
+                        p.set_eq(self.eq);
                         let mut ev = std::mem::take(&mut self.events);
                         p.load(queue, start, start_secs, &mut ev);
                         self.events = ev;
@@ -240,6 +243,12 @@ impl Engine {
                 self.shared
                     .volume_bits
                     .store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+            }
+            Command::SetEq(eq) => {
+                self.eq = eq;
+                if let Some(p) = self.pipe.as_mut() {
+                    p.set_eq(eq);
+                }
             }
             Command::SetDevice(name) => {
                 self.preferred_device = name;

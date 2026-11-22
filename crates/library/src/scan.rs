@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::index::{Library, LibraryBuilder, TrackInput, TrackMeta};
-use crate::model::TrackId;
+use crate::index::{Library, LibraryBuilder, TrackInput, TrackMeta, TrackMetaRef};
+use crate::model::{TrackId, flags};
+use crate::overlay::Overlay;
 use crate::tags::read_meta;
 
 /// Extensions audio prises en compte.
@@ -55,6 +56,8 @@ pub struct ScanOptions {
     /// Appelé au démarrage de chaque thread de lecture (ex. : baisser sa priorité).
     pub on_worker_start: Option<Arc<dyn Fn() + Send + Sync>>,
     pub progress: Option<crossbeam_channel::Sender<ScanProgress>>,
+    /// Métadonnées externes pour les fichiers sans tags (voir [`crate::overlay`]).
+    pub overlay: Option<Arc<Overlay>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -101,6 +104,46 @@ fn now_secs() -> u32 {
 fn has_ext(name: &str, list: &[&str]) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(_, e)| list.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// Remplace les métadonnées d'un fichier **sans titre dans ses tags** (ou déjà enrichi) par
+/// celles de la source externe, si elle le connaît. Durée et format restent ceux du fichier.
+fn with_overlay<'a>(
+    meta: TrackMetaRef<'a>,
+    overlay: Option<&'a Overlay>,
+    path: Option<&Path>,
+) -> (TrackMetaRef<'a>, Option<&'a Path>) {
+    let eligible = meta.flags & (flags::TITLE_FROM_FILENAME | flags::EXTERNAL_META) != 0;
+    let ext = match (overlay, path) {
+        (Some(o), Some(p)) if eligible => o.get(p),
+        _ => None,
+    };
+    match ext {
+        Some(e) => (
+            TrackMetaRef {
+                title: &e.title,
+                artist: &e.artist,
+                album_artist: &e.album_artist,
+                album: &e.album,
+                genre: meta.genre,
+                track_no: e.track_no,
+                disc_no: meta.disc_no,
+                year: e.year,
+                duration_ms: meta.duration_ms,
+                format: meta.format,
+                flags: (meta.flags & !(flags::TITLE_FROM_FILENAME | flags::NO_TAGS))
+                    | flags::EXTERNAL_META,
+            },
+            e.cover.as_deref(),
+        ),
+        None => (meta, None),
+    }
+}
+
+/// (dossier, nom de fichier) d'une image de pochette externe.
+fn cover_parts(cover: Option<&Path>) -> Option<(&str, &str)> {
+    let c = cover?;
+    Some((c.parent()?.to_str()?, c.file_name()?.to_str()?))
 }
 
 /// Scanne `roots` en réutilisant ce qui n'a pas changé dans `previous`.
@@ -155,12 +198,17 @@ pub fn scan(previous: &Library, roots: &[PathBuf], opts: &ScanOptions) -> (Libra
             i as TrackId,
         );
     }
+    let overlay = opts.overlay.as_deref();
     let plans: Vec<Plan> = candidates
         .iter()
         .map(|c| match old.get(&(c.folder.as_str(), c.name.as_str())) {
             Some(&id) => {
                 let t = &previous.tracks()[id as usize];
-                if t.size == c.size && t.mtime_ns == c.mtime_ns {
+                // Enrichi par une source externe qui ne le connaît plus : on relit le fichier.
+                let orphan = t.flags & flags::EXTERNAL_META != 0
+                    && overlay
+                        .is_some_and(|o| o.get(&Path::new(&c.folder).join(&c.name)).is_none());
+                if t.size == c.size && t.mtime_ns == c.mtime_ns && !orphan {
                     Plan::Reuse(id)
                 } else {
                     Plan::Read(Some(t.added_at))
@@ -258,6 +306,8 @@ pub fn scan(previous: &Library, roots: &[PathBuf], opts: &ScanOptions) -> (Libra
             Plan::Reuse(id) => {
                 if let Some(meta) = previous.meta_ref(*id) {
                     let added_at = previous.tracks()[*id as usize].added_at;
+                    let path = overlay.map(|_| Path::new(&c.folder).join(&c.name));
+                    let (meta, cover) = with_overlay(meta, overlay, path.as_deref());
                     b.add_track(&TrackInput {
                         folder: &c.folder,
                         file_name: &c.name,
@@ -265,19 +315,23 @@ pub fn scan(previous: &Library, roots: &[PathBuf], opts: &ScanOptions) -> (Libra
                         mtime_ns: c.mtime_ns,
                         added_at,
                         meta,
+                        cover: cover_parts(cover),
                     });
                     stats.unchanged += 1;
                 }
             }
             Plan::Read(prev_added) => match results[i].take() {
                 Some(Ok(meta)) => {
+                    let path = overlay.map(|_| Path::new(&c.folder).join(&c.name));
+                    let (meta, cover) = with_overlay(meta.as_ref(), overlay, path.as_deref());
                     b.add_track(&TrackInput {
                         folder: &c.folder,
                         file_name: &c.name,
                         size: c.size,
                         mtime_ns: c.mtime_ns,
                         added_at: prev_added.unwrap_or(now),
-                        meta: meta.as_ref(),
+                        meta,
+                        cover: cover_parts(cover),
                     });
                     if prev_added.is_some() {
                         stats.modified += 1;

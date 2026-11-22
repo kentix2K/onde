@@ -9,7 +9,9 @@ mod bench;
 mod covers_ui;
 mod models;
 mod paths;
+mod persist;
 mod platform;
+mod settings;
 mod workers;
 
 use std::cell::RefCell;
@@ -95,7 +97,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app::APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     with_app(|a| {
         a.set_library(lib);
-        a.set_volume(80.0);
+        a.apply_settings();
         a.start_scan();
     });
 
@@ -135,6 +137,7 @@ fn wire_callbacks(ui: &AppWindow) {
                 2 => View::Artists,
                 3 => View::Playlists,
                 4 => View::Queue,
+                8 => View::Equalizer,
                 _ => View::Tracks,
             })
         })
@@ -158,6 +161,11 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_queue_remove(|i| with_app(|a| a.queue_remove(i.max(0) as usize)));
     ui.on_queue_move(|from, to| with_app(|a| a.queue_move(from.max(0) as usize, to)));
     ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
+    ui.on_volume_commit(|| with_app(|a| a.volume_commit()));
+    ui.on_eq_toggle(|| with_app(|a| a.eq_toggle()));
+    ui.on_eq_select_preset(|i| with_app(|a| a.eq_select_preset(i.max(0) as usize)));
+    ui.on_eq_band(|i, v| with_app(|a| a.eq_band(i.max(0) as usize, v)));
+    ui.on_eq_commit(|| with_app(|a| a.eq_commit()));
     ui.on_add_folder(|| {
         // Le dialogue système tourne sur son propre thread : l'UI ne bloque pas.
         let _ = std::thread::Builder::new()

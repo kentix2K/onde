@@ -167,6 +167,8 @@ pub struct TrackInput<'a> {
     pub mtime_ns: i64,
     pub added_at: u32,
     pub meta: TrackMetaRef<'a>,
+    /// Pochette externe (dossier, nom du fichier image), utilisée si l'album n'en a pas d'autre.
+    pub cover: Option<(&'a str, &'a str)>,
 }
 
 /// Vue empruntée sur des métadonnées : depuis des tags fraîchement lus ([`TrackMeta`]) ou
@@ -236,6 +238,8 @@ pub struct LibraryBuilder {
     tracks: Vec<TrackRec>,
     /// Titre d'album de chaque morceau (l'AlbumId n'est connu qu'à la fin).
     album_titles: Vec<StrId>,
+    /// Pochettes externes de certains morceaux : (dossier de l'image, nom de l'image).
+    external_covers: HashMap<TrackId, (FolderId, StrId)>,
 }
 
 impl Default for LibraryBuilder {
@@ -254,6 +258,7 @@ impl LibraryBuilder {
             folder_covers: HashMap::new(),
             tracks: Vec::new(),
             album_titles: Vec::new(),
+            external_covers: HashMap::new(),
         }
     }
 
@@ -312,7 +317,13 @@ impl LibraryBuilder {
         };
         self.album_titles.push(self.strings.intern(m.album));
         self.tracks.push(rec);
-        (self.tracks.len() - 1) as TrackId
+        let id = (self.tracks.len() - 1) as TrackId;
+        if let Some((dir, file)) = t.cover {
+            let f = self.folder(dir);
+            let name = self.strings.intern(file);
+            self.external_covers.insert(id, (f, name));
+        }
+        id
     }
 
     pub fn finish(self) -> Library {
@@ -323,6 +334,7 @@ impl LibraryBuilder {
             mut folder_covers,
             mut tracks,
             album_titles,
+            external_covers,
             ..
         } = self;
         let pool = strings.finish();
@@ -338,7 +350,11 @@ impl LibraryBuilder {
             } else {
                 t.artist
             };
-            let key = if title == EMPTY {
+            let key = if title == EMPTY && t.flags & flags::EXTERNAL_META != 0 {
+                // Sans album mais avec un artiste connu (source externe) : un groupe par
+                // artiste, plutôt qu'un seul album géant pour tout le dossier.
+                (artist, EMPTY, NONE)
+            } else if title == EMPTY {
                 (EMPTY, EMPTY, t.folder)
             } else {
                 (artist, title, NONE)
@@ -370,6 +386,13 @@ impl LibraryBuilder {
             }
             if a.cover_folder == NONE
                 && let Some(&(image_folder, file)) = folder_covers.get(&t.folder)
+            {
+                a.cover_folder = image_folder;
+                a.cover_file = file;
+            }
+            if a.cover_folder == NONE
+                && a.cover_track == NONE
+                && let Some(&(image_folder, file)) = external_covers.get(&(i as TrackId))
             {
                 a.cover_folder = image_folder;
                 a.cover_file = file;
@@ -721,6 +744,7 @@ pub fn synthetic(n: usize) -> Library {
                 mtime_ns: 1,
                 added_at: 1_700_000_000 + i as u32,
                 meta: meta.as_ref(),
+                cover: None,
             });
             i += 1;
         }

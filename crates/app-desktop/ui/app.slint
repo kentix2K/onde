@@ -1,5 +1,5 @@
 // Interface d'onde (phase 3, MVP). Tout le texte est en français ; la logique est en Rust.
-import { ListView, LineEdit, Slider, Palette, ScrollView } from "std-widgets.slint";
+import { ListView, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 
 export struct TrackRow {
     title: string,
@@ -35,11 +35,15 @@ export struct QueueRow {
 }
 
 export global Theme {
-    out property <color> bg: #121214;
-    out property <color> panel: #18181c;
-    out property <color> raised: #202026;
-    out property <color> hover: #26262e;
-    out property <color> accent: #7c8cff;
+    out property <color> bg: #0c0c0e;
+    out property <color> panel: #121215;
+    out property <color> raised: #1c1c21;
+    out property <color> hover: #232329;
+    // Accent rose de la marque (voir le logo).
+    out property <color> accent: #ff5c9d;
+    out property <color> accent-soft: #ff5c9db0;
+    out property <color> accent-tint: #ff5c9d1f;
+    out property <color> rail: #2c2c33;
     out property <color> text: #ececf1;
     out property <color> text-dim: #a2a2ad;
     out property <color> text-faint: #70707a;
@@ -54,6 +58,9 @@ export global Views {
     out property <int> playlists: 3;
     out property <int> queue: 4;
     out property <int> detail: 5;
+    out property <int> favorites: 6;
+    out property <int> recent: 7;
+    out property <int> equalizer: 8;
 }
 
 component NavItem inherits Rectangle {
@@ -114,6 +121,152 @@ component IconButton inherits Rectangle {
     }
 }
 
+// Curseur horizontal maison (progression, volume) : couleur rose, et pendant un glisser il
+// affiche la valeur glissée au lieu de la valeur fournie, pour que la progression qui avance
+// ne « reprenne » pas le curseur. `released` donne la valeur finale.
+component Bar inherits Rectangle {
+    in property <float> value;
+    in property <float> maximum: 1;
+    out property <bool> dragging: ta.pressed;
+    out property <float> drag-value;
+    callback moved(float);
+    callback released(float);
+    property <float> shown: root.dragging ? root.drag-value : root.value;
+    property <float> ratio: clamp(root.shown / max(root.maximum, 0.0001), 0, 1);
+    function at(x: length) -> float {
+        return clamp(x / max(root.width, 1px), 0, 1) * root.maximum;
+    }
+    min-height: 20px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.rail;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * root.ratio;
+        height: 4px;
+        border-radius: 2px;
+        background: (ta.has-hover || root.dragging) ? Theme.accent : Theme.accent-soft;
+    }
+    if ta.has-hover || root.dragging: Rectangle {
+        x: clamp(parent.width * root.ratio - 6px, -6px, parent.width - 6px);
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: #ffffff;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag-value = root.at(self.mouse-x);
+                root.moved(root.drag-value);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                root.released(root.drag-value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-value = root.at(self.mouse-x);
+                root.moved(root.drag-value);
+            }
+        }
+    }
+}
+
+// Curseur vertical de l'égaliseur : de −range (bas) à +range (haut), 0 au milieu.
+component VBar inherits Rectangle {
+    in property <float> value;
+    in property <float> range: 12;
+    in property <bool> active: true;
+    out property <bool> dragging: ta.pressed;
+    out property <float> drag-value;
+    callback moved(float);
+    callback released(float);
+    property <float> shown: root.dragging ? root.drag-value : root.value;
+    property <length> half: root.height / 2;
+    function at(y: length) -> float {
+        return clamp((0.5 - y / max(root.height, 1px)) * 2 * root.range, -root.range, root.range);
+    }
+    width: 28px;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: 4px;
+        border-radius: 2px;
+        background: Theme.rail;
+    }
+    Rectangle {
+        x: 2px;
+        y: root.half - 0.5px;
+        width: parent.width - 4px;
+        height: 1px;
+        background: Theme.text-faint;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: 4px;
+        height: abs(root.shown) / root.range * root.half;
+        y: root.shown >= 0 ? root.half - self.height : root.half;
+        border-radius: 2px;
+        background: root.active ? Theme.accent : Theme.text-faint;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.half - root.shown / root.range * root.half - self.height / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: (ta.has-hover || root.dragging) ? #ffffff : #d8d8de;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag-value = root.at(self.mouse-y);
+                root.moved(root.drag-value);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                root.released(root.drag-value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-value = root.at(self.mouse-y);
+                root.moved(root.drag-value);
+            }
+        }
+    }
+}
+
+// Interrupteur marche / arrêt.
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.on ? Theme.accent : Theme.rail;
+    animate background { duration: 120ms; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #ffffff;
+        animate x { duration: 120ms; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
 component HeaderCell inherits Rectangle {
     preferred-width: 0px;
     min-width: 0px;
@@ -138,6 +291,7 @@ component HeaderCell inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "onde";
+    icon: @image-url("../assets/logo-64.png");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 820px;
@@ -174,6 +328,13 @@ export component AppWindow inherits Window {
     in property <bool> shuffle;
     in property <int> repeat; // 0 : off, 1 : tout, 2 : un
 
+    // Égaliseur
+    in property <bool> eq-enabled;
+    in property <[float]> eq-gains;
+    in property <int> eq-preset: -1; // -1 : personnalisé
+    in property <[string]> eq-presets;
+    property <[string]> eq-labels: ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+
     // Largeur de la zone principale (pour calculer le nombre d'albums par ligne).
     out property <length> content-width: main.width;
 
@@ -199,6 +360,23 @@ export component AppWindow inherits Window {
     callback queue-remove(int);
     callback queue-move(int, int);
     callback layout-changed();
+    callback volume-commit();
+    callback eq-toggle();
+    callback eq-select-preset(int);
+    callback eq-band(int, float);
+    callback eq-commit();
+
+    // « 3:07 » (ou « 1:02:03 ») à partir de secondes, pour l'aperçu pendant un glisser.
+    pure function fmt-time(secs: float) -> string {
+        let s = floor(max(secs, 0));
+        let h = floor(s / 3600);
+        let m = mod(floor(s / 60), 60);
+        let sec = mod(s, 60);
+        if (h > 0) {
+            return h + ":" + (m < 10 ? "0" : "") + m + ":" + (sec < 10 ? "0" : "") + sec;
+        }
+        return floor(s / 60) + ":" + (sec < 10 ? "0" : "") + sec;
+    }
 
     public function focus-search() {
         search.focus();
@@ -243,19 +421,25 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 4px;
-                        Text {
-                            text: "onde";
-                            font-size: 22px;
-                            font-weight: 700;
-                            color: Theme.text;
+                        HorizontalLayout {
                             height: 44px;
-                            vertical-alignment: center;
+                            spacing: 10px;
+                            alignment: start;
+                            Image { width: 28px; height: 28px; y: (parent.height - self.height) / 2; source: @image-url("../assets/logo-64.png"); }
+                            Text {
+                                text: "onde";
+                                font-size: 22px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
                         }
                         NavItem { text: "Morceaux"; active: root.view == Views.tracks; clicked => { root.navigate(Views.tracks); } }
                         NavItem { text: "Albums"; active: root.view == Views.albums; clicked => { root.navigate(Views.albums); } }
                         NavItem { text: "Artistes"; active: root.view == Views.artists; clicked => { root.navigate(Views.artists); } }
                         NavItem { text: "Playlists"; active: root.view == Views.playlists; clicked => { root.navigate(Views.playlists); } }
                         NavItem { text: "File d'attente"; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
+                        NavItem { text: "Égaliseur"; active: root.view == Views.equalizer; clicked => { root.navigate(Views.equalizer); } }
                         Rectangle { vertical-stretch: 1; }
                         Text {
                             text: root.status-text;
@@ -408,6 +592,82 @@ export component AppWindow inherits Window {
                         Text { text: "Les playlists arrivent à la phase 4."; color: Theme.text-faint; horizontal-alignment: center; vertical-alignment: center; }
                     }
 
+                    // -- Égaliseur : préréglages à gauche, 10 bandes à droite
+                    if root.view == Views.equalizer: HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 32px;
+                        padding-top: 8px;
+                        VerticalLayout {
+                            width: 190px;
+                            spacing: 2px;
+                            alignment: start;
+                            HorizontalLayout {
+                                height: 40px;
+                                spacing: 10px;
+                                alignment: start;
+                                Toggle { y: (parent.height - self.height) / 2; on: root.eq-enabled; toggled => { root.eq-toggle(); } }
+                                Text { text: root.eq-enabled ? "Activé" : "Désactivé"; color: Theme.text; vertical-alignment: center; }
+                            }
+                            Text { text: "Préréglages"; color: Theme.text-faint; font-size: 12px; height: 26px; vertical-alignment: center; }
+                            for name[i] in root.eq-presets: Rectangle {
+                                height: 30px;
+                                border-radius: 6px;
+                                background: i == root.eq-preset ? Theme.accent-tint : (pre-ta.has-hover ? Theme.hover : transparent);
+                                Text {
+                                    x: 12px;
+                                    height: parent.height;
+                                    text: name;
+                                    color: i == root.eq-preset ? Theme.accent : Theme.text-dim;
+                                    font-weight: i == root.eq-preset ? 600 : 400;
+                                    vertical-alignment: center;
+                                }
+                                pre-ta := TouchArea { clicked => { root.eq-select-preset(i); } }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: start;
+                            spacing: 10px;
+                            Text {
+                                text: root.eq-preset < 0 ? "Réglage personnalisé" : "Préréglage : " + root.eq-presets[root.eq-preset];
+                                color: Theme.text-dim;
+                                height: 40px;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 14px;
+                                for g[i] in root.eq-gains: VerticalLayout {
+                                    width: 46px;
+                                    spacing: 8px;
+                                    Text {
+                                        text: (g > 0 ? "+" : "") + round(g * 10) / 10;
+                                        color: g == 0 ? Theme.text-faint : Theme.text;
+                                        font-size: 12px;
+                                        horizontal-alignment: center;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        VBar {
+                                            height: 260px;
+                                            value: g;
+                                            active: root.eq-enabled;
+                                            moved(v) => { root.eq-band(i, v); }
+                                            released(v) => { root.eq-band(i, v); root.eq-commit(); }
+                                        }
+                                    }
+                                    Text { text: root.eq-labels[i]; color: Theme.text-faint; font-size: 12px; horizontal-alignment: center; }
+                                }
+                            }
+                            Text {
+                                text: "Gains de −12 à +12 dB. Quand une bande monte, le volume général baisse d'autant pour éviter la saturation. Un réglage s'entend après environ 0,4 s.";
+                                color: Theme.text-faint;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
                     // -- Vue « file d'attente », éditable
                     if root.view == Views.queue: ListView {
                         vertical-stretch: 1;
@@ -476,13 +736,12 @@ export component AppWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 10px;
-                            Text { width: 44px; text: root.position-text; color: Theme.text-faint; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-                            Slider {
+                            Text { width: 44px; text: seek-bar.dragging ? root.fmt-time(seek-bar.drag-value) : root.position-text; color: Theme.text-faint; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+                            seek-bar := Bar {
                                 horizontal-stretch: 1;
-                                minimum: 0;
                                 maximum: max(root.duration, 1);
-                                value <=> root.position;
-                                released(v) => { root.seek(v); }
+                                value: root.position;
+                                released(v) => { root.position = v; root.seek(v); }
                             }
                             Text { width: 44px; text: root.duration-text; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
                         }
@@ -492,11 +751,12 @@ export component AppWindow inherits Window {
                         width: 170px;
                         spacing: 6px;
                         Path { width: 18px; height: 18px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.volume; fill: Theme.text-dim; }
-                        Slider {
-                            minimum: 0;
+                        Bar {
+                            horizontal-stretch: 1;
                             maximum: 100;
-                            value <=> root.volume;
-                            changed(v) => { root.volume-changed(v); }
+                            value: root.volume;
+                            moved(v) => { root.volume = v; root.volume-changed(v); }
+                            released(v) => { root.volume = v; root.volume-changed(v); root.volume-commit(); }
                         }
                     }
                 }
@@ -520,7 +780,7 @@ export component AppWindow inherits Window {
 
     // Survol d'un glisser-déposer depuis l'Explorateur.
     if root.drop-hover: Rectangle {
-        background: #7c8cff22;
+        background: Theme.accent-tint;
         border-color: Theme.accent;
         border-width: 2px;
         border-radius: 12px;

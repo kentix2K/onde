@@ -1,0 +1,13 @@
+[package]
+name = "onde-import"
+description = "Import en lecture seule des métadonnées d'autres lecteurs (eSound), mini-lecteur SQLite en pur Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -34,6 +34,8 @@ pub mod flags {
     pub const TITLE_FROM_FILENAME: u8 = 2;
     /// Tags illisibles : seul le nom de fichier est connu.
     pub const NO_TAGS: u8 = 4;
+    /// Titre, artiste, album viennent d'une source externe (voir `overlay`), pas des tags.
+    pub const EXTERNAL_META: u8 = 8;
 }
 
 /// Un morceau. 64 octets, quelle que soit la longueur de ses textes.

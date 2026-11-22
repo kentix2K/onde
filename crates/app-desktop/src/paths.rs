@@ -23,6 +23,9 @@ impl AppPaths {
     pub fn covers(&self) -> PathBuf {
         self.data_dir.join("covers")
     }
+    pub fn settings(&self) -> PathBuf {
+        self.data_dir.join("settings.txt")
+    }
     fn roots_file(&self) -> PathBuf {
         self.data_dir.join("roots.txt")
     }

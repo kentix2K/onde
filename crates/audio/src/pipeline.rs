@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 
 use crate::decode::TrackDecoder;
+use crate::eq::{EqSettings, Equalizer};
 use crate::resample::Resampler;
 
 /// Format de sortie imposé par le périphérique audio.
@@ -60,6 +61,7 @@ pub struct Pipeline {
     decoded: Vec<f32>,
     resampled: Vec<f32>,
     finished: bool,
+    eq: Equalizer,
 }
 
 impl Pipeline {
@@ -75,7 +77,13 @@ impl Pipeline {
             decoded: Vec::with_capacity(16 * 1024),
             resampled: Vec::with_capacity(16 * 1024),
             finished: true,
+            eq: Equalizer::new(),
         }
+    }
+
+    /// Réglage de l'égaliseur (effet audible après le délai du tampon de sortie).
+    pub fn set_eq(&mut self, s: EqSettings) {
+        self.eq.set(s);
     }
 
     pub fn format(&self) -> OutputFormat {
@@ -138,6 +146,7 @@ impl Pipeline {
         self.staged_start = 0;
         self.frames_produced = 0;
         self.current = None;
+        self.eq.reset();
         self.next_index = index;
         self.finished = false;
         self.open_next(secs, None, ev);
@@ -191,16 +200,20 @@ impl Pipeline {
         match cur.dec.decode_next(&mut self.decoded) {
             Ok(true) => {
                 let src_ch = cur.dec.channels;
-                if let Some(active) = cur.rs.as_mut() {
-                    if src_ch > 2 {
-                        // Le rééchantillonneur travaille en stéréo : on garde les 2 premiers canaux.
-                        let frames = self.decoded.len() / src_ch;
-                        for f in 0..frames {
-                            self.decoded[2 * f] = self.decoded[f * src_ch];
-                            self.decoded[2 * f + 1] = self.decoded[f * src_ch + 1];
-                        }
-                        self.decoded.truncate(frames * 2);
+                if src_ch > 2 {
+                    // On travaille en stéréo : on garde les 2 premiers canaux.
+                    let frames = self.decoded.len() / src_ch;
+                    for f in 0..frames {
+                        self.decoded[2 * f] = self.decoded[f * src_ch];
+                        self.decoded[2 * f + 1] = self.decoded[f * src_ch + 1];
                     }
+                    self.decoded.truncate(frames * 2);
+                }
+                let work_ch = work_channels(src_ch);
+                // Égaliseur à la fréquence du fichier (sans effet s'il est inactif).
+                self.eq
+                    .process(&mut self.decoded, work_ch, cur.dec.sample_rate);
+                if let Some(active) = cur.rs.as_mut() {
                     self.resampled.clear();
                     if let Err(e) = active.rs.process(&self.decoded, &mut self.resampled) {
                         ev.push(PipeEvent::TrackError {
@@ -216,7 +229,7 @@ impl Pipeline {
                     self.resampled = buf;
                 } else {
                     let buf = std::mem::take(&mut self.decoded);
-                    self.stage(&buf, src_ch);
+                    self.stage(&buf, work_ch);
                     self.decoded = buf;
                 }
             }

@@ -136,6 +136,7 @@ fn main() {
                 mtime_ns: nums[5] as i64,
                 added_at: nums[6] as u32,
                 meta: meta.as_ref(),
+                cover: None,
             });
         }
         let l = b.finish();

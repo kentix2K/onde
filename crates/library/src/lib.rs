@@ -11,6 +11,7 @@
 pub mod covers;
 pub mod index;
 pub mod model;
+pub mod overlay;
 pub mod pool;
 pub mod scan;
 pub mod search;
@@ -19,6 +20,7 @@ pub mod tags;
 
 pub use index::{Library, LibraryBuilder, TrackMeta, TrackSort};
 pub use model::{AlbumId, AlbumRec, ArtistRec, Format, TrackId, TrackRec};
+pub use overlay::{ExternalMeta, Overlay};
 pub use scan::{ScanOptions, ScanProgress, ScanStats, scan};
 pub use search::{SearchResult, Searcher};
 

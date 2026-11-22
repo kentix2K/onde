@@ -5,7 +5,7 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 ## 1. Utilisées en phase 0
 
 ### Produit (crates `crates/*`)
-`core` : aucune dépendance (logique pure). `audio`, `library`, `app-desktop` : voir ci-dessous.
+`core` : aucune dépendance (logique pure). `import` (`onde-import`, lecture des bases d'autres lecteurs) : **aucune dépendance**, son mini-lecteur SQLite est écrit en pur Rust (pas de `rusqlite`/libsqlite3, qui est du C). `audio`, `library`, `app-desktop` : voir ci-dessous.
 
 ### Moteur audio (`crates/audio`, phase 1)
 
@@ -74,6 +74,9 @@ Versions vérifiées le **2026-11-21** (crates.io API, docs.rs, sources téléch
 | `hound` | 3.5.1 | gen-test-library | Écriture WAV | Oui, 0 dépendance | — |
 | `flacenc` | 0.5.1 | gen-test-library | Encodage FLAC | Oui | aucune (`default-features = false`) |
 | `jpeg-encoder` | 0.7.1 | gen-test-library | Pochettes JPEG générées | Oui | `std` |
+| `png` | 0.18.1 | make-icon | Logo d'onde (PNG, `.ico`, `.res` écrits à la main) | Oui | aucune |
+
+**Icône de l'exe** : `tools/make-icon` écrit directement `assets/onde.res` (format binaire des ressources Win32) ; `build.rs` le passe à l'éditeur de liens MSVC. Pas de `rc.exe`, pas de crate `winres`/`embed-resource`.
 
 **ffmpeg 9.1** (winget `Gyan.FFmpeg`) : **outil de dev uniquement**. Il est appelé par `gen-test-library sources` pour fabriquer des clips MP3/OGG/AAC/ALAC/AIFF/Opus. Il n'est jamais lié à l'application.
 

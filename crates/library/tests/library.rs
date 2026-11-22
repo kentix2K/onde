@@ -185,6 +185,71 @@ fn untagged_files_get_their_file_name_as_title() {
 }
 
 #[test]
+fn external_metadata_fills_untagged_files_only_and_is_reversible() {
+    use onde_library::model::flags;
+    use onde_library::{ExternalMeta, Overlay};
+    use std::sync::Arc;
+    let root = temp_dir("overlay");
+    let bare = root.join("dQw4w9WgXcQ.m4a");
+    std::fs::copy(fixture("tone.m4a"), &bare).unwrap();
+    let tagged = make_track(
+        &root,
+        "tone.flac",
+        "t.flac",
+        "Vrai titre",
+        "Vrai artiste",
+        "Album",
+        1,
+    );
+    let cover = root.join("thumb.jpg");
+    let mut ov = Overlay::new();
+    let meta = |t: &str| ExternalMeta {
+        title: t.into(),
+        artist: "Rick Astley".into(),
+        cover: Some(cover.clone()),
+        ..Default::default()
+    };
+    ov.insert(bare.clone(), meta("Never Gonna Give You Up"));
+    ov.insert(tagged.clone(), meta("ne doit pas gagner"));
+    let opts = ScanOptions {
+        overlay: Some(Arc::new(ov)),
+        ..Default::default()
+    };
+    let (lib, _) = scan(&Library::default(), std::slice::from_ref(&root), &opts);
+    let find = |lib: &Library, title: &str| {
+        lib.tracks()
+            .iter()
+            .position(|t| lib.str(t.title) == title)
+            .map(|i| i as u32)
+    };
+    let id = find(&lib, "Never Gonna Give You Up").unwrap();
+    let t = lib.track(id).unwrap();
+    assert_eq!(lib.str(t.artist), "Rick Astley");
+    assert!(t.flags & flags::EXTERNAL_META != 0);
+    assert!(t.flags & flags::TITLE_FROM_FILENAME == 0);
+    // Les vrais tags gardent la priorité.
+    assert!(find(&lib, "Vrai titre").is_some());
+    // Pochette externe attachée à l'album, durée prise du fichier.
+    let album = lib.album(t.album).unwrap();
+    assert_eq!(lib.str(album.cover_file), "thumb.jpg");
+    assert!(t.duration_ms > 900);
+
+    // Rescan sans source : on garde l'enrichissement ; source qui ne connaît plus le fichier :
+    // on revient au nom du fichier.
+    let (lib2, s2) = scan(&lib, std::slice::from_ref(&root), &ScanOptions::default());
+    assert_eq!(s2.unchanged, 2);
+    assert!(find(&lib2, "Never Gonna Give You Up").is_some());
+    let empty = ScanOptions {
+        overlay: Some(Arc::new(Overlay::new())),
+        ..Default::default()
+    };
+    let (lib3, s3) = scan(&lib2, std::slice::from_ref(&root), &empty);
+    assert_eq!(s3.modified, 1);
+    assert!(find(&lib3, "dQw4w9WgXcQ").is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn snapshot_roundtrip_and_corruption_is_detected() {
     let lib = synthetic(2000);
     let dir = temp_dir("store");
@@ -238,6 +303,7 @@ fn tiny() -> Library {
             mtime_ns: 1,
             added_at: i as u32,
             meta: meta.as_ref(),
+            cover: None,
         });
     }
     b.finish()

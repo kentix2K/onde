@@ -136,6 +136,16 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - Fenêtre réduite (`WindowEvent::Occluded` / taille nulle) : caches vidés, timer arrêté, `platform::trim_working_set()`.
 - Mesures et tests manuels : `ONDE_DATA_DIR=target\bench-data` (copie d'index + covers + `roots.txt` qui pointe vers `test-library`), `ONDE_BENCH=1`, `--bench-scroll S`, `ONDE_WINDOW_SIZE=LxH`. Pour piloter l'UI sans l'utilisateur, utiliser `%TEMP%\input.ps1` et `%TEMP%\shot.ps1` : messages postés et `PrintWindow`. Ne **jamais** capturer l'écran par `CopyFromScreen` (on capture les fenêtres privées de l'utilisateur). Un clic posté doit être précédé d'un `WM_MOUSEMOVE` ; un caractère, d'un `WM_KEYDOWN`.
 
+## Ajouts avant la phase 4 (demandés par l'utilisateur, 2026-11-22)
+
+- **Logo** (carré noir, onde rose `#ff5c9d`) : dessiné par calcul dans `tools/make-icon` → `crates/app-desktop/assets/` (`logo-*.png`, `onde.ico`, `onde.res`). Régénérer : `cargo run -p make-icon`. Icône de l'exe : `build.rs` passe `onde.res` à `link.exe` (cible MSVC seulement).
+- **Thème** : noir + accent rose (`Theme.accent`). Curseurs maison `Bar` (progression, volume) et `VBar` (égaliseur) : les widgets standard de Slint prennent la couleur d'accent de Windows et n'exposent pas « en cours de glisser ».
+- **Bug corrigé — barre de progression** : le timer de position réécrivait la valeur pendant un glisser, et le relâchement renvoyait au point de départ. `Bar` affiche la valeur glissée tant que le bouton est enfoncé et ne seek qu'au relâchement.
+- **Égaliseur** : `onde-audio::eq` (10 bandes RBJ en cloche, Q 1,41, `f64`, préampli auto = −gain max). Appliqué dans `Pipeline::step` à la fréquence du fichier, donc audible après le délai du tampon (≤ 400 ms). 12 préréglages (`EQ_PRESETS`). Commande `Command::SetEq`. Réglages persistés dans `settings.txt` (`app-desktop/src/settings.rs`), écrits par le thread `persist` (jamais sur le thread UI).
+- **Import eSound** (`crates/import`, `onde-import`, sans dépendance) : `sqlite.rs` = lecteur SQLite en lecture seule (B-arbres, débordement, affinité REAL), testé contre une base produite par le vrai SQLite (`tests/fixtures/sample.db`) et contre des fichiers corrompus. `esound.rs` : fichier `tracks\<clé>.mp4` → `songs` (clé = `id`, sinon `source_id`, sinon `provider_id`), artistes via `song_authors`/`authors`, album via `releases`, pochette `thumbs\<clé>_l.jpg`, playlists via `collections`/`collection_items`. Vidéos YouTube (`provider_type = 0`) : « Artiste - Titre (Official Audio) » est découpé.
+- **Métadonnées externes** (`onde-library::overlay`) : appliquées au scan aux seuls fichiers **sans titre dans leurs tags** ; indicateur `flags::EXTERNAL_META` ; pochette externe = `cover_folder/cover_file` de l'album ; les morceaux sans album d'une source externe sont groupés **par artiste**. Le thread de scan (`workers::external_metadata`) détecte eSound dans les dossiers ajoutés.
+- Fixture SQLite régénérable par `python tools/make-sqlite-fixture.py`.
+
 ## État d'avancement
 
 - **Phase 0 — terminée et arbitrée** :
@@ -145,4 +155,5 @@ Mesures **outillées** (`tools/bench`), jamais « à l'œil ». Historique dans 
 - **Phase 1 — terminée, en attente du « go »** : moteur `onde-audio` + `onde-cli`. 13 tests (gapless bit à bit, Opus face à libopus à 92 dB, seek exact, fichiers cassés). CPU en lecture de 0,16 à 0,44 % d'un cœur, 0,000 % en pause ; RAM de 3,6 à 4 Mo ; seek ≤ 3,4 ms côté moteur ; 0 coupure sous charge. Restent à tester par l'utilisateur : l'écoute réelle et le débranchement à chaud du casque.
 - **Phase 2 — terminée** (l'utilisateur a autorisé à enchaîner sans attendre de « go » pendant son absence du 2026-11-21) : `onde-library` (scan incrémental, index compact, snapshot rkyv, recherche fuzzy + fautes de frappe, miniatures). 19 tests. Scan des vrais fichiers à 1 680 fichiers/s (cache froid) sans coupure audio ; rescan 10k en 56-60 ms ; chargement 1,1 ms ; recherche p99 3,96 ms à 10k.
 - **Phase 3 — terminée** (même autorisation d'enchaîner) : UI Slint complète en MVP. Démarrage en 113 ms, 13,3 Mo au repos, 0 % CPU, 9 Mo fenêtre réduite en lecture, défilement quasi parfait à 400 Hz. Reste au-dessus de la cible : le binaire (13,9 Mo pour une cible de 10).
-- Phase 4 (playlists, favoris, récemment ajoutés, multi-sélection, glisser-déposer interne, M3U8) : pas commencée.
+- **Avant la phase 4** (demandes de l'utilisateur) : logo, thème rose, bug de la barre de progression, égaliseur, import des noms eSound. Fait.
+- Phase 4 (playlists, favoris, récemment ajoutés, multi-sélection, glisser-déposer interne, M3U8, import des playlists eSound) : en cours.

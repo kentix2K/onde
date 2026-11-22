@@ -341,7 +341,9 @@ fn cmd_probe(inputs: &[String]) -> Result<(), String> {
 fn cmd_bench(args: &[String]) -> Result<(), String> {
     let (opts, inputs) = split_args(
         args,
-        &["--secs", "--stress", "--seeks", "--volume", "--paused"],
+        &[
+            "--secs", "--stress", "--seeks", "--volume", "--paused", "--eq",
+        ],
     );
     let files = collect_files(&inputs);
     if files.is_empty() {
@@ -363,6 +365,17 @@ fn cmd_bench(args: &[String]) -> Result<(), String> {
 
     let player = Player::new().map_err(|e| e.to_string())?;
     let _ = player.send(Command::SetVolume(volume / 100.0));
+    // `--eq Rock` : mesure avec un préréglage de l'égaliseur.
+    if let Some(name) = opt(&opts, "--eq") {
+        let (_, gains) = onde_audio::EQ_PRESETS
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("préréglage inconnu : {name}"))?;
+        let _ = player.send(Command::SetEq(onde_audio::EqSettings {
+            enabled: true,
+            gains_db: *gains,
+        }));
+    }
     player
         .send(Command::Load {
             queue: files,

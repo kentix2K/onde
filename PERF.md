@@ -206,3 +206,18 @@ Application réelle `onde.exe` (Slint 1.19, renderer logiciel) avec la biblioth�
 - La lecture se mesure sur des morceaux de 4 s, ce qui est un pire cas : un changement de morceau et de pochette toutes les 4 s.
 - **Fenêtre réduite** : les caches d'images sont vidés, le timer de progression est arrêté et le rendu aussi. Le working set est ensuite délesté (`SetProcessWorkingSetSize`). Sans ce délestage, la RAM restait à 15,6 Mo, car l'allocateur garde la mémoire libérée. Avec, elle descend à **9,0 Mo**. Juste après la réduction, le CPU monte brièvement à 0,52 %, le temps que les pages utiles reviennent ; le régime stable est de 0,31 %.
 - Défilement : à 1920×1040, l'appli réelle perd **5 frames sur 1 950** à 400 Hz, contre 70 à 132 pour le spike de la phase 0. Ses lignes sont plus simples (pas de fond alterné par rectangle, etc.).
+
+## Avant la phase 4 — logo, égaliseur, import eSound (2026-11-22)
+
+| Mesure | Résultat | Commentaire |
+|---|---|---|
+| Démarrage → première frame (médiane de 6) | **126,6 ms** (106–129) | ≤ 150 ms ✅ |
+| RAM au repos, 10k | **12,6 Mo** | ≤ 25 Mo ✅ |
+| CPU au repos | 0,000 % | ✅ |
+| Défilement 1280×800 à 400 Hz | 2 frames perdues / 2 045, travail p99 2,52 ms | 0 à 144 Hz ✅ |
+| Binaire `onde.exe` | 14,3 Mo (14 997 504 octets) | +0,4 Mo (icône 10 ko, égaliseur, lecteur SQLite) ; cible 10 Mo ⚠️ |
+| CPU en lecture, AAC 44,1 kHz → 48 kHz, égaliseur coupé / « Rock » (10 bandes) | 0,13–0,23 % / 0,42–0,47 % | `onde-cli bench --secs 60 --eq Rock` ; surcoût ≈ 0,25 % d'un cœur, **nul quand l'égaliseur est coupé ou plat** |
+| Import eSound (base SQLite 12,7 Mo, 3 629 fichiers) | **36 ms** | 3 594 morceaux identifiés, 3 592 avec pochette, 13 playlists |
+
+- Égaliseur calculé à la fréquence du fichier (avant rééchantillonnage), en `f64`, une seule passe par canal.
+- Les mesures de CPU en lecture varient de ±0,1 % d'un essai à l'autre (granularité de `GetProcessTimes` + décodage) : le surcoût de l'égaliseur est un ordre de grandeur, pas une valeur précise.

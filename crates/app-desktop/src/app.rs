@@ -14,12 +14,13 @@ use std::time::Duration;
 use onde_audio::{Command, Event, Player};
 use onde_core::{PlayQueue, Repeat};
 use onde_library::{AlbumId, Library, TrackId, TrackSort};
-use slint::{ComponentHandle, Model, ModelRc, SharedString};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::covers_ui::{CoverUi, Loaded};
 use crate::generated::AppWindow;
 use crate::models::{AlbumGridModel, ArtistsModel, QueueModel, TracksModel, fmt_duration};
 use crate::paths::{AppPaths, merge_roots};
+use crate::settings::Settings;
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
 
 /// Vues (mêmes numéros que `Views` dans `app.slint`).
@@ -33,6 +34,7 @@ pub enum View {
     Album(AlbumId),
     Artist(u32),
     Search,
+    Equalizer,
 }
 
 impl View {
@@ -44,6 +46,7 @@ impl View {
             View::Playlists => 3,
             View::Queue => 4,
             View::Album(_) | View::Artist(_) | View::Search => 5,
+            View::Equalizer => 8,
         }
     }
 }
@@ -76,6 +79,8 @@ pub struct App {
     scanning: bool,
     rescan_requested: bool,
     pub pending_drops: Vec<PathBuf>,
+    pub settings: Settings,
+    eq_gains: Rc<VecModel<f32>>,
 }
 
 thread_local! {
@@ -118,6 +123,14 @@ impl App {
         ui.set_album_rows(ModelRc::from(albums.clone()));
         ui.set_artists(ModelRc::from(artists.clone()));
         ui.set_queue(ModelRc::from(queue_model.clone()));
+        let settings = Settings::load(&paths.settings());
+        let eq_gains = Rc::new(VecModel::from(settings.eq.gains_db.to_vec()));
+        ui.set_eq_gains(ModelRc::from(eq_gains.clone()));
+        let presets: Vec<SharedString> = onde_audio::EQ_PRESETS
+            .iter()
+            .map(|(n, _)| SharedString::from(*n))
+            .collect();
+        ui.set_eq_presets(ModelRc::new(VecModel::from(presets)));
         App {
             ui: ui.as_weak(),
             lib,
@@ -145,7 +158,85 @@ impl App {
             scanning: false,
             rescan_requested: false,
             pending_drops: Vec::new(),
+            settings,
+            eq_gains,
         }
+    }
+
+    /// Réglages enregistrés → moteur et UI (au démarrage).
+    pub fn apply_settings(&mut self) {
+        let volume = self.settings.volume;
+        self.set_volume(volume);
+        if let Some(ui) = self.ui() {
+            ui.set_volume(volume);
+        }
+        self.refresh_eq();
+    }
+
+    fn save_settings(&self) {
+        crate::persist::save(self.paths.settings(), self.settings.to_text().into_bytes());
+    }
+
+    // ------------------------------------------------------------------ égaliseur
+
+    fn refresh_eq(&self) {
+        self.send(Command::SetEq(self.settings.eq));
+        if let Some(ui) = self.ui() {
+            ui.set_eq_enabled(self.settings.eq.enabled);
+            let preset = onde_audio::EQ_PRESETS
+                .iter()
+                .position(|(n, _)| *n == self.settings.eq_preset)
+                .map_or(-1, |i| i as i32);
+            ui.set_eq_preset(preset);
+        }
+        for (i, g) in self.settings.eq.gains_db.iter().enumerate() {
+            if self.eq_gains.row_data(i) != Some(*g) {
+                self.eq_gains.set_row_data(i, *g);
+            }
+        }
+    }
+
+    pub fn eq_toggle(&mut self) {
+        self.settings.eq.enabled = !self.settings.eq.enabled;
+        self.refresh_eq();
+        self.save_settings();
+    }
+
+    pub fn eq_select_preset(&mut self, i: usize) {
+        if let Some((name, gains)) = onde_audio::EQ_PRESETS.get(i) {
+            self.settings.eq.gains_db = *gains;
+            self.settings.eq_preset = (*name).to_string();
+            // Choisir un préréglage, c'est vouloir l'entendre : on active l'égaliseur.
+            self.settings.eq.enabled = true;
+            self.refresh_eq();
+            self.save_settings();
+        }
+    }
+
+    /// Une bande bouge (pendant le glisser) : arrondi au demi-décibel, envoyé au moteur.
+    pub fn eq_band(&mut self, band: usize, db: f32) {
+        let db = (db * 2.0).round() / 2.0;
+        let Some(g) = self.settings.eq.gains_db.get_mut(band) else {
+            return;
+        };
+        if *g == db && self.settings.eq.enabled {
+            return;
+        }
+        *g = db;
+        self.settings.eq.enabled = true;
+        self.settings.eq_preset = onde_audio::EQ_PRESETS
+            .iter()
+            .find(|(_, p)| *p == self.settings.eq.gains_db)
+            .map_or(String::new(), |(n, _)| (*n).to_string());
+        self.refresh_eq();
+    }
+
+    pub fn eq_commit(&self) {
+        self.save_settings();
+    }
+
+    pub fn volume_commit(&self) {
+        self.save_settings();
     }
 
     fn ui(&self) -> Option<AppWindow> {
@@ -348,6 +439,7 @@ impl App {
                 )
             }
             View::Search => ("Recherche".into(), SharedString::new()),
+            View::Equalizer => ("Égaliseur".into(), "10 bandes, de 31 Hz à 16 kHz".into()),
         };
         ui.set_view(self.view.slint_index());
         ui.set_view_title(title);
@@ -584,7 +676,8 @@ impl App {
         self.send(Command::Seek(f64::from(secs.max(0.0))));
     }
 
-    pub fn set_volume(&self, percent: f32) {
+    pub fn set_volume(&mut self, percent: f32) {
+        self.settings.volume = percent.clamp(0.0, 100.0);
         // Courbe perceptive : le volume « entendu » suit à peu près le carré du réglage.
         let v = (percent / 100.0).clamp(0.0, 1.0);
         self.send(Command::SetVolume(v * v));
