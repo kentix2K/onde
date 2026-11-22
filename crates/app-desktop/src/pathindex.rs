@@ -14,6 +14,8 @@ use onde_library::{Library, TrackId};
 pub struct PathIndex {
     by_hash: HashMap<u64, TrackId>,
     collisions: HashMap<String, TrackId>,
+    /// Doublons ignorés : chemin ignoré → chemin gardé (playlists qui pointent sur la copie).
+    aliases: HashMap<String, String>,
 }
 
 /// FNV-1a 64 bits.
@@ -31,6 +33,7 @@ impl PathIndex {
         let mut idx = PathIndex {
             by_hash: HashMap::with_capacity(lib.track_count()),
             collisions: HashMap::new(),
+            aliases: HashMap::new(),
         };
         for id in 0..lib.track_count() as TrackId {
             if let Some(p) = lib.path(id) {
@@ -49,7 +52,19 @@ impl PathIndex {
         idx
     }
 
+    pub fn set_aliases(&mut self, aliases: HashMap<String, String>) {
+        self.aliases = aliases;
+    }
+
     pub fn get(&self, lib: &Library, path: &str) -> Option<TrackId> {
+        self.get_exact(lib, path).or_else(|| {
+            self.aliases
+                .get(path)
+                .and_then(|kept| self.get_exact(lib, kept))
+        })
+    }
+
+    fn get_exact(&self, lib: &Library, path: &str) -> Option<TrackId> {
         if !self.collisions.is_empty()
             && let Some(&id) = self.collisions.get(path)
         {

@@ -246,6 +246,20 @@ fn external_metadata_fills_untagged_files_only_and_is_reversible() {
     let (lib3, s3) = scan(&lib2, std::slice::from_ref(&root), &empty);
     assert_eq!(s3.modified, 1);
     assert!(find(&lib3, "dQw4w9WgXcQ").is_some());
+
+    // Doublon signalé par la source : pas indexé, et le fichier reste sur le disque.
+    let copy = root.join("copie.m4a");
+    std::fs::copy(&bare, &copy).unwrap();
+    let mut ov = Overlay::new();
+    ov.hide(copy.clone(), bare.clone());
+    let hide = ScanOptions {
+        overlay: Some(Arc::new(ov)),
+        ..Default::default()
+    };
+    let (lib4, s4) = scan(&lib3, std::slice::from_ref(&root), &hide);
+    assert_eq!(s4.hidden, 1);
+    assert_eq!(lib4.track_count(), 2);
+    assert!(copy.exists());
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -43,6 +43,10 @@ pub struct EsoundData {
     pub tracks_dir: PathBuf,
     pub tracks: Vec<EsoundTrack>,
     pub playlists: Vec<EsoundPlaylist>,
+    /// Fichiers en double : (fichier ignoré, fichier gardé). eSound stocke souvent le même
+    /// morceau deux fois (une copie nommée par son identifiant eSound, une par l'identifiant
+    /// YouTube) : on n'en montre qu'une, sans jamais toucher aux fichiers.
+    pub duplicates: Vec<(String, String)>,
 }
 
 const DB: &str = "sql-data/esound_main.db";
@@ -292,19 +296,47 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
     };
 
     let tracks_dir = root.join("tracks");
-    let mut files: Vec<String> = std::fs::read_dir(&tracks_dir)?
+    let mut files: Vec<(String, u64)> = std::fs::read_dir(&tracks_dir)?
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .map(|e| {
+            let size = e.metadata().map_or(0, |m| m.len());
+            (e.file_name().to_string_lossy().into_owned(), size)
+        })
         .collect();
     files.sort();
+    let stem_of = |f: &str| f.rsplit_once('.').map_or(f, |(s, _)| s).to_string();
+
+    // Un seul fichier par morceau : le premier non vide (ordre alphabétique, stable).
+    let mut file_of_song: HashMap<String, String> = HashMap::new();
+    for (file, size) in &files {
+        if let Some(r) = by_key.get(stem_of(file).as_str()) {
+            let song_id = songs.text(r, "id").to_string();
+            let kept_is_empty = file_of_song
+                .get(&song_id)
+                .and_then(|k| files.iter().find(|(f, _)| f == k))
+                .is_some_and(|(_, s)| *s == 0);
+            if !file_of_song.contains_key(&song_id) || (kept_is_empty && *size > 0) {
+                file_of_song.insert(song_id, file.clone());
+            }
+        }
+    }
 
     let mut tracks = Vec::new();
-    let mut file_of_song: HashMap<String, String> = HashMap::new();
-    for file in files {
-        let stem = file.rsplit_once('.').map_or(file.as_str(), |(s, _)| s);
-        let Some(r) = by_key.get(stem) else { continue };
+    let mut duplicates = Vec::new();
+    for (file, _) in &files {
+        let stem = stem_of(file);
+        let Some(r) = by_key.get(stem.as_str()) else {
+            continue;
+        };
         let song_id = songs.text(r, "id");
+        if let Some(kept) = file_of_song.get(song_id)
+            && kept != file
+        {
+            duplicates.push((file.clone(), kept.clone()));
+            continue;
+        }
+        let stem = stem.as_str();
         let title = first_non_empty(songs.text(r, "display_name"), songs.text(r, "name"));
         if title.is_empty() {
             continue;
@@ -356,9 +388,6 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
             songs.text(r, "source_id"),
             songs.text(r, "provider_id"),
         ]);
-        file_of_song
-            .entry(song_id.to_string())
-            .or_insert_with(|| file.clone());
         tracks.push(EsoundTrack {
             file_name: file.clone(),
             title,
@@ -380,6 +409,7 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
         tracks_dir,
         tracks,
         playlists,
+        duplicates,
     })
 }
 

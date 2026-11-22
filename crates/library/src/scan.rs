@@ -69,6 +69,8 @@ pub struct ScanStats {
     pub removed: usize,
     /// Fichiers ignorés (illisibles), avec la raison.
     pub failed: Vec<(PathBuf, String)>,
+    /// Doublons ignorés (voir `Overlay::hide`).
+    pub hidden: usize,
     pub walk_ms: f64,
     pub tags_ms: f64,
     pub build_ms: f64,
@@ -184,6 +186,12 @@ pub fn scan(previous: &Library, roots: &[PathBuf], opts: &ScanOptions) -> (Libra
                 covers.push((folder, name));
             }
         }
+    }
+    // Doublons signalés par la source externe : pas indexés.
+    if let Some(o) = opts.overlay.as_deref() {
+        let before = candidates.len();
+        candidates.retain(|c| !o.is_hidden(&Path::new(&c.folder).join(&c.name)));
+        stats.hidden = before - candidates.len();
     }
     // Ordre stable (dossier puis nom) : même disque → même index.
     candidates.sort_unstable_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));

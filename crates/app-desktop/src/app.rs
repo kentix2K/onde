@@ -106,6 +106,8 @@ pub struct App {
     pub user: UserData,
     /// Chemin → numéro de morceau dans l'index courant.
     path_index: PathIndex,
+    /// Doublons ignorés par le dernier scan : chemin ignoré → chemin gardé.
+    aliases: std::collections::HashMap<String, String>,
     state: Rc<TrackState>,
     playlists_model: Rc<VecModel<PlaylistItem>>,
     /// Vue playlist : ligne affichée → indice dans la playlist (les fichiers absents de
@@ -218,6 +220,7 @@ impl App {
             eq_gains,
             user,
             path_index: PathIndex::default(),
+            aliases: std::collections::HashMap::new(),
             state,
             playlists_model,
             playlist_rows: Vec::new(),
@@ -325,7 +328,8 @@ impl App {
     pub fn set_library(&mut self, lib: Arc<Library>) {
         // La file garde ses morceaux : on retrouve leurs nouveaux numéros par le chemin.
         let old = self.lib.clone();
-        let index = PathIndex::build(&lib);
+        let mut index = PathIndex::build(&lib);
+        index.set_aliases(self.aliases.clone());
         let remap = |id: &TrackId| {
             old.path(*id)
                 .and_then(|p| index.get(&lib, p.to_string_lossy().as_ref()))
@@ -400,9 +404,12 @@ impl App {
     fn on_lib_event(&mut self, ev: LibEvent) {
         match ev {
             LibEvent::Progress(t) => self.set_status(t),
-            LibEvent::Scanned(lib, summary, esound_playlists) => {
+            LibEvent::Scanned(lib, summary, external) => {
                 self.scanning = false;
+                self.aliases = external.aliases.into_iter().collect();
+                self.migrate_duplicates();
                 self.set_library(lib);
+                let esound_playlists = external.playlists;
                 self.set_status(summary);
                 // Playlists d'eSound : importées une seule fois (ensuite, ce sont celles
                 // d'onde, que l'utilisateur modifie à sa guise).
@@ -427,6 +434,53 @@ impl App {
                 self.albums.reset();
                 self.refresh_now_playing();
             }
+        }
+    }
+
+    /// Playlists, favoris et écoutes qui pointent sur un doublon ignoré : on les redirige vers
+    /// le fichier gardé (et on enregistre ce qui a changé).
+    fn migrate_duplicates(&mut self) {
+        if self.aliases.is_empty() {
+            return;
+        }
+        let mut changed_lists = Vec::new();
+        for p in self.user.playlists.all() {
+            if p.items.iter().any(|i| self.aliases.contains_key(i)) {
+                changed_lists.push(p.id);
+            }
+        }
+        for &id in &changed_lists {
+            if let Some(p) = self.user.playlists.get_mut(id) {
+                for item in &mut p.items {
+                    if let Some(kept) = self.aliases.get(item) {
+                        *item = kept.clone();
+                    }
+                }
+            }
+        }
+        let dups: Vec<(String, String)> = self
+            .aliases
+            .iter()
+            .map(|(a, b)| (a.clone(), b.clone()))
+            .collect();
+        let mut fav_changed = false;
+        let mut plays_changed = false;
+        for (dup, kept) in &dups {
+            fav_changed |= self.user.favorites.replace_path(dup, kept);
+            plays_changed |= self.user.plays.merge_into(dup, kept);
+        }
+        // Enregistrement (les infos M3U8 seront complètes au prochain enregistrement).
+        for id in changed_lists {
+            self.save_playlist(id);
+        }
+        if fav_changed {
+            self.save_favorites();
+        }
+        if plays_changed {
+            crate::persist::save(
+                userdata::plays_file(&self.paths.data_dir),
+                self.user.plays.to_text().into_bytes(),
+            );
         }
     }
 

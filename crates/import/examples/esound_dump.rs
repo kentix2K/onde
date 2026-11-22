@@ -32,6 +32,20 @@ fn main() {
                     t.cover.as_ref().and_then(|c| c.file_name())
                 );
             }
+            let mut seen = std::collections::HashMap::new();
+            for t in &d.tracks {
+                *seen
+                    .entry((t.title.to_lowercase(), t.artist.to_lowercase()))
+                    .or_insert(0) += 1;
+            }
+            let same = seen.values().filter(|&&n| n > 1).count();
+            println!(
+                "{} doublons de fichiers ignorés ; {same} couples (titre, artiste) encore présents plusieurs fois",
+                d.duplicates.len()
+            );
+            for ((ti, ar), n) in seen.iter().filter(|(_, n)| **n > 1).take(8) {
+                println!("  ×{n} « {ti} » — {ar}");
+            }
             println!("{} playlists :", d.playlists.len());
             for p in &d.playlists {
                 println!("  {} : {} morceaux", p.name, p.files.len());

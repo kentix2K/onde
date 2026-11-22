@@ -221,6 +221,24 @@ impl Favorites {
             false
         }
     }
+    /// Remplace un chemin par un autre en gardant sa place (sans créer de doublon).
+    pub fn replace_path(&mut self, old: &str, new: &str) -> bool {
+        if !self.set.remove(old) {
+            return false;
+        }
+        if self.set.contains(new) {
+            self.items.retain(|p| p != old);
+        } else {
+            self.set.insert(new.to_string());
+            for p in &mut self.items {
+                if p == old {
+                    *p = new.to_string();
+                }
+            }
+        }
+        true
+    }
+
     /// Bascule ; renvoie le nouvel état.
     pub fn toggle(&mut self, path: &str) -> bool {
         if self.remove(path) {
@@ -251,6 +269,17 @@ impl PlayCounts {
         e.1 = now;
         e.0
     }
+    /// Reporte les écoutes de `old` sur `new` (cumulées) ; renvoie `true` si `old` existait.
+    pub fn merge_into(&mut self, old: &str, new: &str) -> bool {
+        let Some((c, l)) = self.map.remove(old) else {
+            return false;
+        };
+        let e = self.map.entry(new.to_string()).or_insert((0, l));
+        e.0 = e.0.saturating_add(c);
+        e.1 = e.1.max(l);
+        true
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&str, u32)> {
         self.map.iter().map(|(p, e)| (p.as_str(), e.0))
     }
@@ -356,6 +385,11 @@ mod tests {
         assert!(f.toggle("c"));
         assert_eq!(f.items(), ["a", "c"]);
         assert!(f.contains("c") && !f.contains("b"));
+        assert!(f.replace_path("a", "z"));
+        assert_eq!(f.items(), ["z", "c"]);
+        assert!(f.replace_path("z", "c")); // déjà présent : pas de doublon
+        assert_eq!(f.items(), ["c"]);
+        assert!(!f.replace_path("absent", "x"));
     }
 
     #[test]
@@ -370,5 +404,9 @@ mod tests {
         assert_eq!(PlayCounts::from_text(&text), c);
         let tolerant = PlayCounts::from_text("x\ty\tz\n3\t4\n5\t6\t/ok\n");
         assert_eq!(tolerant.get("/ok"), 5);
+        assert!(c.merge_into("C:\\m\\a.flac", "/home/x/b c.mp3"));
+        assert_eq!(c.get("/home/x/b c.mp3"), 3);
+        assert_eq!(c.last_played("/home/x/b c.mp3"), Some(30));
+        assert_eq!(c.get("C:\\m\\a.flac"), 0);
     }
 }

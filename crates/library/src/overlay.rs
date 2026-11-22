@@ -29,6 +29,8 @@ pub struct ExternalMeta {
 #[derive(Debug, Default, Clone)]
 pub struct Overlay {
     by_path: HashMap<PathBuf, ExternalMeta>,
+    /// Doublons à ne pas indexer : fichier ignoré → fichier gardé.
+    hidden: HashMap<PathBuf, PathBuf>,
 }
 
 impl Overlay {
@@ -40,6 +42,17 @@ impl Overlay {
     }
     pub fn get(&self, path: &Path) -> Option<&ExternalMeta> {
         self.by_path.get(path)
+    }
+    /// `dup` est une copie de `kept` : le scan ne l'indexe pas (le fichier n'est pas touché).
+    pub fn hide(&mut self, dup: PathBuf, kept: PathBuf) {
+        self.hidden.insert(dup, kept);
+    }
+    pub fn is_hidden(&self, path: &Path) -> bool {
+        self.hidden.contains_key(path)
+    }
+    /// Doublons ignorés : (fichier ignoré, fichier gardé).
+    pub fn hidden(&self) -> impl Iterator<Item = (&Path, &Path)> {
+        self.hidden.iter().map(|(a, b)| (a.as_path(), b.as_path()))
     }
     pub fn len(&self) -> usize {
         self.by_path.len()

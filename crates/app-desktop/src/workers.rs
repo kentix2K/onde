@@ -56,17 +56,26 @@ pub fn spawn_search(
 
 pub enum LibEvent {
     Progress(String),
-    /// Nouvel index, résumé, playlists trouvées chez eSound (nom, chemins).
-    Scanned(Arc<Library>, String, Vec<(String, Vec<String>)>),
+    /// Nouvel index, résumé, données externes (playlists eSound, doublons).
+    Scanned(Arc<Library>, String, External),
     CoversReady,
 }
 
 /// Métadonnées externes des dossiers ajoutés : aujourd'hui, la base d'eSound (lue sans rien y
 /// écrire) pour ses fichiers `tracks\*.mp4` qui n'ont aucun tag. `None` si aucune source n'est
 /// trouvée ou lisible : les morceaux déjà enrichis gardent alors leurs informations.
-fn external_metadata(roots: &[PathBuf]) -> (Option<Overlay>, Vec<(String, Vec<String>)>) {
+/// Ce que l'appli reçoit des sources externes, en plus de l'index.
+#[derive(Default)]
+pub struct External {
+    /// Playlists eSound : (nom, chemins).
+    pub playlists: Vec<(String, Vec<String>)>,
+    /// Doublons ignorés : (chemin ignoré, chemin gardé).
+    pub aliases: Vec<(String, String)>,
+}
+
+fn external_metadata(roots: &[PathBuf]) -> (Option<Overlay>, External) {
     let mut overlay = Overlay::new();
-    let mut playlists = Vec::new();
+    let mut ext = External::default();
     let mut found = false;
     for root in roots {
         let Some(es_root) = onde_import::esound::find_root(root) else {
@@ -87,7 +96,15 @@ fn external_metadata(roots: &[PathBuf]) -> (Option<Overlay>, Vec<(String, Vec<St
                         .iter()
                         .map(|f| base.join(f).to_string_lossy().into_owned())
                         .collect();
-                    playlists.push((p.name, paths));
+                    ext.playlists.push((p.name, paths));
+                }
+                for (dup, kept) in data.duplicates {
+                    let (dup, kept) = (base.join(dup), base.join(kept));
+                    ext.aliases.push((
+                        dup.to_string_lossy().into_owned(),
+                        kept.to_string_lossy().into_owned(),
+                    ));
+                    overlay.hide(dup, kept);
                 }
                 for t in data.tracks {
                     overlay.insert(
@@ -107,7 +124,7 @@ fn external_metadata(roots: &[PathBuf]) -> (Option<Overlay>, Vec<(String, Vec<St
             Err(e) => eprintln!("onde : base eSound illisible ({}) : {e}", es_root.display()),
         }
     }
-    (found.then_some(overlay), playlists)
+    (found.then_some(overlay), ext)
 }
 
 /// Lance un scan (priorité basse) puis la génération des miniatures et la sauvegarde.
@@ -139,7 +156,7 @@ pub fn spawn_scan(
                     ev2(LibEvent::Progress(text));
                 }
             });
-            let (overlay, esound_playlists) = external_metadata(&roots);
+            let (overlay, external) = external_metadata(&roots);
             let opts = ScanOptions {
                 threads: 0,
                 on_worker_start: Some(Arc::new(crate::platform::lower_current_thread_priority)),
@@ -157,11 +174,14 @@ pub fn spawn_scan(
                     st.added, st.modified, st.removed
                 ));
             }
+            if st.hidden > 0 {
+                summary.push_str(&format!(", {} doublons ignorés", st.hidden));
+            }
             if !st.failed.is_empty() {
                 summary.push_str(&format!(", {} fichier(s) illisible(s)", st.failed.len()));
             }
             let lib = Arc::new(lib);
-            events(LibEvent::Scanned(lib.clone(), summary, esound_playlists));
+            events(LibEvent::Scanned(lib.clone(), summary, external));
             let threads = std::thread::available_parallelism()
                 .map_or(2, |n| n.get() / 2)
                 .clamp(1, 4);
