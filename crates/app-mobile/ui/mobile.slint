@@ -238,6 +238,9 @@ export component MobileWindow inherits Window {
         Palette.color-scheme = ColorScheme.dark;
     }
 
+    // Reçoit le focus pour refermer le clavier (toucher un morceau, changer d'onglet).
+    blur := FocusScope { width: 0px; height: 0px; }
+
     VerticalLayout {
         padding-top: root.safe-top;
 
@@ -281,6 +284,8 @@ export component MobileWindow inherits Window {
                 placeholder-text: "Rechercher";
                 text <=> root.query;
                 edited(t) => { root.search-changed(t); }
+                // Touche « retour » du clavier : on le referme.
+                accepted => { self.clear-focus(); }
             }
         }
 
@@ -294,7 +299,7 @@ export component MobileWindow inherits Window {
                 for row[i] in root.tracks: Rectangle {
                     height: 60px;
                     background: row-ta.pressed ? Theme.raised : transparent;
-                    row-ta := TouchArea { clicked => { root.play-track(i); } }
+                    row-ta := TouchArea { clicked => { blur.focus(); root.play-track(i); } }
                     HorizontalLayout {
                         padding-left: 16px;
                         padding-right: 4px;
@@ -423,6 +428,7 @@ export component MobileWindow inherits Window {
                     height: 40px;
                     placeholder-text: "Adresse du PC (facultatif)";
                     text <=> root.sync-manual;
+                    accepted => { self.clear-focus(); }
                 }
                 if !root.sync-paired && !root.sync-searching: Rectangle {
                     height: 48px;
@@ -455,6 +461,7 @@ export component MobileWindow inherits Window {
                         height: 44px;
                         placeholder-text: "Code à 6 chiffres";
                         text <=> root.sync-code;
+                        accepted => { self.clear-focus(); }
                     }
                     Rectangle {
                         width: 110px;
@@ -525,11 +532,11 @@ export component MobileWindow inherits Window {
             background: Theme.panel;
             HorizontalLayout {
                 padding-bottom: root.safe-bottom;
-                TabButton { icon: Icons.songs; text: "Morceaux"; active: root.tab == Tabs.tracks; clicked => { root.select-tab(Tabs.tracks); } }
-                TabButton { icon: Icons.album; text: "Albums"; active: root.tab == Tabs.albums; clicked => { root.select-tab(Tabs.albums); } }
-                TabButton { icon: Icons.playlist; text: "Playlists"; active: root.tab == Tabs.playlists; clicked => { root.select-tab(Tabs.playlists); } }
-                TabButton { icon: Icons.favorite; text: "Favoris"; active: root.tab == Tabs.favorites; clicked => { root.select-tab(Tabs.favorites); } }
-                TabButton { icon: Icons.sync; text: "Synchro"; active: root.tab == Tabs.sync; clicked => { root.select-tab(Tabs.sync); } }
+                TabButton { icon: Icons.songs; text: "Morceaux"; active: root.tab == Tabs.tracks; clicked => { blur.focus(); root.select-tab(Tabs.tracks); } }
+                TabButton { icon: Icons.album; text: "Albums"; active: root.tab == Tabs.albums; clicked => { blur.focus(); root.select-tab(Tabs.albums); } }
+                TabButton { icon: Icons.playlist; text: "Playlists"; active: root.tab == Tabs.playlists; clicked => { blur.focus(); root.select-tab(Tabs.playlists); } }
+                TabButton { icon: Icons.favorite; text: "Favoris"; active: root.tab == Tabs.favorites; clicked => { blur.focus(); root.select-tab(Tabs.favorites); } }
+                TabButton { icon: Icons.sync; text: "Synchro"; active: root.tab == Tabs.sync; clicked => { blur.focus(); root.select-tab(Tabs.sync); } }
             }
         }
     }

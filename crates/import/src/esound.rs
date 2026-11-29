@@ -197,6 +197,7 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
             "album_position",
             "released_at",
             "provider_type",
+            "duration",
         ],
     );
     let authors_t = db.read_table("authors")?;
@@ -324,6 +325,8 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
 
     let mut tracks = Vec::new();
     let mut duplicates = Vec::new();
+    // Pour chaque morceau gardé : (identifiant eSound, durée en secondes).
+    let mut origin: Vec<(String, i64)> = Vec::new();
     for (file, _) in &files {
         let stem = stem_of(file);
         let Some(r) = by_key.get(stem.as_str()) else {
@@ -388,6 +391,7 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
             songs.text(r, "source_id"),
             songs.text(r, "provider_id"),
         ]);
+        origin.push((song_id.to_string(), songs.int(r, "duration").unwrap_or(0)));
         tracks.push(EsoundTrack {
             file_name: file.clone(),
             title,
@@ -403,6 +407,37 @@ pub fn load(root: &Path) -> Result<EsoundData, SqliteError> {
             cover,
         });
     }
+
+    // Second passage : le même morceau enregistré deux fois chez eSound sous deux identifiants
+    // (par ex. une entrée Deezer et une entrée YouTube). Même titre, même artiste et même
+    // durée à 3 s près → on n'en garde qu'un ; les playlists sont redirigées vers lui.
+    let mut first: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let mut drop = vec![false; tracks.len()];
+    for i in 0..tracks.len() {
+        let key = (
+            tracks[i].title.to_lowercase(),
+            tracks[i].artist.to_lowercase(),
+        );
+        let kept = first.entry(key).or_default();
+        let dur = origin[i].1;
+        let twin = kept
+            .iter()
+            .copied()
+            .find(|&k| dur > 0 && origin[k].1 > 0 && (origin[k].1 - dur).abs() <= 3);
+        match twin {
+            Some(k) => {
+                drop[i] = true;
+                duplicates.push((tracks[i].file_name.clone(), tracks[k].file_name.clone()));
+                file_of_song.insert(origin[i].0.clone(), tracks[k].file_name.clone());
+            }
+            None => kept.push(i),
+        }
+    }
+    let mut i = 0;
+    tracks.retain(|_| {
+        i += 1;
+        !drop[i - 1]
+    });
 
     let playlists = read_playlists(&db, &file_of_song).unwrap_or_default();
     Ok(EsoundData {
