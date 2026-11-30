@@ -14,6 +14,8 @@ APP="$OUT/Payload/onde.app"
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 
 cd "$ROOT"
+# Version affichée dans l'onglet Synchro : date + révision git.
+export ONDE_BUILD="$(date -u +%Y-%m-%d\ %H:%M) $(git rev-parse --short HEAD)"
 cargo build --release --locked --target aarch64-apple-ios -p onde-mobile
 
 rm -rf "$OUT"

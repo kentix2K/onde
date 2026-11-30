@@ -201,6 +201,8 @@ export component MobileWindow inherits Window {
     in-out property <string> sync-code;
     in-out property <string> sync-manual;
     in property <string> sync-usb;
+    // Version installée (date et révision), affichée en bas de l'onglet Synchro.
+    in property <string> build;
 
     // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
     property <length> safe-top: max(self.safe-area-insets.top, 12px);
@@ -478,6 +480,7 @@ export component MobileWindow inherits Window {
                     font-size: 13px;
                     TouchArea { clicked => { root.sync-forget(); } }
                 }
+                Text { text: "onde · version " + root.build; color: Theme.text-faint; font-size: 11px; }
             }
 
             if root.empty-library && root.tab != Tabs.sync: Text {

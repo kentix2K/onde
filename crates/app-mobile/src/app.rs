@@ -87,6 +87,8 @@ pub struct App {
     usb_stream: Option<std::net::TcpStream>,
     /// Nom du PC relié par câble, s'il y en a un.
     usb_pc: Option<String>,
+    /// Morceau repris de la dernière session, pas encore relancé : position où reprendre.
+    resume_at: Option<f64>,
 }
 
 thread_local! {
@@ -195,6 +197,7 @@ impl App {
             count_timer: slint::Timer::default(),
             usb_stream: None,
             usb_pc: None,
+            resume_at: None,
         }
     }
 
@@ -502,8 +505,10 @@ impl App {
         }
         self.now = Some(cur);
         self.playing = true;
+        self.resume_at = None;
         self.start_counting(cur);
         self.refresh_now_playing();
+        self.save_session();
     }
 
     /// Le morceau suivant confié au lecteur (après aléatoire / répétition / enchaînement).
@@ -534,6 +539,7 @@ impl App {
                 if let Some(id) = self.now {
                     self.start_counting(id);
                 }
+                self.save_session();
                 self.sync_next();
                 self.refresh_now_playing();
             }
@@ -551,7 +557,9 @@ impl App {
                         self.start_sync();
                     }
                 } else {
-                    // Arrière-plan : on libère les images, aucun timer ne reste actif.
+                    // Arrière-plan : on note où on en est (iOS peut fermer l'app sans prévenir),
+                    // on libère les images, aucun timer ne reste actif.
+                    self.save_session();
                     self.covers.borrow_mut().clear();
                     self.update_position_timer();
                 }
@@ -595,6 +603,14 @@ impl App {
             self.play_all();
             return;
         }
+        // Morceau repris de la dernière session : on le charge et on saute à sa position.
+        if let Some(pos) = self.resume_at.take() {
+            self.start_current();
+            if pos > 1.0 {
+                self.seek(pos as f32);
+            }
+            return;
+        }
         self.playing = !self.playing;
         if let Some(p) = self.playback.as_mut() {
             if self.playing {
@@ -607,6 +623,7 @@ impl App {
             self.resume_counting();
         } else {
             self.pause_counting();
+            self.save_session();
         }
         self.refresh_play_state();
     }
@@ -635,6 +652,45 @@ impl App {
             ui.set_position_text(fmt_duration((secs.max(0.0) * 1000.0) as u32));
         }
         self.publish_now_playing(f64::from(secs));
+    }
+
+    /// Note le morceau en cours et sa position (`session.txt`), pour les retrouver au prochain
+    /// lancement. Appelé aux changements seulement : nouveau morceau, pause, enchaînement,
+    /// passage en arrière-plan.
+    fn save_session(&self) {
+        let Some(path) = self.now.and_then(|id| self.lib.path(id)) else {
+            return;
+        };
+        let pos = self
+            .resume_at
+            .unwrap_or_else(|| self.playback.as_ref().map_or(0.0, |p| p.position()));
+        let text = format!("pos={pos:.1}\ntrack={}\n", path.to_string_lossy());
+        onde_appdata::persist::save(self.paths.data_dir.join("session.txt"), text.into_bytes());
+    }
+
+    /// Au démarrage : remet le dernier morceau écouté dans le lecteur, en pause, à sa
+    /// position. La file reprend la liste complète à partir de ce morceau.
+    fn restore_session(&mut self) {
+        let text =
+            std::fs::read_to_string(self.paths.data_dir.join("session.txt")).unwrap_or_default();
+        let (mut pos, mut track) = (0.0f64, None);
+        for line in text.lines() {
+            match line.split_once('=') {
+                Some(("pos", v)) => pos = v.parse().unwrap_or(0.0),
+                Some(("track", v)) => track = Some(v.to_string()),
+                _ => {}
+            }
+        }
+        let Some(id) = track.and_then(|t| self.path_index.get(&self.lib, &t)) else {
+            return;
+        };
+        let ids = self.lib.sorted(TrackSort::Artist).to_vec();
+        let start = ids.iter().position(|&x| x == id).unwrap_or(0);
+        self.queue.set(ids, start);
+        self.now = Some(id);
+        self.playing = false;
+        self.resume_at = Some(pos.max(0.0));
+        self.refresh_now_playing();
     }
 
     /// Aléatoire et répétition, gardés d'un lancement à l'autre (`player.txt`).
@@ -672,7 +728,9 @@ impl App {
         if let Some(ui) = self.ui() {
             ui.set_shuffle(shuffle);
             ui.set_repeat(repeat);
+            ui.set_build(option_env!("ONDE_BUILD").unwrap_or("dev").into());
         }
+        self.restore_session();
     }
 
     pub fn toggle_shuffle(&mut self) {
@@ -1146,7 +1204,7 @@ impl App {
         let (Some(ui), Some(p)) = (self.ui(), self.playback.as_ref()) else {
             return;
         };
-        let pos = p.position();
+        let pos = self.resume_at.unwrap_or_else(|| p.position());
         ui.set_position(pos as f32);
         ui.set_position_text(fmt_duration((pos * 1000.0) as u32));
     }
