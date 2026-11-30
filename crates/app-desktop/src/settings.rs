@@ -15,6 +15,9 @@ pub struct Settings {
     pub eq_preset: String,
     /// Les playlists d'eSound ont déjà été importées (on ne les réimporte jamais).
     pub esound_imported: bool,
+    /// Lecture aléatoire, et répétition (0 : non, 1 : tout, 2 : un morceau).
+    pub shuffle: bool,
+    pub repeat: u8,
 }
 
 impl Default for Settings {
@@ -24,6 +27,8 @@ impl Default for Settings {
             eq: EqSettings::default(),
             eq_preset: "Plat".into(),
             esound_imported: false,
+            shuffle: false,
+            repeat: 0,
         }
     }
 }
@@ -48,6 +53,8 @@ impl Settings {
                 "eq_enabled" => s.eq.enabled = v == "1",
                 "eq_preset" => s.eq_preset = v.to_string(),
                 "esound_playlists_imported" => s.esound_imported = v == "1",
+                "shuffle" => s.shuffle = v == "1",
+                "repeat" => s.repeat = v.parse::<u8>().map_or(0, |r| r.min(2)),
                 "eq_gains" => {
                     let gains: Vec<f32> =
                         v.split(',').filter_map(|g| g.trim().parse().ok()).collect();
@@ -66,12 +73,14 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let gains: Vec<String> = self.eq.gains_db.iter().map(|g| format!("{g}")).collect();
         format!(
-            "volume={}\neq_enabled={}\neq_preset={}\neq_gains={}\nesound_playlists_imported={}\n",
+            "volume={}\neq_enabled={}\neq_preset={}\neq_gains={}\nesound_playlists_imported={}\nshuffle={}\nrepeat={}\n",
             self.volume,
             u8::from(self.eq.enabled),
             self.eq_preset,
             gains.join(","),
-            u8::from(self.esound_imported)
+            u8::from(self.esound_imported),
+            u8::from(self.shuffle),
+            self.repeat
         )
     }
 }
@@ -92,6 +101,8 @@ mod tests {
             },
             eq_preset: String::new(),
             esound_imported: true,
+            shuffle: true,
+            repeat: 2,
         };
         let dir = std::env::temp_dir().join(format!("onde-settings-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

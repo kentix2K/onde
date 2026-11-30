@@ -637,9 +637,48 @@ impl App {
         self.publish_now_playing(f64::from(secs));
     }
 
+    /// Aléatoire et répétition, gardés d'un lancement à l'autre (`player.txt`).
+    fn save_player_prefs(&self) {
+        let repeat = match self.queue.repeat() {
+            Repeat::Off => 0,
+            Repeat::All => 1,
+            Repeat::One => 2,
+        };
+        let text = format!(
+            "shuffle={}\nrepeat={repeat}\n",
+            u8::from(self.queue.shuffle())
+        );
+        onde_appdata::persist::save(self.paths.data_dir.join("player.txt"), text.into_bytes());
+    }
+
+    /// Au démarrage : reprend l'aléatoire et la répétition de la dernière session.
+    pub fn load_player_prefs(&mut self) {
+        let text =
+            std::fs::read_to_string(self.paths.data_dir.join("player.txt")).unwrap_or_default();
+        let (mut shuffle, mut repeat) = (false, 0);
+        for line in text.lines() {
+            match line.split_once('=') {
+                Some(("shuffle", v)) => shuffle = v == "1",
+                Some(("repeat", v)) => repeat = v.parse::<i32>().unwrap_or(0).clamp(0, 2),
+                _ => {}
+            }
+        }
+        self.queue.set_shuffle(shuffle);
+        self.queue.set_repeat(match repeat {
+            1 => Repeat::All,
+            2 => Repeat::One,
+            _ => Repeat::Off,
+        });
+        if let Some(ui) = self.ui() {
+            ui.set_shuffle(shuffle);
+            ui.set_repeat(repeat);
+        }
+    }
+
     pub fn toggle_shuffle(&mut self) {
         let on = !self.queue.shuffle();
         self.queue.set_shuffle(on);
+        self.save_player_prefs();
         self.sync_next();
         if let Some(ui) = self.ui() {
             ui.set_shuffle(on);
@@ -649,6 +688,7 @@ impl App {
     pub fn cycle_repeat(&mut self) {
         let r = self.queue.repeat().cycle();
         self.queue.set_repeat(r);
+        self.save_player_prefs();
         self.sync_next();
         if let Some(ui) = self.ui() {
             ui.set_repeat(match r {

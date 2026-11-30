@@ -251,6 +251,17 @@ impl App {
         }
         self.refresh_eq();
         self.refresh_playlists_model();
+        // Aléatoire et répétition : repris de la dernière session.
+        self.queue.set_shuffle(self.settings.shuffle);
+        self.queue.set_repeat(match self.settings.repeat {
+            1 => Repeat::All,
+            2 => Repeat::One,
+            _ => Repeat::Off,
+        });
+        if let Some(ui) = self.ui() {
+            ui.set_shuffle(self.settings.shuffle);
+            ui.set_repeat(i32::from(self.settings.repeat));
+        }
     }
 
     fn save_settings(&self) {
@@ -1118,6 +1129,8 @@ impl App {
     pub fn toggle_shuffle(&mut self) {
         let on = !self.queue.shuffle();
         self.queue.set_shuffle(on);
+        self.settings.shuffle = on;
+        self.save_settings();
         self.sync_upcoming();
         self.refresh_queue();
         if let Some(ui) = self.ui() {
@@ -1128,6 +1141,12 @@ impl App {
     pub fn cycle_repeat(&mut self) {
         let r = self.queue.repeat().cycle();
         self.queue.set_repeat(r);
+        self.settings.repeat = match r {
+            Repeat::Off => 0,
+            Repeat::All => 1,
+            Repeat::One => 2,
+        };
+        self.save_settings();
         self.sync_upcoming();
         if let Some(ui) = self.ui() {
             ui.set_repeat(match r {

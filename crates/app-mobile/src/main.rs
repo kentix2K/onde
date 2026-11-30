@@ -69,6 +69,7 @@ fn main() -> Result<(), slint::PlatformError> {
     app::APP.with(|a| *a.borrow_mut() = Some(app.clone()));
     with_app(|a| {
         a.set_library(lib);
+        a.load_player_prefs();
         a.start_scan();
     });
 
