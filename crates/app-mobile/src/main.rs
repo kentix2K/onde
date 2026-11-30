@@ -25,8 +25,29 @@ mod generated {
 }
 use generated::MobileWindow;
 
+/// En cas d'erreur interne (panique), on écrit sa cause dans `onde-crash.log`, dans le dossier
+/// de l'app visible depuis l'app Fichiers, avant que l'app ne se ferme : sans cela, un
+/// plantage sur téléphone ne laisse aucune trace exploitable.
+fn install_crash_log(dir: std::path::PathBuf) {
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let when = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let thread = std::thread::current();
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("onde-crash.log"))
+        {
+            let _ = writeln!(f, "[{when}] thread {:?} : {info}", thread.name());
+        }
+    }));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let paths = paths::MobilePaths::resolve();
+    install_crash_log(paths.music_dir.clone());
     // Index sauvegardé : chargé en ~1 ms, l'écran s'affiche tout de suite. Le scan (en fond)
     // met à jour ce qui a changé.
     let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());

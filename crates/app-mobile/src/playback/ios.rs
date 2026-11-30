@@ -219,6 +219,19 @@ impl Playback {
     pub fn set_next(&mut self, next: Option<&Path>) {
         // SAFETY : manipulation de la file du lecteur sur le thread principal.
         unsafe {
+            // Le lecteur système a pu passer au morceau suivant sans que l'appli l'ait encore
+            // appris (notification de fin en attente). Dans ce cas on ne touche à rien :
+            // retirer « le suivant » couperait le morceau qui joue, et insérer « après » un
+            // élément sorti de la file lève une exception Objective-C qui ferme l'app.
+            // L'appli rappellera `set_next` dès qu'elle aura traité la notification.
+            let playing = self.player.currentItem();
+            let in_step = match (&playing, &self.current) {
+                (Some(a), Some(b)) => Retained::as_ptr(a) == Retained::as_ptr(b),
+                _ => false,
+            };
+            if !in_step {
+                return;
+            }
             if let Some(old) = self.next.take() {
                 self.player.removeItem(&old);
             }

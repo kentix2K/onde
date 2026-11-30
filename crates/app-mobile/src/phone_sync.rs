@@ -103,11 +103,16 @@ pub fn spawn_usb_listener() {
     let _ = std::thread::Builder::new()
         .name("onde-usb-listen".into())
         .spawn(move || {
-            let Ok(listener) = TcpListener::bind(("127.0.0.1", onde_sync::PHONE_USB_PORT)) else {
-                return;
-            };
-            for stream in listener.incoming().flatten() {
-                deliver(SyncMsg::UsbConnection(stream));
+            // iOS invalide les sockets d'une app suspendue : au réveil, `accept` échoue sans
+            // fin. On recrée alors l'écoute après une pause (surtout pas de boucle serrée :
+            // elle occuperait un cœur à 100 % et iOS fermerait l'app).
+            loop {
+                if let Ok(listener) = TcpListener::bind(("127.0.0.1", onde_sync::PHONE_USB_PORT)) {
+                    while let Ok((stream, _)) = listener.accept() {
+                        deliver(SyncMsg::UsbConnection(stream));
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(5));
             }
         });
 }
