@@ -5,15 +5,16 @@
 //! livrées sur la file principale (`NSOperationQueue::mainQueue`) et les commandes externes
 //! y arrivent aussi. Les rappels n'ont donc qu'à repasser l'événement à l'appli.
 
-use std::path::Path;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
 use block2::RcBlock;
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_av_foundation::{
-    AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification,
+    AVAudioTimePitchAlgorithmVarispeed, AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification,
     AVPlayerItemFailedToPlayToEndTimeNotification, AVQueuePlayer,
 };
 use objc2_avf_audio::{
@@ -26,13 +27,15 @@ use objc2_foundation::{
     NSObjectProtocol, NSOperationQueue, NSString, NSURL,
 };
 use objc2_media_player::{
-    MPChangePlaybackPositionCommandEvent, MPMediaItemPropertyAlbumTitle, MPMediaItemPropertyArtist,
-    MPMediaItemPropertyPlaybackDuration, MPMediaItemPropertyTitle, MPNowPlayingInfoCenter,
-    MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate,
-    MPRemoteCommand, MPRemoteCommandCenter, MPRemoteCommandEvent, MPRemoteCommandHandlerStatus,
+    MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
+    MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
+    MPMediaItemPropertyTitle, MPNowPlayingInfoCenter, MPNowPlayingInfoPropertyElapsedPlaybackTime,
+    MPNowPlayingInfoPropertyPlaybackRate, MPRemoteCommand, MPRemoteCommandCenter,
+    MPRemoteCommandEvent, MPRemoteCommandHandlerStatus,
 };
 use objc2_ui_kit::{
     UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification,
+    UIImage,
 };
 
 use super::{EventSink, NowPlaying, PlaybackEvent, Remote, RemoteSink};
@@ -43,6 +46,11 @@ pub struct Playback {
     next: Option<Retained<AVPlayerItem>>,
     session_active: bool,
     mtm: MainThreadMarker,
+    /// Vitesse de lecture (1.0 = normale).
+    speed: f32,
+    /// Dernière pochette donnée à l'écran verrouillé (pour ne pas relire le fichier à chaque
+    /// mise à jour).
+    artwork: RefCell<Option<(PathBuf, Retained<MPMediaItemArtwork>)>>,
     // Gardés en vie tant que l'appli tourne (sinon le système oublie les abonnements).
     _observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     _targets: Vec<Retained<AnyObject>>,
@@ -52,7 +60,15 @@ fn item_for(path: &Path, mtm: MainThreadMarker) -> Retained<AVPlayerItem> {
     let s = NSString::from_str(&path.to_string_lossy());
     let url = NSURL::fileURLWithPath(&s);
     // SAFETY : URL de fichier valide, appel sur le thread principal (marqueur `mtm`).
-    unsafe { AVPlayerItem::playerItemWithURL(&url, mtm) }
+    unsafe {
+        let item = AVPlayerItem::playerItemWithURL(&url, mtm);
+        // « Varispeed » : quand la vitesse change, la hauteur suit (effet nightcore /
+        // daycore), comme un disque qui tourne plus ou moins vite. Sans effet à vitesse 1.
+        if let Some(algo) = AVAudioTimePitchAlgorithmVarispeed {
+            item.setAudioTimePitchAlgorithm(algo);
+        }
+        item
+    }
 }
 
 /// Abonnement à une notification, livrée sur la file principale.
@@ -177,6 +193,8 @@ impl Playback {
             next: None,
             session_active: false,
             mtm,
+            speed: 1.0,
+            artwork: RefCell::new(None),
             _observers: observers,
             _targets: targets,
         })
@@ -264,6 +282,19 @@ impl Playback {
         unsafe { self.player.play() }
     }
 
+    /// Vitesse de lecture, hauteur comprise (1.0 = normale). `defaultRate` est la vitesse que
+    /// prend `play()` ; si un morceau joue déjà, on la change tout de suite.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed.clamp(0.5, 2.0);
+        // SAFETY : thread principal.
+        unsafe {
+            self.player.setDefaultRate(self.speed);
+            if self.player.rate() > 0.0 {
+                self.player.setRate(self.speed);
+            }
+        }
+    }
+
     pub fn pause(&mut self) {
         // SAFETY : thread principal.
         unsafe { self.player.pause() }
@@ -303,8 +334,27 @@ impl Playback {
             let album = NSString::from_str(i.album);
             let duration = NSNumber::numberWithDouble(i.duration);
             let elapsed = NSNumber::numberWithDouble(i.elapsed);
-            let rate = NSNumber::numberWithDouble(if i.playing { 1.0 } else { 0.0 });
-            let keys: [&NSString; 6] = [
+            let rate = NSNumber::numberWithDouble(if i.playing {
+                f64::from(self.speed)
+            } else {
+                0.0
+            });
+            // Pochette : iOS l'affiche en petit dans le lecteur de l'écran verrouillé, et en
+            // grand quand on la touche. L'image n'est relue que si le fichier change.
+            let mut cached = self.artwork.borrow_mut();
+            match i.artwork {
+                Some(p) if cached.as_ref().is_some_and(|(q, _)| q == p) => {}
+                Some(p) => {
+                    let ns = NSString::from_str(&p.to_string_lossy());
+                    *cached = UIImage::imageWithContentsOfFile(&ns).map(|img| {
+                        let art: Retained<MPMediaItemArtwork> =
+                            msg_send![MPMediaItemArtwork::alloc(), initWithImage: &*img];
+                        (p.to_path_buf(), art)
+                    });
+                }
+                None => *cached = None,
+            }
+            let mut keys: Vec<&NSString> = vec![
                 MPMediaItemPropertyTitle,
                 MPMediaItemPropertyArtist,
                 MPMediaItemPropertyAlbumTitle,
@@ -312,7 +362,12 @@ impl Playback {
                 MPNowPlayingInfoPropertyElapsedPlaybackTime,
                 MPNowPlayingInfoPropertyPlaybackRate,
             ];
-            let values: [&AnyObject; 6] = [&title, &artist, &album, &duration, &elapsed, &rate];
+            let mut values: Vec<&AnyObject> =
+                vec![&title, &artist, &album, &duration, &elapsed, &rate];
+            if let Some((_, art)) = cached.as_ref() {
+                keys.push(MPMediaItemPropertyArtwork);
+                values.push(art);
+            }
             let dict = NSDictionary::from_slices(&keys, &values);
             center.setNowPlayingInfo(Some(&dict));
         }

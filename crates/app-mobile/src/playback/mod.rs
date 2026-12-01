@@ -65,6 +65,8 @@ pub struct NowPlaying<'a> {
     pub duration: f64,
     pub elapsed: f64,
     pub playing: bool,
+    /// Image de pochette (fichier JPEG), affichée sur l'écran verrouillé.
+    pub artwork: Option<&'a Path>,
 }
 
 /// Fonctions de rappel : de simples pointeurs de fonction (utilisables depuis n'importe quel

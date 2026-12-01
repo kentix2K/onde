@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use onde_library::Library;
-use onde_library::covers::{cache_key, cover_source, thumb_path};
+use onde_library::covers::{LARGE, cache_key, cover_source, ensure_size};
 
 use crate::key_for_path;
 use crate::wire::{escape, unescape};
@@ -153,11 +153,13 @@ pub fn build(lib: &Library, cover_dir: &std::path::Path) -> Snapshot {
                 let Some(src) = cover_source(lib, t.album) else {
                     return String::new();
                 };
-                let thumb = thumb_path(cover_dir, cache_key(&src), 256);
-                if !thumb.exists() {
+                // Pochette de 600 px : assez grande pour l'écran verrouillé du téléphone.
+                // (Clé différente de l'ancienne miniature de 256 px, pour que les téléphones
+                // déjà synchronisés la retéléchargent.)
+                let Ok(thumb) = ensure_size(&src, cover_dir, LARGE) else {
                     return String::new();
-                }
-                let ck = format!("{:016x}", cache_key(&src));
+                };
+                let ck = format!("{:016x}", cache_key(&src) ^ 0x0600);
                 covers.insert(ck.clone(), thumb);
                 ck
             })

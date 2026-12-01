@@ -336,6 +336,14 @@ Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'
 
 ---
 
+## 9 bis. Ajouts depuis la rédaction (fin novembre – 1er décembre 2026)
+- **eSound, second passage de doublons** : même titre + même artiste + durée à 3 s près → un seul gardé.
+- **iPhone** : clavier refermé (`blur := FocusScope`, `clear-focus()` sur `accepted`) ; écoute USB recréée après suspension (plus de boucle serrée) ; `set_next` ne touche plus la file d'`AVQueuePlayer` si le système a déjà avancé ; `onde-crash.log` dans Documents (panic hook) ; version affichée dans l'onglet Synchro (`ONDE_BUILD`, posée par `build-ipa.sh`).
+- **État conservé** : aléatoire / répétition (PC : `settings.txt` ; iPhone : `player.txt`), dernier morceau et position sur iPhone (`session.txt`, reprise en pause).
+- **Vitesse nightcore / daycore** (0,70 à 1,40, hauteur liée) : PC = `Command::SetSpeed`, le pipeline présente au rééchantillonneur une fréquence « apparente » (`effective_rate`, arrondie à 300 Hz), `Mark::speed` corrige la position ; iPhone = `AVAudioTimePitchAlgorithmVarispeed` + `defaultRate` / `rate`. Réglage : vue Égaliseur (PC), onglet Synchro → Réglages + curseur dans le lecteur (iPhone).
+- **Pochette sur l'écran verrouillé** : `MPMediaItemArtwork` (`initWithImage:` par `msg_send!`, la liaison objc2 n'expose que la variante macOS). Le PC envoie des pochettes de **600 px** (`covers::ensure_size`, clé = `cache_key ^ 0x600`).
+- Pièges : `git checkout` remet les sources en CRLF (autocrlf) → les scripts d'édition doivent lire en mode texte ; `.gitattributes` force LF pour les `.sh` (un CRLF casse `build-ipa.sh` sur la CI) ; un heredoc bash transforme `\n` en saut de ligne → passer par un fichier de script.
+
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par
   `AVQueuePlayer` (dont les MP4 fragmentés d'eSound), écran verrouillé / casque, zones de sécurité,

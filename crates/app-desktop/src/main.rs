@@ -171,6 +171,8 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_eq_select_preset(|i| with_app(|a| a.eq_select_preset(i.max(0) as usize)));
     ui.on_eq_band(|i, v| with_app(|a| a.eq_band(i.max(0) as usize, v)));
     ui.on_eq_commit(|| with_app(|a| a.eq_commit()));
+    ui.on_speed_toggle(|| with_app(|a| a.speed_toggle()));
+    ui.on_speed_set(|v| with_app(|a| a.speed_set(v)));
     ui.on_row_pressed(|r, c, s| with_app(|a| a.row_pressed(r.max(0) as usize, c, s)));
     ui.on_row_released(|r, c, s| with_app(|a| a.row_released(r.max(0) as usize, c, s)));
     ui.on_drag_begin(|| with_app(|a| a.drag_begin()));

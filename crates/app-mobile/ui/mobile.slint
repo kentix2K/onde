@@ -203,6 +203,12 @@ export component MobileWindow inherits Window {
     in property <string> sync-usb;
     // Version installée (date et révision), affichée en bas de l'onglet Synchro.
     in property <string> build;
+    // Mode nightcore / daycore (vitesse 0,70 à 1,40 ; la hauteur suit).
+    in property <bool> speed-enabled;
+    in property <float> speed: 1.0;
+    pure function speed-label(v: float) -> string {
+        return "×" + round(v * 100) / 100 + (v > 1.005 ? " · nightcore" : (v < 0.995 ? " · daycore" : " · normale"));
+    }
 
     // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
     property <length> safe-top: max(self.safe-area-insets.top, 12px);
@@ -228,6 +234,8 @@ export component MobileWindow inherits Window {
     callback play-all();
     callback player-opened(bool);
     callback layout-changed();
+    callback speed-toggle();
+    callback speed-set(float);
     callback sync-now();
     callback sync-search(string);
     callback sync-pair(int, string);
@@ -480,6 +488,34 @@ export component MobileWindow inherits Window {
                     font-size: 13px;
                     TouchArea { clicked => { root.sync-forget(); } }
                 }
+                Rectangle { height: 1px; background: Theme.rail; }
+                Text { text: "Réglages"; color: Theme.text; font-weight: 700; font-size: 18px; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text { text: "Mode nightcore / daycore"; color: Theme.text; }
+                        Text { text: "Ajoute un curseur de vitesse dans le lecteur (plus vite et plus aigu, ou plus lent et plus grave)."; color: Theme.text-faint; font-size: 12px; wrap: word-wrap; }
+                    }
+                    Rectangle {
+                        width: 52px;
+                        height: 30px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 15px;
+                        background: root.speed-enabled ? Theme.accent : Theme.rail;
+                        Rectangle {
+                            x: root.speed-enabled ? parent.width - self.width - 3px : 3px;
+                            y: 3px;
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 12px;
+                            background: #ffffff;
+                            animate x { duration: 120ms; }
+                        }
+                        TouchArea { clicked => { root.speed-toggle(); } }
+                    }
+                }
                 Text { text: "onde · version " + root.build; color: Theme.text-faint; font-size: 11px; }
             }
 
@@ -589,6 +625,27 @@ export component MobileWindow inherits Window {
                     Text { text: root.position-text; color: Theme.text-faint; font-size: 12px; }
                     Rectangle { horizontal-stretch: 1; }
                     Text { text: root.duration-text; color: Theme.text-faint; font-size: 12px; }
+                }
+            }
+            if root.speed-enabled: VerticalLayout {
+                spacing: 0px;
+                HorizontalLayout {
+                    Text { text: "daycore"; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : root.speed);
+                        color: Theme.accent;
+                        font-size: 13px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        TouchArea { clicked => { root.speed-set(1.0); } }
+                    }
+                    Text { text: "nightcore"; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; }
+                }
+                speed-bar := SeekBar {
+                    maximum: 0.7;
+                    value: root.speed - 0.7;
+                    released(v) => { root.speed-set(v + 0.7); }
                 }
             }
             HorizontalLayout {

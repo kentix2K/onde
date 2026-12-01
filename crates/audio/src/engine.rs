@@ -53,6 +53,7 @@ struct Engine {
     state: PlayState,
     preferred_device: Option<String>,
     eq: crate::eq::EqSettings,
+    speed: f64,
     /// Repères de la génération courante pas encore annoncés.
     pending_marks: Vec<Mark>,
     end_at_frame: Option<u64>,
@@ -79,6 +80,7 @@ impl Engine {
             state: PlayState::Stopped,
             preferred_device: None,
             eq: crate::eq::EqSettings::default(),
+            speed: 1.0,
             pending_marks: Vec::new(),
             end_at_frame: None,
             pause_stream_at: None,
@@ -180,6 +182,7 @@ impl Engine {
                     if let Some(fmt) = fmt {
                         let mut p = Pipeline::new(fmt);
                         p.set_eq(self.eq);
+                        p.set_speed(self.speed);
                         let mut ev = std::mem::take(&mut self.events);
                         p.load(queue, start, start_secs, &mut ev);
                         self.events = ev;
@@ -248,6 +251,20 @@ impl Engine {
                 self.eq = eq;
                 if let Some(p) = self.pipe.as_mut() {
                     p.set_eq(eq);
+                }
+            }
+            Command::SetSpeed(s) => {
+                self.speed = s.clamp(0.5, 2.0);
+                if let Some(p) = self.pipe.as_mut() {
+                    p.set_speed(self.speed);
+                }
+                // Le morceau en cours repart de là où on l'entend, à la nouvelle vitesse
+                // (comme un seek sur place).
+                if self.state != PlayState::Stopped
+                    && let Some((index, pos)) = self.heard()
+                {
+                    self.jump(index, pos);
+                    self.skip_reannounce(index);
                 }
             }
             Command::SetDevice(name) => {
@@ -321,12 +338,14 @@ impl Engine {
                     at_frame,
                     offset_secs,
                     duration_secs,
+                    speed,
                 } => {
                     let m = Mark {
                         at_frame,
                         index,
                         offset_secs,
                         duration_secs,
+                        speed,
                     };
                     self.pending_marks.push(m.clone());
                     let mut tl = self.timeline.lock().unwrap_or_else(|p| p.into_inner());

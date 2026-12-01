@@ -74,6 +74,8 @@ pub enum Command {
     SetVolume(f32),
     /// Égaliseur (appliqué aussi aux morceaux suivants et après un seek).
     SetEq(EqSettings),
+    /// Vitesse de lecture, hauteur comprise (1.0 = normale ; nightcore > 1, daycore < 1).
+    SetSpeed(f64),
     /// Choisit un périphérique par nom (`None` = celui par défaut du système).
     SetDevice(Option<String>),
     Quit,
@@ -160,6 +162,8 @@ pub(crate) struct Mark {
     pub index: usize,
     pub offset_secs: f64,
     pub duration_secs: Option<f64>,
+    /// Vitesse de lecture du morceau : une seconde de son joué = `speed` secondes du fichier.
+    pub speed: f64,
 }
 
 /// Chronologie de la génération courante, partagée entre moteur et appelant (hors temps réel).
@@ -177,7 +181,8 @@ impl Timeline {
     pub fn locate(&self, epoch: u16, played: u64) -> Option<(usize, f64, Option<f64>)> {
         let played = if epoch == self.epoch { played } else { 0 };
         let mark = self.marks.iter().rev().find(|m| m.at_frame <= played)?;
-        let pos = mark.offset_secs + (played - mark.at_frame) as f64 / f64::from(self.rate.max(1));
+        let pos = mark.offset_secs
+            + (played - mark.at_frame) as f64 / f64::from(self.rate.max(1)) * mark.speed;
         Some((mark.index, pos, mark.duration_secs))
     }
 }
@@ -278,12 +283,14 @@ mod tests {
                     index: 4,
                     offset_secs: 30.0,
                     duration_secs: Some(200.0),
+                    speed: 1.0,
                 },
                 Mark {
                     at_frame: 96_000,
                     index: 5,
                     offset_secs: 0.0,
                     duration_secs: Some(10.0),
+                    speed: 1.0,
                 },
             ],
             state: Some(PlayState::Playing),

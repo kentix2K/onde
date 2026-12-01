@@ -377,3 +377,42 @@ fn upcoming_tracks_can_be_replaced_without_interrupting() {
     // Une fois le suivant ouvert, le remplacement est refusé.
     assert!(!p.set_upcoming(0, vec![]));
 }
+
+#[test]
+fn speed_changes_length_and_pitch_together() {
+    // Nightcore (×1,25) : plus court et plus aigu ; daycore (×0,8) : plus long et plus grave.
+    let fmt = OutputFormat {
+        rate: 48_000,
+        channels: 2,
+    };
+    for (speed, name) in [(1.25, "tone.flac"), (0.8, "tone.mp3"), (1.25, "tone.wav")] {
+        let mut p = Pipeline::new(fmt);
+        p.set_speed(speed);
+        let mut ev = Vec::new();
+        p.load(vec![fixture(name)], 0, 0.0, &mut ev);
+        let mut out = Vec::new();
+        while !p.is_finished() {
+            p.fill(4096, &mut ev);
+            let n = p.pending().len();
+            out.extend_from_slice(p.pending());
+            p.consume(n);
+        }
+        let frames = out.len() / 2;
+        let expected = 48_000.0 / speed;
+        assert!(
+            (frames as f64 - expected).abs() < expected * 0.03,
+            "{name} ×{speed} : {frames} trames, attendu ~{expected}"
+        );
+        let left = channel(&out, 2, 0);
+        let mid = &left[left.len() / 4..left.len() * 3 / 4];
+        let f = freq(mid, 48_000);
+        assert!(
+            (f - 440.0 * speed).abs() < 440.0 * speed * 0.03,
+            "{name} ×{speed} : {f} Hz, attendu ~{}",
+            440.0 * speed
+        );
+        // La vitesse réelle est annoncée avec le début du morceau (pour la position).
+        assert!(ev.iter().any(|e| matches!(e,
+            PipeEvent::TrackStart { speed: s, .. } if (s - speed).abs() < 0.01)));
+    }
+}

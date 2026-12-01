@@ -251,6 +251,7 @@ impl App {
         }
         self.refresh_eq();
         self.refresh_playlists_model();
+        self.refresh_speed();
         // Aléatoire et répétition : repris de la dernière session.
         self.queue.set_shuffle(self.settings.shuffle);
         self.queue.set_repeat(match self.settings.repeat {
@@ -285,6 +286,33 @@ impl App {
                 self.eq_gains.set_row_data(i, *g);
             }
         }
+    }
+
+    // ------------------------------------------------------------------ vitesse
+
+    /// Vitesse réellement appliquée (1.0 si le mode nightcore / daycore est coupé).
+    fn refresh_speed(&self) {
+        let s = &self.settings;
+        let speed = if s.speed_enabled { s.speed } else { 1.0 };
+        self.send(Command::SetSpeed(f64::from(speed)));
+        if let Some(ui) = self.ui() {
+            ui.set_speed_enabled(s.speed_enabled);
+            ui.set_speed(s.speed);
+        }
+    }
+
+    pub fn speed_toggle(&mut self) {
+        self.settings.speed_enabled = !self.settings.speed_enabled;
+        self.refresh_speed();
+        self.save_settings();
+    }
+
+    /// Curseur relâché : arrondi au centième, appliqué et enregistré.
+    pub fn speed_set(&mut self, speed: f32) {
+        self.settings.speed = ((speed * 100.0).round() / 100.0).clamp(0.7, 1.4);
+        self.settings.speed_enabled = true;
+        self.refresh_speed();
+        self.save_settings();
     }
 
     pub fn eq_toggle(&mut self) {

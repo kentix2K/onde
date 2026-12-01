@@ -68,6 +68,11 @@ impl Playback {
         Some(self.player.status().state == onde_audio::PlayState::Playing)
     }
 
+    /// Vitesse de lecture, hauteur comprise (1.0 = normale).
+    pub fn set_speed(&mut self, speed: f32) {
+        let _ = self.player.send(Command::SetSpeed(f64::from(speed)));
+    }
+
     pub fn item_ended(&mut self, _item: usize, _failed: bool) -> Option<PlaybackEvent> {
         None
     }

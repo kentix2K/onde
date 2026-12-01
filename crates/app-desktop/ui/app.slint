@@ -412,6 +412,12 @@ export component AppWindow inherits Window {
     in property <[float]> eq-gains;
     in property <int> eq-preset: -1; // -1 : personnalisé
     in property <[string]> eq-presets;
+    // Vitesse nightcore / daycore (0,70 à 1,40 ; la hauteur suit la vitesse).
+    in property <bool> speed-enabled;
+    in property <float> speed: 1.0;
+    pure function speed-label(v: float) -> string {
+        return "×" + round(v * 100) / 100 + (v > 1.005 ? "  ·  nightcore" : (v < 0.995 ? "  ·  daycore" : "  ·  normale"));
+    }
     property <[string]> eq-labels: ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
     // Largeur de la zone principale (pour calculer le nombre d'albums par ligne).
@@ -444,6 +450,8 @@ export component AppWindow inherits Window {
     callback eq-select-preset(int);
     callback eq-band(int, float);
     callback eq-commit();
+    callback speed-toggle();
+    callback speed-set(float);
     // Sélection et glisser-déposer dans les listes de morceaux
     callback row-pressed(int, bool, bool);
     callback row-released(int, bool, bool);
@@ -887,6 +895,37 @@ export component AppWindow inherits Window {
                             }
                             Text {
                                 text: "Gains de −12 à +12 dB. Quand une bande monte, le volume général baisse d'autant pour éviter la saturation. Un réglage s'entend après environ 0,4 s.";
+                                color: Theme.text-faint;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                            Rectangle { height: 12px; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                alignment: start;
+                                Toggle { y: (parent.height - self.height) / 2; on: root.speed-enabled; toggled => { root.speed-toggle(); } }
+                                Text { text: "Vitesse nightcore / daycore"; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+                                Text {
+                                    text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : root.speed);
+                                    color: root.speed-enabled ? Theme.accent : Theme.text-faint;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "daycore"; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+                                speed-bar := Bar {
+                                    width: 420px;
+                                    maximum: 0.7;
+                                    value: root.speed - 0.7;
+                                    released(v) => { root.speed-set(v + 0.7); }
+                                }
+                                Text { text: "nightcore"; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+                                PillButton { text: "×1"; clicked => { root.speed-set(1.0); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            Text {
+                                text: "Plus vite et plus aigu (nightcore), ou plus lent et plus grave (daycore), comme un disque dont on change la vitesse. S'applique au relâchement du curseur.";
                                 color: Theme.text-faint;
                                 font-size: 12px;
                                 wrap: word-wrap;

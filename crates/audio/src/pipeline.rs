@@ -28,6 +28,8 @@ pub enum PipeEvent {
         at_frame: u64,
         offset_secs: f64,
         duration_secs: Option<f64>,
+        /// Vitesse réelle de lecture de ce morceau (1.0 = normale).
+        speed: f64,
     },
     /// Le morceau `index` est illisible : il est sauté.
     TrackError { index: usize, error: String },
@@ -62,6 +64,21 @@ pub struct Pipeline {
     resampled: Vec<f32>,
     finished: bool,
     eq: Equalizer,
+    /// Vitesse de lecture demandée (nightcore > 1, daycore < 1), appliquée à l'ouverture
+    /// de chaque morceau.
+    speed: f64,
+}
+
+/// Fréquence « apparente » d'un fichier lu à la vitesse `speed` : on fait croire au
+/// rééchantillonneur que le fichier est à cette fréquence, ce qui accélère (ou ralentit) la
+/// lecture **et** décale la hauteur, comme un disque qui tourne plus vite. Arrondie à 300 Hz
+/// pour que le rapport avec la fréquence de sortie reste simple (sinon le rééchantillonneur
+/// aurait besoin de très grands blocs).
+fn effective_rate(rate: u32, speed: f64) -> u32 {
+    if (speed - 1.0).abs() < 0.005 {
+        return rate;
+    }
+    (((f64::from(rate) * speed) / 300.0).round() as u32 * 300).max(300)
 }
 
 impl Pipeline {
@@ -78,12 +95,19 @@ impl Pipeline {
             resampled: Vec::with_capacity(16 * 1024),
             finished: true,
             eq: Equalizer::new(),
+            speed: 1.0,
         }
     }
 
     /// Réglage de l'égaliseur (effet audible après le délai du tampon de sortie).
     pub fn set_eq(&mut self, s: EqSettings) {
         self.eq.set(s);
+    }
+
+    /// Vitesse de lecture (prise en compte au prochain morceau ouvert ou au prochain
+    /// `restart_at`).
+    pub fn set_speed(&mut self, speed: f64) {
+        self.speed = speed.clamp(0.5, 2.0);
     }
 
     pub fn format(&self) -> OutputFormat {
@@ -211,8 +235,11 @@ impl Pipeline {
                 }
                 let work_ch = work_channels(src_ch);
                 // Égaliseur à la fréquence du fichier (sans effet s'il est inactif).
-                self.eq
-                    .process(&mut self.decoded, work_ch, cur.dec.sample_rate);
+                self.eq.process(
+                    &mut self.decoded,
+                    work_ch,
+                    cur.rs.as_ref().map_or(cur.dec.sample_rate, |r| r.rate_in),
+                );
                 if let Some(active) = cur.rs.as_mut() {
                     self.resampled.clear();
                     if let Err(e) = active.rs.process(&self.decoded, &mut self.resampled) {
@@ -280,10 +307,11 @@ impl Pipeline {
                 }
             };
             let work_ch = work_channels(dec.channels);
-            let needs_rs = dec.sample_rate != self.fmt.rate;
+            let rate_in = effective_rate(dec.sample_rate, self.speed);
+            let needs_rs = rate_in != self.fmt.rate;
             let compatible = carry
                 .as_ref()
-                .is_some_and(|c| needs_rs && c.rate_in == dec.sample_rate && c.work_ch == work_ch);
+                .is_some_and(|c| needs_rs && c.rate_in == rate_in && c.work_ch == work_ch);
             let mut at_frame = self.frames_produced;
             let rs = if compatible {
                 // Même fréquence : on garde le flux continu. Le début exact du morceau suivant
@@ -297,11 +325,11 @@ impl Pipeline {
                 self.flush_carry(carry.take());
                 at_frame = self.frames_produced;
                 if needs_rs {
-                    match Resampler::new(dec.sample_rate, self.fmt.rate, work_ch) {
+                    match Resampler::new(rate_in, self.fmt.rate, work_ch) {
                         Ok(rs) => Some(ActiveResampler {
                             rs,
                             base_frame: self.frames_produced,
-                            rate_in: dec.sample_rate,
+                            rate_in,
                             work_ch,
                         }),
                         Err(e) => {
@@ -321,6 +349,7 @@ impl Pipeline {
                 at_frame,
                 offset_secs: offset,
                 duration_secs: dec.duration_secs,
+                speed: f64::from(rate_in) / f64::from(dec.sample_rate.max(1)),
             });
             self.current = Some(Current { index, dec, rs });
             return;

@@ -89,6 +89,9 @@ pub struct App {
     usb_pc: Option<String>,
     /// Morceau repris de la dernière session, pas encore relancé : position où reprendre.
     resume_at: Option<f64>,
+    /// Mode nightcore / daycore : activé ?, et vitesse choisie (0,70 à 1,40).
+    speed_enabled: bool,
+    speed: f32,
 }
 
 thread_local! {
@@ -198,6 +201,8 @@ impl App {
             usb_stream: None,
             usb_pc: None,
             resume_at: None,
+            speed_enabled: false,
+            speed: 1.0,
         }
     }
 
@@ -701,8 +706,10 @@ impl App {
             Repeat::One => 2,
         };
         let text = format!(
-            "shuffle={}\nrepeat={repeat}\n",
-            u8::from(self.queue.shuffle())
+            "shuffle={}\nrepeat={repeat}\nspeed_enabled={}\nspeed={}\n",
+            u8::from(self.queue.shuffle()),
+            u8::from(self.speed_enabled),
+            self.speed
         );
         onde_appdata::persist::save(self.paths.data_dir.join("player.txt"), text.into_bytes());
     }
@@ -716,6 +723,10 @@ impl App {
             match line.split_once('=') {
                 Some(("shuffle", v)) => shuffle = v == "1",
                 Some(("repeat", v)) => repeat = v.parse::<i32>().unwrap_or(0).clamp(0, 2),
+                Some(("speed_enabled", v)) => self.speed_enabled = v == "1",
+                Some(("speed", v)) => {
+                    self.speed = v.parse::<f32>().map_or(1.0, |x| x.clamp(0.7, 1.4))
+                }
                 _ => {}
             }
         }
@@ -730,7 +741,35 @@ impl App {
             ui.set_repeat(repeat);
             ui.set_build(option_env!("ONDE_BUILD").unwrap_or("dev").into());
         }
+        self.apply_speed();
         self.restore_session();
+    }
+
+    /// Envoie la vitesse au lecteur (1.0 si le mode est coupé) et met l'interface à jour.
+    fn apply_speed(&mut self) {
+        let speed = if self.speed_enabled { self.speed } else { 1.0 };
+        if let Some(p) = self.playback.as_mut() {
+            p.set_speed(speed);
+        }
+        if let Some(ui) = self.ui() {
+            ui.set_speed_enabled(self.speed_enabled);
+            ui.set_speed(self.speed);
+        }
+        // L'écran verrouillé doit connaître la vitesse pour faire avancer sa barre.
+        let pos = self.playback.as_ref().map_or(0.0, |p| p.position());
+        self.publish_now_playing(self.resume_at.unwrap_or(pos));
+    }
+
+    pub fn speed_toggle(&mut self) {
+        self.speed_enabled = !self.speed_enabled;
+        self.apply_speed();
+        self.save_player_prefs();
+    }
+
+    pub fn speed_set(&mut self, speed: f32) {
+        self.speed = ((speed * 100.0).round() / 100.0).clamp(0.7, 1.4);
+        self.apply_speed();
+        self.save_player_prefs();
     }
 
     pub fn toggle_shuffle(&mut self) {
@@ -1167,12 +1206,24 @@ impl App {
         let Some(p) = self.playback.as_ref() else {
             return;
         };
+        // Pochette pour l'écran verrouillé : l'image reçue du PC (600 px), sinon la miniature.
+        let artwork = self.now.and_then(|id| self.lib.track(id)).and_then(|t| {
+            match onde_library::covers::cover_source(&self.lib, t.album)? {
+                onde_library::covers::CoverSource::File(p) => Some(p),
+                src => Some(onde_library::covers::thumb_path(
+                    &self.paths.covers(),
+                    onde_library::covers::cache_key(&src),
+                    256,
+                )),
+            }
+        });
         let info = self.now.and_then(|id| self.lib.track(id)).map(|t| {
             let album = self
                 .lib
                 .album(t.album)
                 .map_or("", |a| self.lib.str(a.title));
             NowPlaying {
+                artwork: artwork.as_deref(),
                 title: self.lib.str(t.title),
                 artist: self.lib.str(t.artist),
                 album,

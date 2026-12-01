@@ -18,6 +18,9 @@ pub struct Settings {
     /// Lecture aléatoire, et répétition (0 : non, 1 : tout, 2 : un morceau).
     pub shuffle: bool,
     pub repeat: u8,
+    /// Vitesse de lecture nightcore / daycore (hauteur comprise) : activée ?, et valeur.
+    pub speed_enabled: bool,
+    pub speed: f32,
 }
 
 impl Default for Settings {
@@ -29,6 +32,8 @@ impl Default for Settings {
             esound_imported: false,
             shuffle: false,
             repeat: 0,
+            speed_enabled: false,
+            speed: 1.0,
         }
     }
 }
@@ -54,6 +59,8 @@ impl Settings {
                 "eq_preset" => s.eq_preset = v.to_string(),
                 "esound_playlists_imported" => s.esound_imported = v == "1",
                 "shuffle" => s.shuffle = v == "1",
+                "speed_enabled" => s.speed_enabled = v == "1",
+                "speed" => s.speed = v.parse::<f32>().map_or(1.0, |x| x.clamp(0.7, 1.4)),
                 "repeat" => s.repeat = v.parse::<u8>().map_or(0, |r| r.min(2)),
                 "eq_gains" => {
                     let gains: Vec<f32> =
@@ -73,14 +80,16 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let gains: Vec<String> = self.eq.gains_db.iter().map(|g| format!("{g}")).collect();
         format!(
-            "volume={}\neq_enabled={}\neq_preset={}\neq_gains={}\nesound_playlists_imported={}\nshuffle={}\nrepeat={}\n",
+            "volume={}\neq_enabled={}\neq_preset={}\neq_gains={}\nesound_playlists_imported={}\nshuffle={}\nrepeat={}\nspeed_enabled={}\nspeed={}\n",
             self.volume,
             u8::from(self.eq.enabled),
             self.eq_preset,
             gains.join(","),
             u8::from(self.esound_imported),
             u8::from(self.shuffle),
-            self.repeat
+            self.repeat,
+            u8::from(self.speed_enabled),
+            self.speed
         )
     }
 }
@@ -103,6 +112,8 @@ mod tests {
             esound_imported: true,
             shuffle: true,
             repeat: 2,
+            speed_enabled: true,
+            speed: 1.25,
         };
         let dir = std::env::temp_dir().join(format!("onde-settings-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

@@ -232,6 +232,36 @@ pub fn ensure_thumbnails(source: &CoverSource, cache_dir: &Path) -> Result<bool,
     Ok(true)
 }
 
+/// Côté des pochettes « grand format » (écran verrouillé du téléphone).
+pub const LARGE: u32 = 600;
+
+/// Produit (si elle n'existe pas déjà) la pochette carrée de `size` px d'une source et
+/// renvoie son chemin dans le cache. Une source plus petite n'est pas agrandie au-delà de
+/// ce que fait le redimensionnement : la qualité reste celle de l'original.
+pub fn ensure_size(
+    source: &CoverSource,
+    cache_dir: &Path,
+    size: u32,
+) -> Result<PathBuf, LibraryError> {
+    let path = thumb_path(cache_dir, cache_key(source), size);
+    if path.exists() {
+        return Ok(path);
+    }
+    let bytes = match source {
+        CoverSource::File(p) => std::fs::read(p).map_err(LibraryError::Io)?,
+        CoverSource::Embedded(p) => crate::tags::read_embedded_cover(p)
+            .ok_or_else(|| LibraryError::Image("pochette intégrée introuvable".into()))?,
+    };
+    let img = decode_rgb(&bytes)?;
+    drop(bytes);
+    std::fs::create_dir_all(cache_dir).map_err(LibraryError::Io)?;
+    let jpeg = encode_jpeg(&square_thumbnail(&img, size)?, 88)?;
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, jpeg).map_err(LibraryError::Io)?;
+    std::fs::rename(&tmp, &path).map_err(LibraryError::Io)?;
+    Ok(path)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ThumbStats {
     pub albums_with_cover: usize,
