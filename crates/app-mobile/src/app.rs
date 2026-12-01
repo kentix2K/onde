@@ -501,12 +501,12 @@ impl App {
         let Some(&cur) = self.queue.current() else {
             return;
         };
-        let Some(path) = self.lib.path(cur) else {
+        let Some((path, secs)) = self.entry(cur) else {
             return;
         };
-        let next = self.queue.peek_next().and_then(|&n| self.lib.path(n));
+        let next = self.queue.peek_next().and_then(|&n| self.entry(n));
         if let Some(p) = self.playback.as_mut() {
-            p.load(&path, next.as_deref());
+            p.load((&path, secs), next.as_ref().map(|(p, s)| (p.as_path(), *s)));
         }
         self.now = Some(cur);
         self.playing = true;
@@ -518,10 +518,19 @@ impl App {
 
     /// Le morceau suivant confié au lecteur (après aléatoire / répétition / enchaînement).
     fn sync_next(&mut self) {
-        let next = self.queue.peek_next().and_then(|&n| self.lib.path(n));
+        let next = self.queue.peek_next().and_then(|&n| self.entry(n));
         if let Some(p) = self.playback.as_mut() {
-            p.set_next(next.as_deref());
+            p.set_next(next.as_ref().map(|(p, s)| (p.as_path(), *s)));
         }
+    }
+
+    /// Fichier d'un morceau et sa durée en secondes (0 si inconnue), pour le lecteur.
+    fn entry(&self, id: TrackId) -> Option<(std::path::PathBuf, f64)> {
+        let secs = self
+            .lib
+            .track(id)
+            .map_or(0.0, |t| f64::from(t.duration_ms) / 1000.0);
+        Some((self.lib.path(id)?, secs))
     }
 
     fn playback_event(&mut self, ev: PlaybackEvent) {
@@ -1255,7 +1264,12 @@ impl App {
         let (Some(ui), Some(p)) = (self.ui(), self.playback.as_ref()) else {
             return;
         };
-        let pos = self.resume_at.unwrap_or_else(|| p.position());
+        let mut pos = self.resume_at.unwrap_or_else(|| p.position());
+        // Jamais au-delà de la durée affichée (durées approximatives de certains fichiers).
+        let dur = f64::from(ui.get_duration());
+        if dur > 0.0 {
+            pos = pos.min(dur);
+        }
         ui.set_position(pos as f32);
         ui.set_position_text(fmt_duration((pos * 1000.0) as u32));
     }

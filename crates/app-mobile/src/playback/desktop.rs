@@ -1,10 +1,8 @@
 //! Lecture sur PC (tests de l'appli mobile) : le moteur d'onde.
 
-use std::path::Path;
-
 use onde_audio::{Command, Event, Player};
 
-use super::{EventSink, NowPlaying, PlaybackEvent, RemoteSink};
+use super::{Entry, EventSink, NowPlaying, PlaybackEvent, RemoteSink};
 
 pub struct Playback {
     player: Player,
@@ -31,9 +29,9 @@ impl Playback {
         Some(Playback { player })
     }
 
-    pub fn load(&mut self, current: &Path, next: Option<&Path>) {
-        let mut queue = vec![current.to_path_buf()];
-        queue.extend(next.map(Path::to_path_buf));
+    pub fn load(&mut self, current: Entry<'_>, next: Option<Entry<'_>>) {
+        let mut queue = vec![current.0.to_path_buf()];
+        queue.extend(next.map(|(p, _)| p.to_path_buf()));
         let _ = self.player.send(Command::Load {
             queue,
             start: 0,
@@ -41,9 +39,9 @@ impl Playback {
         });
     }
 
-    pub fn set_next(&mut self, next: Option<&Path>) {
+    pub fn set_next(&mut self, next: Option<Entry<'_>>) {
         let _ = self.player.send(Command::SetUpcoming(
-            next.map(Path::to_path_buf).into_iter().collect(),
+            next.map(|(p, _)| p.to_path_buf()).into_iter().collect(),
         ));
     }
 

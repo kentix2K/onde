@@ -21,7 +21,7 @@ use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification,
     AVAudioSessionRouteChangeNotification,
 };
-use objc2_core_media::CMTime;
+use objc2_core_media::{CMTime, kCMTimeInvalid};
 use objc2_foundation::{
     NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
     NSObjectProtocol, NSOperationQueue, NSString, NSURL,
@@ -38,12 +38,15 @@ use objc2_ui_kit::{
     UIImage,
 };
 
-use super::{EventSink, NowPlaying, PlaybackEvent, Remote, RemoteSink};
+use super::{Entry, EventSink, NowPlaying, PlaybackEvent, Remote, RemoteSink};
 
 pub struct Playback {
     player: Retained<AVQueuePlayer>,
     current: Option<Retained<AVPlayerItem>>,
     next: Option<Retained<AVPlayerItem>>,
+    /// Durées (secondes, d'après la bibliothèque) du morceau en cours et du suivant.
+    current_secs: f64,
+    next_secs: f64,
     session_active: bool,
     mtm: MainThreadMarker,
     /// Vitesse de lecture (1.0 = normale).
@@ -68,6 +71,24 @@ fn item_for(path: &Path, mtm: MainThreadMarker) -> Retained<AVPlayerItem> {
             item.setAudioTimePitchAlgorithm(algo);
         }
         item
+    }
+}
+
+/// Fin de lecture imposée à un élément. À vitesse modifiée, le lecteur système ne s'arrête
+/// plus quand le son est fini : il continue jusqu'à la durée annoncée par l'en-tête du
+/// fichier, parfois bien trop longue (fichiers téléchargés par morceaux), d'où un compteur
+/// qui dépasse la fin et un enchaînement très en retard. On lui donne donc la vraie durée,
+/// celle mesurée par la bibliothèque. À vitesse normale on ne touche à rien.
+fn set_end(item: &AVPlayerItem, secs: f64, speed: f32) {
+    let forced = (speed - 1.0).abs() > 0.001 && secs > 0.5;
+    // SAFETY : temps valide (secondes finies) ou constante « pas de fin imposée » de
+    // CoreMedia ; appel sur le thread principal.
+    unsafe {
+        item.setForwardPlaybackEndTime(if forced {
+            CMTime::with_seconds(secs, 1000)
+        } else {
+            kCMTimeInvalid
+        });
     }
 }
 
@@ -191,6 +212,8 @@ impl Playback {
             player,
             current: None,
             next: None,
+            current_secs: 0.0,
+            next_secs: 0.0,
             session_active: false,
             mtm,
             speed: 1.0,
@@ -217,10 +240,17 @@ impl Playback {
         }
     }
 
-    pub fn load(&mut self, current: &Path, next: Option<&Path>) {
+    pub fn load(&mut self, current: Entry<'_>, next: Option<Entry<'_>>) {
         self.activate_session();
-        let cur = item_for(current, self.mtm);
-        let nxt = next.map(|p| item_for(p, self.mtm));
+        let cur = item_for(current.0, self.mtm);
+        set_end(&cur, current.1, self.speed);
+        let nxt = next.map(|(p, secs)| {
+            let item = item_for(p, self.mtm);
+            set_end(&item, secs, self.speed);
+            item
+        });
+        self.current_secs = current.1;
+        self.next_secs = next.map_or(0.0, |(_, s)| s);
         // SAFETY : manipulation de la file du lecteur sur le thread principal.
         unsafe {
             self.player.removeAllItems();
@@ -234,7 +264,7 @@ impl Playback {
         self.next = nxt;
     }
 
-    pub fn set_next(&mut self, next: Option<&Path>) {
+    pub fn set_next(&mut self, next: Option<Entry<'_>>) {
         // SAFETY : manipulation de la file du lecteur sur le thread principal.
         unsafe {
             // Le lecteur système a pu passer au morceau suivant sans que l'appli l'ait encore
@@ -253,8 +283,10 @@ impl Playback {
             if let Some(old) = self.next.take() {
                 self.player.removeItem(&old);
             }
-            if let Some(p) = next {
+            if let Some((p, secs)) = next {
                 let item = item_for(p, self.mtm);
+                set_end(&item, secs, self.speed);
+                self.next_secs = secs;
                 self.player
                     .insertItem_afterItem(&item, self.current.as_deref());
                 self.next = Some(item);
@@ -269,6 +301,7 @@ impl Playback {
             return None; // ancien élément (file remplacée entre-temps)
         }
         self.current = self.next.take();
+        self.current_secs = self.next_secs;
         Some(match (&self.current, failed) {
             (Some(_), false) => PlaybackEvent::Advanced,
             (Some(_), true) => PlaybackEvent::Failed("lecture impossible".into()),
@@ -286,6 +319,12 @@ impl Playback {
     /// prend `play()` ; si un morceau joue déjà, on la change tout de suite.
     pub fn set_speed(&mut self, speed: f32) {
         self.speed = speed.clamp(0.5, 2.0);
+        if let Some(item) = &self.current {
+            set_end(item, self.current_secs, self.speed);
+        }
+        if let Some(item) = &self.next {
+            set_end(item, self.next_secs, self.speed);
+        }
         // SAFETY : thread principal.
         unsafe {
             self.player.setDefaultRate(self.speed);

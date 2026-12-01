@@ -69,6 +69,9 @@ pub struct NowPlaying<'a> {
     pub artwork: Option<&'a Path>,
 }
 
+/// Un morceau confié au lecteur : son fichier et sa durée en secondes (0 si inconnue).
+pub type Entry<'a> = (&'a Path, f64);
+
 /// Fonctions de rappel : de simples pointeurs de fonction (utilisables depuis n'importe quel
 /// thread), qui repassent l'événement au thread UI.
 pub type EventSink = fn(PlaybackEvent);
