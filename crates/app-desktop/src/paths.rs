@@ -23,6 +23,10 @@ impl AppPaths {
     pub fn covers(&self) -> PathBuf {
         self.data_dir.join("covers")
     }
+    /// Paroles synchronisées : `<clé du chemin>.lrc` (remplies par `tools/fetch-lyrics.py`).
+    pub fn lyrics(&self) -> PathBuf {
+        self.data_dir.join("lyrics")
+    }
     pub fn settings(&self) -> PathBuf {
         self.data_dir.join("settings.txt")
     }

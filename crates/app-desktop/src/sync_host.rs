@@ -44,6 +44,11 @@ impl PcProvider {
     }
 }
 
+/// Dossier des paroles : `lyrics`, à côté de celui des pochettes (dans les données d'onde).
+fn lyrics_dir(cover_dir: &std::path::Path) -> PathBuf {
+    cover_dir.with_file_name("lyrics")
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -60,7 +65,7 @@ impl Provider for PcProvider {
         }
         let source = lock(&self.source).clone();
         let snap = Arc::new(match source {
-            Some((lib, cover_dir)) => manifest::build(&lib, &cover_dir),
+            Some((lib, cover_dir)) => manifest::build(&lib, &cover_dir, &lyrics_dir(&cover_dir)),
             None => Snapshot::default(),
         });
         *lock(&self.snapshot) = Some(snap.clone());
@@ -266,8 +271,9 @@ impl SyncHost {
             .name("onde-sync-manifest".into())
             .spawn(move || {
                 crate::platform::lower_current_thread_priority();
-                let snap = manifest::build(&lib, &cover_dir);
-                let changed = old.manifest_text != snap.manifest_text;
+                let snap = manifest::build(&lib, &cover_dir, &lyrics_dir(&cover_dir));
+                let changed =
+                    old.manifest_text != snap.manifest_text || old.lyrics_text != snap.lyrics_text;
                 {
                     // Oubliée entre-temps (téléphone débranché) : on ne la recrée pas.
                     let mut slot = lock(&provider.snapshot);

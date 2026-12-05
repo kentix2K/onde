@@ -89,6 +89,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_toggle_now_favorite(|| with_app(|a| a.toggle_now_favorite()));
     ui.on_play_all(|| with_app(|a| a.play_all()));
     ui.on_player_opened(|open| with_app(|a| a.player_opened(open)));
+    ui.on_lyrics_opened(|open| with_app(|a| a.lyrics_opened(open)));
     ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
     ui.on_speed_toggle(|| with_app(|a| a.speed_toggle()));
     ui.on_speed_set(|v| with_app(|a| a.speed_set(v)));

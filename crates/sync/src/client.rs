@@ -281,6 +281,58 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// Sous-dossier des paroles reçues du PC.
+pub const LYRICS_DIR: &str = "lyrics";
+
+/// Met le dossier des paroles au niveau de la liste du PC (`clé taille` par ligne) : reçoit
+/// celles qui manquent ou dont la taille a changé, supprime celles que le PC n'a plus.
+fn sync_lyrics(c: &mut Conn, dir: &Path, list: &str) -> Result<(), SyncError> {
+    let wanted: HashMap<&str, u64> = list
+        .lines()
+        .filter_map(|l| {
+            let (key, size) = l.split_once(' ')?;
+            Some((key, size.parse().ok()?))
+        })
+        .filter(|(key, size)| is_key(key) && *size <= onde_core::lyrics::MAX_BYTES as u64)
+        .collect();
+    std::fs::create_dir_all(dir)?;
+    let mut present: HashMap<String, u64> = HashMap::new();
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let Some(name) = e.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let Some(key) = name.strip_suffix(".lrc").filter(|k| is_key(k)) else {
+            continue;
+        };
+        if wanted.contains_key(key) {
+            present.insert(key.to_string(), e.metadata().map_or(0, |m| m.len()));
+        } else {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    for (key, size) in &wanted {
+        if present.get(*key) == Some(size) {
+            continue;
+        }
+        match c.request("LYRIC", format!("{key}\n").as_bytes()) {
+            Ok(bytes) if bytes.len() <= onde_core::lyrics::MAX_BYTES => {
+                write_atomic(&dir.join(format!("{key}.lrc")), &bytes)?;
+            }
+            Ok(_) | Err(SyncError::Refused(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// Fichier de paroles d'un morceau synchronisé (`<dossier>/lyrics/<nom sans extension>.lrc`).
+pub fn lyrics_path(track: &Path) -> Option<PathBuf> {
+    let stem = track.file_stem()?;
+    let mut name = stem.to_os_string();
+    name.push(".lrc");
+    Some(track.parent()?.join(LYRICS_DIR).join(name))
+}
+
 /// Nom d'un fichier géré par la synchronisation (`<clé>.<ext>` ou `<clé>.<ext>.part`) ?
 fn is_managed(name: &str) -> Option<&str> {
     let key = name.split('.').next()?;
@@ -457,6 +509,14 @@ pub fn sync_conn(
         {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+
+    // Paroles synchronisées (`lyrics/<clé>.lrc`). Un PC plus ancien ne connaît pas la
+    // commande : on ne touche alors à rien.
+    match c.request("LYRICS", b"") {
+        Ok(list) => sync_lyrics(c, &dir.join(LYRICS_DIR), &String::from_utf8_lossy(&list))?,
+        Err(SyncError::Refused(_)) => {}
+        Err(e) => return Err(e),
     }
 
     let pc = c.userdata(changes)?;

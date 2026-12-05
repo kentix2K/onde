@@ -77,5 +77,5 @@ de l'exe sous un autre nom. Les fenêtres s'ouvrent devant lui : faire vite et l
 ## État d'avancement (2026-11-22)
 
 - Phases 0 à 4 (PROMPT.md) **terminées** : moteur audio, bibliothèque, interface PC, playlists / favoris / écoutes / multi-sélection / M3U8.
-- Ajouts demandés par l'utilisateur : logo et thème rose, égaliseur 10 bandes, import eSound (noms, pochettes, playlists, doublons masqués), **appli iPhone** (Slint + Skia, AVQueuePlayer, CI GitHub Actions, Sideloadly), **synchro PC ↔ iPhone par câble USB** (mode utilisé) et par Wi-Fi.
+- Ajouts demandés par l'utilisateur : logo et thème rose, égaliseur 10 bandes, import eSound (noms, pochettes, playlists, doublons masqués), **appli iPhone** (Slint + Skia, AVQueuePlayer, CI GitHub Actions, Sideloadly), **synchro PC ↔ iPhone par câble USB** (mode utilisé) et par Wi-Fi, **paroles synchronisées** (fichiers `.lrc` récupérés sur LRCLIB par l'outil de dev `tools/fetch-lyrics.py` ; l'appli reste hors ligne — RESUME.md §9 ter).
 - **En attente** : retours de l'utilisateur sur le vrai iPhone (rien n'y est encore confirmé). Ensuite : phase 5 (touches média, restauration d'état, raccourcis, surveillance des dossiers, ReplayGain, optimisation : binaire 15,6 Mo pour une cible de 10), phase 6 (distribution), Linux.

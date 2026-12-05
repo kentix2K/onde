@@ -71,6 +71,7 @@ export global Views {
     out property <int> recent: 7;
     out property <int> equalizer: 8;
     out property <int> sync: 9;
+    out property <int> lyrics: 10;
 }
 
 component NavItem inherits Rectangle {
@@ -415,6 +416,9 @@ export component AppWindow inherits Window {
     // Vitesse nightcore / daycore (0,70 à 1,40 ; la hauteur suit la vitesse).
     in property <bool> speed-enabled;
     in property <float> speed: 1.0;
+    // Paroles : 0 rien, 1 affichées, 2 ce morceau n'en a pas. 7 lignes, celle en cours au milieu.
+    in property <int> lyrics-state;
+    in property <[string]> lyrics-lines;
     pure function speed-label(v: float) -> string {
         return "×" + round(v * 100) / 100 + (v > 1.005 ? "  ·  nightcore" : (v < 0.995 ? "  ·  daycore" : "  ·  normale"));
     }
@@ -571,6 +575,7 @@ export component AppWindow inherits Window {
                         NavItem { text: "Récemment ajoutés"; active: root.view == Views.recent; clicked => { root.navigate(Views.recent); } }
                         NavItem { text: "Favoris"; active: root.view == Views.favorites; clicked => { root.navigate(Views.favorites); } }
                         NavItem { text: "File d'attente"; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
+                        NavItem { text: "Paroles"; active: root.view == Views.lyrics; clicked => { root.navigate(Views.lyrics); } }
                         NavItem { text: "Égaliseur"; active: root.view == Views.equalizer; clicked => { root.navigate(Views.equalizer); } }
                         NavItem { text: "iPhone"; active: root.view == Views.sync; clicked => { root.navigate(Views.sync); } }
                         HorizontalLayout {
@@ -934,6 +939,35 @@ export component AppWindow inherits Window {
                     }
 
                     // -- Synchronisation avec le téléphone
+                    // -- Paroles synchronisées : la ligne chantée au milieu, en grand
+                    if root.view == Views.lyrics: Rectangle {
+                        vertical-stretch: 1;
+                        clip: true;
+                        if root.lyrics-state == 1: VerticalLayout {
+                            alignment: center;
+                            spacing: 16px;
+                            padding: 24px;
+                            for line[i] in root.lyrics-lines: Text {
+                                text: i == 3 && line == "" ? "· · ·" : line;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                                font-size: i == 3 ? 30px : 19px;
+                                font-weight: i == 3 ? 800 : 500;
+                                color: i == 3 ? Theme.text : (abs(i - 3) == 1 ? Theme.text-dim : Theme.text-faint);
+                            }
+                        }
+                        if root.lyrics-state != 1: Text {
+                            width: parent.width;
+                            height: parent.height;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            color: Theme.text-faint;
+                            font-size: 16px;
+                            text: root.lyrics-state == 2 ? "Pas de paroles synchronisées pour ce morceau." : (root.now-artist == "" ? "Lance un morceau pour voir ses paroles." : "");
+                        }
+                    }
+
                     if root.view == Views.sync: VerticalLayout {
                         vertical-stretch: 1;
                         spacing: 14px;

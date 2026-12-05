@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use onde_appdata::lyrics::{self, LyricsPane};
 use onde_appdata::pathindex::PathIndex;
 use onde_appdata::userdata::{self, UserData};
 use onde_core::{PlayQueue, Repeat};
@@ -70,6 +71,12 @@ pub struct App {
     position_timer: slint::Timer,
     foreground: bool,
     player_open: bool,
+    /// L'utilisateur a demandé les paroles dans le lecteur plein écran.
+    lyrics_open: bool,
+    /// Paroles du morceau en cours (chargées seulement quand elles sont à l'écran).
+    lyrics: RefCell<LyricsPane>,
+    /// Timer à un coup : sonne au début de la ligne suivante.
+    lyrics_timer: slint::Timer,
     scanning: bool,
     sync_state: SyncState,
     pending: PhoneChanges,
@@ -190,6 +197,9 @@ impl App {
             position_timer: slint::Timer::default(),
             foreground: true,
             player_open: false,
+            lyrics_open: false,
+            lyrics: RefCell::new(LyricsPane::default()),
+            lyrics_timer: slint::Timer::default(),
             scanning: false,
             sync_state,
             pending,
@@ -576,6 +586,10 @@ impl App {
             }
             PlaybackEvent::Foreground(fg) => {
                 self.foreground = fg;
+                if !fg {
+                    // En arrière-plan : plus de paroles en mémoire, plus de timer.
+                    self.refresh_lyrics();
+                }
                 if fg {
                     self.resync_playing();
                     self.refresh_now_playing();
@@ -1286,6 +1300,7 @@ impl App {
                 ui.set_has_now(false);
             }
         }
+        self.refresh_lyrics();
         self.refresh_play_state();
     }
 
@@ -1368,6 +1383,84 @@ impl App {
         }
         ui.set_position(pos as f32);
         ui.set_position_text(fmt_duration((pos * 1000.0) as u32));
+        self.show_lyrics_line(pos);
+    }
+
+    // ------------------------------------------------------------------ paroles
+
+    pub fn lyrics_opened(&mut self, open: bool) {
+        self.lyrics_open = open;
+        self.refresh_lyrics();
+        self.tick_position();
+    }
+
+    /// Paroles à suivre : seulement app au premier plan, lecteur plein écran ouvert sur les
+    /// paroles. Sinon rien n'est chargé ni gardé, et aucun timer ne tourne (batterie).
+    fn refresh_lyrics(&mut self) {
+        let track = if self.foreground && self.player_open && self.lyrics_open {
+            self.now.and_then(|id| self.lib.path(id))
+        } else {
+            None
+        };
+        if !self.lyrics.borrow_mut().set_track(track.clone()) {
+            return;
+        }
+        self.lyrics_timer.stop();
+        if let Some(ui) = self.ui() {
+            ui.set_lyrics_state(0);
+        }
+        let Some(track) = track else { return };
+        let Some(file) = onde_sync::client::lyrics_path(&track) else {
+            self.lyrics_loaded(&track, None);
+            return;
+        };
+        // Lecture du fichier hors du thread UI ; le résultat revient par `post`.
+        let _ = std::thread::Builder::new()
+            .name("onde-lyrics".into())
+            .spawn(move || {
+                let loaded = lyrics::load(&file);
+                post(move |a| a.lyrics_loaded(&track, loaded));
+            });
+    }
+
+    fn lyrics_loaded(&mut self, track: &std::path::Path, loaded: Option<onde_core::Lyrics>) {
+        if !self.lyrics.borrow_mut().loaded(track, loaded) {
+            return;
+        }
+        if let Some(ui) = self.ui() {
+            ui.set_lyrics_state(match self.lyrics.borrow().state() {
+                lyrics::State::Ready => 1,
+                lyrics::State::Missing => 2,
+                lyrics::State::Idle => 0,
+            });
+        }
+        self.tick_position();
+    }
+
+    /// Affiche la ligne en cours si elle a changé, puis arme le timer pour la suivante
+    /// (en lecture seulement). Appelé à chaque rafraîchissement de la position et par le
+    /// timer lui-même.
+    fn show_lyrics_line(&self, pos: f64) {
+        let Some(ui) = self.ui() else { return };
+        let mut pane = self.lyrics.borrow_mut();
+        if pane.state() != lyrics::State::Ready {
+            return;
+        }
+        let pos_ms = (pos.max(0.0) * 1000.0) as u32;
+        if let Some(lines) = pane.update(pos_ms) {
+            let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
+            ui.set_lyrics_lines(ModelRc::new(VecModel::from(lines)));
+        }
+        let speed = if self.speed_enabled { self.speed } else { 1.0 };
+        match pane.next_delay(pos_ms, speed) {
+            Some(delay) if self.playing && self.resume_at.is_none() => {
+                self.lyrics_timer
+                    .start(slint::TimerMode::SingleShot, delay, || {
+                        with_app(|a| a.tick_position())
+                    });
+            }
+            _ => self.lyrics_timer.stop(),
+        }
     }
 
     pub fn player_opened(&mut self, open: bool) {

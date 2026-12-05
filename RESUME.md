@@ -147,11 +147,12 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
 | `favorites.m3u8` | favoris dans l'ordre d'ajout |
 | `plays.tsv` | `nombre \t dernière écoute (s Unix) \t chemin` |
 | `sync-devices.tsv` | téléphones associés en Wi-Fi : `nom \t jeton` |
+| `lyrics/<clé>.lrc` | paroles synchronisées (format LRC), clé = FNV-1a du chemin du morceau (comme la synchro) ; `lyrics/_etat.tsv` = ce que `tools/fetch-lyrics.py` a déjà demandé |
 
 ### iPhone (`Library/Application Support/onde`)
 Même chose (`library.bin`, `covers/`, `playlists/`, `favorites.m3u8`) + `music/` (fichiers reçus,
-`<clé>.<ext>`, `covers/<clé>.jpg`, `manifest.tsv` = dernière liste reçue, qui donne titres et artistes
-au scan), `sync.txt` (adresse, jeton, nom du PC, dernière synchro), `sync-pending.txt` (favoris et
+`<clé>.<ext>`, `covers/<clé>.jpg`, `lyrics/<clé>.lrc`, `manifest.tsv` = dernière liste reçue, qui donne
+titres et artistes au scan), `sync.txt` (adresse, jeton, nom du PC, dernière synchro), `sync-pending.txt` (favoris et
 écoutes à envoyer au PC).
 
 ---
@@ -179,7 +180,9 @@ au scan), `sync.txt` (adresse, jeton, nom du PC, dernière synchro), `sync-pendi
 **Protocole** (`wire.rs`) : en-tête texte `VERBE longueur\n` puis la charge utile ; réponses `OK n` /
 `ERR n`. Tout est borné (en-tête 256 o, charge 64 Mo). Verbes : `HELLO` (version, jeton → nom du PC,
 autorisé ?), `PAIR` (code → jeton), `MANIFEST`, `FILE clé offset` (flux avec reprise), `COVER clé`,
-`USERDATA` (changements du téléphone → état du PC), `BYE`. **Le téléphone pose toujours les questions,
+`USERDATA` (changements du téléphone → état du PC), `LYRICS` (liste `clé taille` des paroles du PC),
+`LYRIC clé` (un fichier `.lrc`), `BYE`. Un PC plus ancien répond `ERR` à `LYRICS` : le téléphone ne touche
+alors pas à ses paroles. **Le téléphone pose toujours les questions,
 le PC répond**, quel que soit celui qui a ouvert la connexion.
 
 **Liste des morceaux** (`manifest.rs`) : TSV `onde-manifest 1`, une ligne par morceau (clé, extension,
@@ -236,6 +239,7 @@ compte GitHub `kentix2K`), Python (scripts annexes). Dans Git Bash : `export PAT
 | Test du service USB d'Apple | `cargo run --release -p onde-sync --example usb_probe` |
 | Dump de l'import eSound | `cargo run --release -p onde-import --example esound_dump -- "<dossier eSound Music>"` |
 | Bibliothèque de test (10k morceaux, 2,6 Go) | `cargo run --release -p gen-test-library -- sources` puis `-- build` → `test-library/` (+ `test-sources/`) |
+| Paroles synchronisées (outil de dev, **seul à aller sur Internet**) | `onde-cli lib export --db %APPDATA%\onde\library.bin > target\lyrics-work\tracks.tsv` puis `python tools/fetch-lyrics.py target\lyrics-work\tracks.tsv` (LRCLIB ; ne redemande que les nouveaux morceaux, `--retry` pour les absents) |
 | Fixtures audio / SQLite / logo | `tools/make-audio-fixtures.sh`, `python tools/make-sqlite-fixture.py`, `cargo run -p make-icon` |
 
 **Piloter les interfaces sans l'utilisateur** (`tools/ui-test/`) : `shot.ps1` (capture **de la fenêtre
@@ -347,6 +351,23 @@ Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'
 - **CarPlay** : une vraie appli CarPlay (icône sur l'écran de la voiture, parcours de la bibliothèque) exige le droit `com.apple.developer.carplay-audio`, accordé par Apple sur demande à un compte développeur payant ; impossible avec Sideloadly et un Apple ID gratuit. Sans lui, onde apparaît quand même dans l'écran « À l'écoute » de CarPlay (titre, pochette, lecture / pause / suivant / précédent, commandes au volant) grâce à `MPNowPlayingInfoCenter` et `MPRemoteCommandCenter`. Non testé en voiture.
 - **Pochette sur l'écran verrouillé** : `MPMediaItemArtwork` (`initWithImage:` par `msg_send!`, la liaison objc2 n'expose que la variante macOS). Le PC envoie des pochettes de **600 px** (`covers::ensure_size`, clé = `cache_key ^ 0x600`).
 - Pièges : `git checkout` remet les sources en CRLF (autocrlf) → les scripts d'édition doivent lire en mode texte ; `.gitattributes` force LF pour les `.sh` (un CRLF casse `build-ipa.sh` sur la CI) ; un heredoc bash transforme `\n` en saut de ligne → passer par un fichier de script.
+
+## 9 ter. Paroles synchronisées (5 décembre 2026)
+- **Source** : LRCLIB (base libre de paroles calées à la main), interrogée par `tools/fetch-lyrics.py`,
+  un outil de développement en Python (bibliothèque standard seulement). **L'appli ne va jamais sur
+  Internet** : elle lit les `.lrc` rangés dans `lyrics/`. Envoyé à LRCLIB : titre, artiste, durée.
+  Seules les paroles **déjà calées** sont gardées, et seulement si la durée colle à ±2 s (c'est ce qui
+  garantit que les temps correspondent à ce fichier). Requêtes une par une, ~80/min.
+- L'idée d'origine (faire caler les paroles par Haiku) est impossible : les modèles Claude ne
+  reçoivent pas d'audio. Pistes non retenues pour les morceaux absents de LRCLIB : Whisper / WhisperX
+  en local (long, moins précis).
+- **Code** : `onde-core::lyrics` (lecture LRC, recherche dichotomique de la ligne), `onde-appdata::lyrics`
+  (`LyricsPane` : quelle ligne montrer, délai avant la suivante). Les applis ne chargent le fichier
+  (hors thread UI) que si les paroles sont **à l'écran** ; un timer **à un coup** sonne au début de la
+  ligne suivante (rien en pause, rien fenêtre réduite, rien en arrière-plan sur iPhone).
+- **PC** : vue « Paroles » dans la barre latérale. **iPhone** : bouton « Paroles » en haut du lecteur
+  plein écran (remplace la pochette). 7 lignes calculées, celle en cours au milieu.
+- **Synchro** : les `.lrc` suivent la musique (`LYRICS` / `LYRIC`), miroir compris.
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

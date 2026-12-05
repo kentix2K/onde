@@ -12,7 +12,8 @@ onde-cli lib scan <dossiers...> [--db F] [--covers DOSSIER] [--threads N] [--whi
 onde-cli lib bench [--db F] [--runs N]
 onde-cli lib synth --count N [--db F]
 onde-cli lib verify --manifest FICHIER [--db F]
-onde-cli lib search \"requête\" [--db F]";
+onde-cli lib search \"requête\" [--db F]
+onde-cli lib export [--db F]";
 
 const DEFAULT_DB: &str = "target/onde-library.bin";
 
@@ -52,6 +53,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("verify") => cmd_verify(&opts, &db),
+        Some("export") => cmd_export(&db),
         Some("search") => {
             let lib = store::load(&db).map_err(|e| e.to_string())?;
             let q = rest.get(1).cloned().unwrap_or_default();
@@ -379,6 +381,33 @@ fn cmd_verify(opts: &[(String, String)], db: &Path) -> Result<(), String> {
     );
     for w in wrong.iter().take(10) {
         println!("  ✗ {w}");
+    }
+    Ok(())
+}
+
+/// Liste des morceaux en texte (`durée_ms  titre  artiste  album  chemin`, séparés par des
+/// tabulations), pour les outils de développement (`tools/fetch-lyrics.py`).
+fn cmd_export(db: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let lib = store::load(db).map_err(|e| e.to_string())?;
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let out = std::io::stdout();
+    let mut out = std::io::BufWriter::new(out.lock());
+    for id in 0..lib.track_count() as u32 {
+        let (Some(t), Some(path)) = (lib.track(id), lib.path(id)) else {
+            continue;
+        };
+        let album = lib.album(t.album).map_or("", |a| lib.str(a.title));
+        writeln!(
+            out,
+            "{}\t{}\t{}\t{}\t{}",
+            t.duration_ms,
+            clean(lib.str(t.title)),
+            clean(lib.str(t.artist)),
+            clean(album),
+            path.to_string_lossy()
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }

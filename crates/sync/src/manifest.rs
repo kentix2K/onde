@@ -127,11 +127,34 @@ pub struct Snapshot {
     pub covers: HashMap<String, PathBuf>,
     /// Clé → chemin (texte) côté PC, pour traduire favoris / playlists / écoutes.
     pub paths: HashMap<String, String>,
+    /// Paroles disponibles : une ligne `clé taille` par morceau qui en a.
+    pub lyrics_text: String,
+    /// Clé → fichier de paroles (`.lrc`) sur le PC.
+    pub lyrics: HashMap<String, PathBuf>,
 }
 
 /// Construit la liste à partir de l'index du PC. Fait des `stat` (pochettes) : à appeler hors
-/// du thread UI.
-pub fn build(lib: &Library, cover_dir: &std::path::Path) -> Snapshot {
+/// du thread UI. `lyrics_dir` : dossier des paroles (`<clé>.lrc`), lu une seule fois.
+pub fn build(lib: &Library, cover_dir: &std::path::Path, lyrics_dir: &std::path::Path) -> Snapshot {
+    // Paroles présentes sur le PC : clé → taille.
+    let mut lrc: HashMap<String, u64> = HashMap::new();
+    for e in std::fs::read_dir(lyrics_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if let Some(name) = e.file_name().to_str()
+            && let Some(key) = name.strip_suffix(".lrc")
+            && crate::is_key(key)
+            && let Ok(meta) = e.metadata()
+            && meta.is_file()
+            && meta.len() <= onde_core::lyrics::MAX_BYTES as u64
+        {
+            lrc.insert(key.to_string(), meta.len());
+        }
+    }
+    let mut lyrics_text = String::new();
+    let mut lyrics = HashMap::new();
     let mut entries = Vec::with_capacity(lib.track_count());
     let mut files = HashMap::with_capacity(lib.track_count());
     let mut paths = HashMap::with_capacity(lib.track_count());
@@ -185,6 +208,10 @@ pub fn build(lib: &Library, cover_dir: &std::path::Path) -> Snapshot {
             album: album.map_or("", |a| lib.str(a.title)).to_string(),
             album_artist: lib.str(t.album_artist).to_string(),
         });
+        if let Some(size) = lrc.get(&key) {
+            lyrics_text.push_str(&format!("{key} {size}\n"));
+            lyrics.insert(key.clone(), lyrics_dir.join(format!("{key}.lrc")));
+        }
         files.insert(key.clone(), path);
         paths.insert(key, text);
     }
@@ -193,6 +220,8 @@ pub fn build(lib: &Library, cover_dir: &std::path::Path) -> Snapshot {
         files,
         covers,
         paths,
+        lyrics_text,
+        lyrics,
     }
 }
 

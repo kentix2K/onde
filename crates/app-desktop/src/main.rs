@@ -143,6 +143,7 @@ fn wire_callbacks(ui: &AppWindow) {
                 7 => View::Recent,
                 8 => View::Equalizer,
                 9 => View::Sync,
+                10 => View::Lyrics,
                 _ => View::Tracks,
             })
         })

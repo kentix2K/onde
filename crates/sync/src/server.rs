@@ -312,6 +312,22 @@ fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Res
                     None => err(&mut w, "pochette introuvable")?,
                 }
             }
+            "LYRICS" => {
+                let snap = shared.provider.snapshot();
+                ok(&mut w, snap.lyrics_text.as_bytes())?;
+            }
+            "LYRIC" => {
+                let key = lines.next().unwrap_or("");
+                let snap = shared.provider.snapshot();
+                match is_key(key)
+                    .then(|| snap.lyrics.get(key))
+                    .flatten()
+                    .and_then(|p| std::fs::read(p).ok())
+                {
+                    Some(bytes) => ok(&mut w, &bytes)?,
+                    None => err(&mut w, "paroles introuvables")?,
+                }
+            }
             "USERDATA" => {
                 let changes = PhoneChanges::from_text(&text);
                 let name = device.clone().unwrap_or_default();

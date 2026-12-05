@@ -28,6 +28,7 @@ use crate::models::{
 use crate::paths::{AppPaths, merge_roots};
 use crate::settings::Settings;
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
+use onde_appdata::lyrics::{self, LyricsPane};
 use onde_appdata::pathindex::PathIndex;
 use onde_appdata::userdata::{self, UserData};
 
@@ -46,6 +47,7 @@ pub enum View {
     Recent,
     Equalizer,
     Sync,
+    Lyrics,
 }
 
 impl View {
@@ -61,6 +63,7 @@ impl View {
             View::Recent => 7,
             View::Equalizer => 8,
             View::Sync => 9,
+            View::Lyrics => 10,
         }
     }
 }
@@ -121,6 +124,10 @@ pub struct App {
     press_defer: Option<usize>,
     counting: Option<PendingPlay>,
     count_timer: slint::Timer,
+    /// Paroles du morceau en cours (chargées seulement quand la vue « Paroles » est affichée).
+    lyrics: RefCell<LyricsPane>,
+    /// Timer à un coup : sonne au début de la ligne suivante.
+    lyrics_timer: slint::Timer,
     pub sync: crate::sync_host::SyncHost,
     sync_devices: Rc<VecModel<SharedString>>,
     sync_info: String,
@@ -236,6 +243,8 @@ impl App {
             press_defer: None,
             counting: None,
             count_timer: slint::Timer::default(),
+            lyrics: RefCell::new(LyricsPane::default()),
+            lyrics_timer: slint::Timer::default(),
             sync,
             sync_devices,
             sync_info: String::new(),
@@ -573,6 +582,7 @@ impl App {
         }
         self.view = v;
         self.refresh_view();
+        self.refresh_lyrics();
     }
 
     fn track_view_ids(&self) -> Vec<TrackId> {
@@ -748,6 +758,7 @@ impl App {
                 )
             }
             View::Equalizer => ("Égaliseur".into(), "10 bandes, de 31 Hz à 16 kHz".into()),
+            View::Lyrics => ("Paroles".into(), SharedString::new()),
             View::Sync => {
                 self.sync_refresh_ui();
                 (
@@ -903,7 +914,7 @@ impl App {
     fn is_track_list(&self) -> bool {
         !matches!(
             self.view,
-            View::Albums | View::Artists | View::Queue | View::Equalizer
+            View::Albums | View::Artists | View::Queue | View::Equalizer | View::Lyrics
         )
     }
 
@@ -1256,6 +1267,7 @@ impl App {
                 ui.set_now_favorite(false);
             }
         }
+        self.refresh_lyrics();
         self.refresh_play_state();
     }
 
@@ -1292,6 +1304,82 @@ impl App {
         let st = p.status();
         ui.set_position(st.position_secs as f32);
         ui.set_position_text(fmt_duration((st.position_secs * 1000.0) as u32));
+        self.show_lyrics_line();
+    }
+
+    // ------------------------------------------------------------------ paroles
+
+    /// Paroles à suivre : seulement si la vue « Paroles » est à l'écran. Sinon rien n'est
+    /// chargé ni gardé en mémoire, et aucun timer ne tourne.
+    fn refresh_lyrics(&mut self) {
+        let track = if self.view == View::Lyrics && !self.minimized {
+            self.now.and_then(|id| self.lib.path(id))
+        } else {
+            None
+        };
+        if !self.lyrics.borrow_mut().set_track(track.clone()) {
+            return;
+        }
+        self.lyrics_timer.stop();
+        if let Some(ui) = self.ui() {
+            ui.set_lyrics_state(0);
+        }
+        let Some(track) = track else { return };
+        let key = onde_sync::key_for_path(&track.to_string_lossy());
+        let file = self.paths.lyrics().join(format!("{key}.lrc"));
+        // Lecture du fichier hors du thread UI ; le résultat revient par `post`.
+        let _ = std::thread::Builder::new()
+            .name("onde-lyrics".into())
+            .spawn(move || {
+                let loaded = lyrics::load(&file);
+                post(move |a| a.lyrics_loaded(&track, loaded));
+            });
+    }
+
+    fn lyrics_loaded(&mut self, track: &std::path::Path, loaded: Option<onde_core::Lyrics>) {
+        if !self.lyrics.borrow_mut().loaded(track, loaded) {
+            return;
+        }
+        if let Some(ui) = self.ui() {
+            ui.set_lyrics_state(match self.lyrics.borrow().state() {
+                lyrics::State::Ready => 1,
+                lyrics::State::Missing => 2,
+                lyrics::State::Idle => 0,
+            });
+        }
+        self.show_lyrics_line();
+    }
+
+    /// Affiche la ligne en cours si elle a changé, puis arme le timer pour la suivante
+    /// (en lecture seulement). Appelé à chaque rafraîchissement de la position (donc après
+    /// un saut ou une pause) et par le timer lui-même.
+    fn show_lyrics_line(&self) {
+        let (Some(ui), Some(p)) = (self.ui(), self.player.as_ref()) else {
+            return;
+        };
+        let mut pane = self.lyrics.borrow_mut();
+        if pane.state() != lyrics::State::Ready {
+            return;
+        }
+        let pos_ms = (p.status().position_secs.max(0.0) * 1000.0) as u32;
+        if let Some(lines) = pane.update(pos_ms) {
+            let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
+            ui.set_lyrics_lines(ModelRc::new(VecModel::from(lines)));
+        }
+        let speed = if self.settings.speed_enabled {
+            self.settings.speed
+        } else {
+            1.0
+        };
+        match pane.next_delay(pos_ms, speed) {
+            Some(delay) if self.playing => {
+                self.lyrics_timer
+                    .start(slint::TimerMode::SingleShot, delay, || {
+                        with_app(|a| a.show_lyrics_line())
+                    });
+            }
+            _ => self.lyrics_timer.stop(),
+        }
     }
 
     pub fn cover_loaded(&mut self, l: Loaded) {
@@ -1322,6 +1410,7 @@ impl App {
         } else {
             self.refresh_now_playing();
         }
+        self.refresh_lyrics();
         self.update_position_timer();
     }
 

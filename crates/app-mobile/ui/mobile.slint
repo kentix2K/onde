@@ -206,6 +206,10 @@ export component MobileWindow inherits Window {
     // Mode nightcore / daycore (vitesse 0,70 à 1,40 ; la hauteur suit).
     in property <bool> speed-enabled;
     in property <float> speed: 1.0;
+    // Paroles : 0 rien, 1 affichées, 2 ce morceau n'en a pas. 7 lignes, celle en cours au milieu.
+    in-out property <bool> lyrics-open;
+    in property <int> lyrics-state;
+    in property <[string]> lyrics-lines;
     pure function speed-label(v: float) -> string {
         return "×" + round(v * 100) / 100 + (v > 1.005 ? " · nightcore" : (v < 0.995 ? " · daycore" : " · normale"));
     }
@@ -233,6 +237,7 @@ export component MobileWindow inherits Window {
     callback toggle-now-favorite();
     callback play-all();
     callback player-opened(bool);
+    callback lyrics-opened(bool);
     callback layout-changed();
     callback speed-toggle();
     callback speed-set(float);
@@ -243,6 +248,7 @@ export component MobileWindow inherits Window {
 
     changed content-width => { root.layout-changed(); }
     changed player-open => { root.player-opened(root.player-open); }
+    changed lyrics-open => { root.lyrics-opened(root.lyrics-open); }
 
     init => {
         Palette.color-scheme = ColorScheme.dark;
@@ -595,14 +601,53 @@ export component MobileWindow inherits Window {
                 height: 48px;
                 IconButton { icon: Icons.down; icon-size: 30px; clicked => { root.player-open = false; } }
                 Rectangle { horizontal-stretch: 1; }
+                // Bascule pochette / paroles.
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: lyrics-label.preferred-width + 28px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: root.lyrics-open ? Theme.accent : Theme.raised;
+                    lyrics-label := Text { text: "Paroles"; color: root.lyrics-open ? #000000 : Theme.text; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { clicked => { root.lyrics-open = !root.lyrics-open; } }
+                }
             }
             Rectangle {
                 height: self.width;
                 border-radius: 12px;
                 background: Theme.raised;
                 clip: true;
-                if root.now-has-cover-large: Image { width: parent.width; height: parent.height; source: root.now-cover-large; image-fit: cover; }
-                if !root.now-has-cover-large: Path { width: 96px; height: 96px; viewbox-width: 24; viewbox-height: 24; commands: Icons.songs; fill: Theme.text-faint; }
+                if root.lyrics-open: Rectangle {
+                    background: Theme.raised;
+                    if root.lyrics-state == 1: VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        padding: 14px;
+                        for line[i] in root.lyrics-lines: Text {
+                            visible: i >= 1 && i <= 5;
+                            height: self.visible ? self.preferred-height : 0px;
+                            text: i == 3 && line == "" ? "· · ·" : line;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                            font-size: i == 3 ? 22px : 15px;
+                            font-weight: i == 3 ? 800 : 500;
+                            color: i == 3 ? Theme.text : (abs(i - 3) == 1 ? Theme.text-dim : Theme.text-faint);
+                        }
+                    }
+                    if root.lyrics-state == 2: Text {
+                        width: parent.width - 32px;
+                        x: 16px;
+                        height: parent.height;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        color: Theme.text-faint;
+                        font-size: 15px;
+                        text: "Pas de paroles synchronisées pour ce morceau.";
+                    }
+                }
+                if !root.lyrics-open && root.now-has-cover-large: Image { width: parent.width; height: parent.height; source: root.now-cover-large; image-fit: cover; }
+                if !root.lyrics-open && !root.now-has-cover-large: Path { width: 96px; height: 96px; viewbox-width: 24; viewbox-height: 24; commands: Icons.songs; fill: Theme.text-faint; }
             }
             HorizontalLayout {
                 spacing: 8px;
