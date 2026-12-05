@@ -15,11 +15,12 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_av_foundation::{
     AVAudioTimePitchAlgorithmVarispeed, AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification,
-    AVPlayerItemFailedToPlayToEndTimeNotification, AVQueuePlayer,
+    AVPlayerItemFailedToPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerStatus,
+    AVQueuePlayer,
 };
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification,
-    AVAudioSessionRouteChangeNotification,
+    AVAudioSessionMediaServicesWereResetNotification, AVAudioSessionRouteChangeNotification,
 };
 use objc2_core_media::{CMTime, kCMTimeInvalid};
 use objc2_foundation::{
@@ -47,13 +48,13 @@ pub struct Playback {
     /// Durées (secondes, d'après la bibliothèque) du morceau en cours et du suivant.
     current_secs: f64,
     next_secs: f64,
-    session_active: bool,
+    category_set: bool,
     mtm: MainThreadMarker,
     /// Vitesse de lecture (1.0 = normale).
     speed: f32,
-    /// Dernière pochette donnée à l'écran verrouillé (pour ne pas relire le fichier à chaque
-    /// mise à jour).
-    artwork: RefCell<Option<(PathBuf, Retained<MPMediaItemArtwork>)>>,
+    /// Pochettes prêtes pour l'écran verrouillé : celle du morceau en cours et celle du
+    /// suivant (préparée à l'avance), la plus récemment utilisée en dernier.
+    artwork: RefCell<Vec<(PathBuf, Retained<MPMediaItemArtwork>)>>,
     // Gardés en vie tant que l'appli tourne (sinon le système oublie les abonnements).
     _observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     _targets: Vec<Retained<AnyObject>>,
@@ -174,6 +175,10 @@ impl Playback {
         if let Some(n) = unsafe { AVAudioSessionRouteChangeNotification } {
             observers.push(observe(n, move |_| on_event(PlaybackEvent::Interrupted)));
         }
+        // Redémarrage du service audio du système (rare) : tous les lecteurs sont morts.
+        if let Some(n) = unsafe { AVAudioSessionMediaServicesWereResetNotification } {
+            observers.push(observe(n, move |_| on_event(PlaybackEvent::ServiceReset)));
+        }
 
         // Commandes externes (écran verrouillé, Centre de contrôle, casque, CarPlay).
         // SAFETY : objet partagé de MediaPlayer, thread principal.
@@ -214,29 +219,95 @@ impl Playback {
             next: None,
             current_secs: 0.0,
             next_secs: 0.0,
-            session_active: false,
+            category_set: false,
             mtm,
             speed: 1.0,
-            artwork: RefCell::new(None),
+            artwork: RefCell::new(Vec::new()),
             _observers: observers,
             _targets: targets,
         })
     }
 
     /// Session audio « lecture » : le son continue écran verrouillé et en arrière-plan.
-    /// Activée seulement à la première lecture (sinon, ouvrir onde couperait la musique
-    /// d'une autre app).
+    /// Demandée seulement au moment de lire (sinon, ouvrir onde couperait la musique d'une
+    /// autre app), mais **à chaque** lecture : pendant une longue pause, le système ou une
+    /// autre app (vidéo, appel...) a pu nous la retirer, et sans elle `play()` reste muet.
+    /// La redemander quand on l'a déjà ne coûte rien.
     fn activate_session(&mut self) {
-        if self.session_active {
-            return;
-        }
         // SAFETY : API standard d'AVAudioSession.
         unsafe {
             let session = AVAudioSession::sharedInstance();
-            if let Some(cat) = AVAudioSessionCategoryPlayback {
-                let _ = session.setCategory_error(cat);
+            if !self.category_set
+                && let Some(cat) = AVAudioSessionCategoryPlayback
+            {
+                self.category_set = session.setCategory_error(cat).is_ok();
             }
-            self.session_active = session.setActive_error(true).is_ok();
+            let _ = session.setActive_error(true);
+        }
+    }
+
+    /// Le lecteur peut-il reprendre là où il en était ? Faux s'il est en erreur, si son
+    /// élément l'est, ou s'il n'a plus l'élément attendu (file vidée par le système).
+    pub fn healthy(&self) -> bool {
+        // SAFETY : lectures simples sur le thread principal.
+        unsafe {
+            if self.player.status() == AVPlayerStatus::Failed {
+                return false;
+            }
+            match (self.player.currentItem(), &self.current) {
+                (Some(a), Some(b)) => {
+                    Retained::as_ptr(&a) == Retained::as_ptr(b)
+                        && a.status() != AVPlayerItemStatus::Failed
+                }
+                _ => false,
+            }
+        }
+    }
+
+    /// Repart d'un lecteur neuf (l'ancien est en erreur ou ne répond plus). L'appli recharge
+    /// ensuite le morceau avec `load`.
+    pub fn reset(&mut self) {
+        // SAFETY : thread principal ; l'ancien lecteur est vidé puis libéré.
+        unsafe {
+            self.player.pause();
+            self.player.removeAllItems();
+            self.player = AVQueuePlayer::new(self.mtm);
+            self.player.setDefaultRate(self.speed);
+        }
+        self.current = None;
+        self.next = None;
+        self.category_set = false;
+    }
+
+    /// Pochette prête pour l'écran verrouillé. Le fichier n'est lu et décodé qu'une fois
+    /// (deux pochettes gardées : morceau en cours et suivant).
+    fn artwork_for(&self, path: &Path) -> Option<Retained<MPMediaItemArtwork>> {
+        let mut cache = self.artwork.borrow_mut();
+        if let Some(i) = cache.iter().position(|(p, _)| p == path) {
+            let hit = cache.remove(i);
+            let art = hit.1.clone();
+            cache.push(hit);
+            return Some(art);
+        }
+        let ns = NSString::from_str(&path.to_string_lossy());
+        let img = UIImage::imageWithContentsOfFile(&ns)?;
+        // Décodage fait maintenant (et non au moment où l'écran verrouillé l'affiche).
+        let img = img.imageByPreparingForDisplay().unwrap_or(img);
+        // SAFETY : initialiseur standard de MPMediaItemArtwork avec une image valide.
+        let art: Retained<MPMediaItemArtwork> =
+            unsafe { msg_send![MPMediaItemArtwork::alloc(), initWithImage: &*img] };
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push((path.to_path_buf(), art.clone()));
+        Some(art)
+    }
+
+    /// Prépare à l'avance la pochette du morceau suivant : au changement de morceau, l'écran
+    /// verrouillé n'attend plus la lecture ni le décodage de l'image.
+    pub fn preload_artwork(&self, path: Option<&Path>) {
+        if let Some(p) = path {
+            let _ = self.artwork_for(p);
         }
     }
 
@@ -379,20 +450,8 @@ impl Playback {
                 0.0
             });
             // Pochette : iOS l'affiche en petit dans le lecteur de l'écran verrouillé, et en
-            // grand quand on la touche. L'image n'est relue que si le fichier change.
-            let mut cached = self.artwork.borrow_mut();
-            match i.artwork {
-                Some(p) if cached.as_ref().is_some_and(|(q, _)| q == p) => {}
-                Some(p) => {
-                    let ns = NSString::from_str(&p.to_string_lossy());
-                    *cached = UIImage::imageWithContentsOfFile(&ns).map(|img| {
-                        let art: Retained<MPMediaItemArtwork> =
-                            msg_send![MPMediaItemArtwork::alloc(), initWithImage: &*img];
-                        (p.to_path_buf(), art)
-                    });
-                }
-                None => *cached = None,
-            }
+            // grand quand on la touche.
+            let art = i.artwork.and_then(|p| self.artwork_for(p));
             let mut keys: Vec<&NSString> = vec![
                 MPMediaItemPropertyTitle,
                 MPMediaItemPropertyArtist,
@@ -403,7 +462,7 @@ impl Playback {
             ];
             let mut values: Vec<&AnyObject> =
                 vec![&title, &artist, &album, &duration, &elapsed, &rate];
-            if let Some((_, art)) = cached.as_ref() {
+            if let Some(art) = art.as_ref() {
                 keys.push(MPMediaItemPropertyArtwork);
                 values.push(art);
             }

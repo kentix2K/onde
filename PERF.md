@@ -249,3 +249,37 @@ Vraie bibliothèque de l'utilisateur (copie de `%APPDATA%\onde` : 3 553 morceaux
 
 - **Index chemin → morceau** : une première version gardait les 10 000 chemins en `String` (+2,7 Mo au repos, 15,8 Mo). Remplacée par des empreintes FNV-1a de 64 bits vérifiées à la lecture (`pathindex.rs`) : retour à 13 Mo.
 - Le CPU fenêtre réduite sur les fichiers AAC (0,52 %) est un peu plus élevé que sur les MP3 de test (0,31 % en phase 3) : décodage AAC + rééchantillonnage 44,1 → 48 kHz. À revoir dans la passe d'optimisation de la phase 5.
+
+## Contrôle complet (2026-12-05) — après synchro, vitesse, pochettes 600 px
+
+Bibliothèque de test (10 007 morceaux, `targetench-data`), `tools/bench-app.sh`, `measure-play.ps1`, `tools/bench-audio.sh`.
+
+**Régression trouvée et corrigée** : la liste de synchronisation iPhone (`Snapshot`) était construite à chaque démarrage, même sans téléphone. RAM au repos 21,1 Mo (1280×800) et 26,8 Mo (1920×1040, au-dessus de la cible de 25), plus un pic de CPU au lancement (préparation des pochettes 600 px). Elle n'est plus construite qu'à la demande d'un téléphone, et oubliée quand il est débranché (`sync_host.rs`).
+
+| Mesure | Avant correction | Après correction | Cible / plafond | Statut |
+|---|---|---|---|---|
+| Démarrage → première frame (médiane de 8), 1280×800 / 1920×1040 | — (mesure perturbée) / 146 ms | **94 ms / 96 ms** | ≤ 150 / 300 ms | ✅ |
+| RAM au repos, 1280×800 / 1920×1040 | 21,1 / 26,8 Mo | **12,9 / 16,8 Mo** | ≤ 25 / 40 Mo | ✅ |
+| CPU au repos | 0,000 % (après le pic) | 0,000 % | 0 % | ✅ |
+| Défilement, frames perdues à 400 Hz, 1280×800 / 1920×1040 | 8 / 72 | **2 / 3** sur 2 002 | 0 | ⚠️ quasi |
+| Défilement, frames perdues à 144 Hz | 0 | 0 | 0 | ✅ |
+| Défilement, travail par frame p50 / p99 (1920×1040) | 2,06 / 4,60 ms | 1,66 / 2,67 ms | — | |
+| RAM en lecture, fenêtre visible | 26,1 Mo | **15,8 Mo** | ≤ 35 / 50 Mo | ✅ |
+| RAM en lecture, fenêtre réduite | 9,9 Mo | **9,2 Mo** | ≤ 15 / 25 Mo | ✅ |
+| CPU en lecture, fenêtre réduite (30 s) | 0,26 % | 0,47 % | < 0,5 / 1 % | ✅ (variable d'un essai à l'autre) |
+| Binaire `onde.exe` | 14,94 Mo | 14,94 Mo | ≤ 10 / 20 Mo | ⚠️ au-dessus de la cible |
+
+Moteur audio seul (`onde-cli bench`, 60 s par format) :
+
+| Mesure | Résultat | Cible / plafond | Statut |
+|---|---|---|---|
+| CPU en lecture : AAC réel / FLAC long / FLAC album / MP3 / Opus | 0,36 / 0,44 / 0,29 / 0,50 / 0,31 % | < 0,5 / 1 % | ✅ |
+| CPU, égaliseur « Rock » (AAC) | 0,50 % | < 0,5 / 1 % | ✅ limite |
+| CPU en pause | 0,000 % | 0 % | ✅ |
+| RAM du moteur | 3,3–4,1 Mo | — | |
+| Seek p50 / max : FLAC, MP3, Opus | 1,4 / 3,8 ms, 1,7 / 4,6 ms, 2,1 / 3,7 ms | < 30 / 50 ms | ✅ |
+| Coupures audio (tous essais, dont 60 s sous charge de 16 threads) | 0 | 0 | ✅ |
+
+- Une série intermédiaire a montré 47 frames perdues à 400 Hz et une frame de 17 ms : l'utilisateur se servait du PC pendant la mesure. La série refaite au calme est celle du tableau.
+- **iPhone** : rien n'est mesurable depuis ce PC (pas de Mac, pas d'Instruments). Le coût de la pochette de l'écran verrouillé n'est donc pas chiffré : une lecture + un décodage JPEG 600 px par changement d'album, maintenant faits à l'avance pour le morceau suivant.
+

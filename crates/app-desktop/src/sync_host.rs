@@ -9,8 +9,11 @@
 //! - **Wi-Fi** : écoute réseau, active seulement si un téléphone est associé ou pendant un
 //!   appairage.
 //!
-//! La liste des morceaux (`Snapshot`) est reconstruite hors du thread UI ; à chaque
-//! changement, les connexions USB sont fermées, ce qui fait resynchroniser l'iPhone branché.
+//! La liste des morceaux (`Snapshot`) n'est construite qu'**à la demande du téléphone** (dans
+//! le thread qui le sert), puis gardée tant qu'il est branché : elle pèse plusieurs Mo et fait
+//! préparer les pochettes, ce qui n'a pas à peser sur l'appli quand aucun téléphone n'est là.
+//! Quand la bibliothèque change et qu'une liste existe, elle est reconstruite hors du thread
+//! UI et les connexions USB sont fermées, ce qui fait resynchroniser l'iPhone branché.
 
 use std::collections::HashMap;
 use std::net::{Shutdown, TcpStream};
@@ -27,8 +30,18 @@ use onde_sync::userdata::{PcState, PhoneChanges};
 
 pub struct PcProvider {
     name: String,
-    snapshot: Mutex<Arc<Snapshot>>,
+    /// Liste construite (vide tant qu'aucun téléphone ne l'a demandée).
+    snapshot: Mutex<Option<Arc<Snapshot>>>,
+    /// De quoi la construire : bibliothèque courante et dossier des pochettes.
+    source: Mutex<Option<(Arc<Library>, PathBuf)>>,
     devices_file: PathBuf,
+}
+
+impl PcProvider {
+    /// Oublie la liste (plus aucun téléphone branché) : la mémoire est rendue.
+    fn forget_snapshot(&self) {
+        *lock(&self.snapshot) = None;
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -40,8 +53,18 @@ impl Provider for PcProvider {
         self.name.clone()
     }
 
+    /// Appelé par le thread qui sert un téléphone : construit la liste si besoin.
     fn snapshot(&self) -> Arc<Snapshot> {
-        lock(&self.snapshot).clone()
+        if let Some(s) = lock(&self.snapshot).as_ref() {
+            return s.clone();
+        }
+        let source = lock(&self.source).clone();
+        let snap = Arc::new(match source {
+            Some((lib, cover_dir)) => manifest::build(&lib, &cover_dir),
+            None => Snapshot::default(),
+        });
+        *lock(&self.snapshot) = Some(snap.clone());
+        snap
     }
 
     fn exchange(&self, device: &str, changes: PhoneChanges) -> PcState {
@@ -112,7 +135,8 @@ impl SyncHost {
             .unwrap_or_else(|_| "PC".into());
         let provider = Arc::new(PcProvider {
             name,
-            snapshot: Mutex::new(Arc::new(Snapshot::default())),
+            snapshot: Mutex::new(None),
+            source: Mutex::new(None),
             devices_file: data_dir.join("sync-devices.tsv"),
         });
         let devices = load_devices(&provider.devices_file);
@@ -141,6 +165,7 @@ impl SyncHost {
     pub fn start_usb(&mut self) {
         let service = self.service.clone();
         let usb = self.usb.clone();
+        let provider = self.provider.clone();
         // Tests sans iPhone : `ONDE_USB_DIRECT=127.0.0.1:47381` joue le rôle d'un iPhone
         // branché en permanence (connexion TCP directe au lieu du tunnel d'Apple).
         if let Some(addr) = std::env::var("ONDE_USB_DIRECT")
@@ -185,6 +210,9 @@ impl SyncHost {
                             if let Some(s) = lock(&usb.streams).remove(&id) {
                                 let _ = s.shutdown(Shutdown::Both);
                             }
+                            if lock(&usb.attached).is_empty() {
+                                provider.forget_snapshot();
+                            }
                             post_usb_status("Câble USB : iPhone débranché.".into());
                         }
                     }
@@ -224,8 +252,14 @@ impl SyncHost {
         }
     }
 
-    /// Reconstruit la liste des morceaux en arrière-plan, puis relance la synchro USB.
+    /// La bibliothèque a changé. Si un téléphone a déjà demandé la liste, elle est reconstruite
+    /// en arrière-plan et la synchro USB relancée ; sinon on note seulement de quoi la
+    /// construire le jour où un téléphone se présente.
     pub fn rebuild(&self, lib: Arc<Library>, cover_dir: PathBuf) {
+        *lock(&self.provider.source) = Some((lib.clone(), cover_dir.clone()));
+        let Some(old) = lock(&self.provider.snapshot).clone() else {
+            return;
+        };
         let provider = self.provider.clone();
         let usb = self.usb.clone();
         let _ = std::thread::Builder::new()
@@ -233,8 +267,14 @@ impl SyncHost {
             .spawn(move || {
                 crate::platform::lower_current_thread_priority();
                 let snap = manifest::build(&lib, &cover_dir);
-                let changed = provider.snapshot().manifest_text != snap.manifest_text;
-                *lock(&provider.snapshot) = Arc::new(snap);
+                let changed = old.manifest_text != snap.manifest_text;
+                {
+                    // Oubliée entre-temps (téléphone débranché) : on ne la recrée pas.
+                    let mut slot = lock(&provider.snapshot);
+                    if slot.is_some() {
+                        *slot = Some(Arc::new(snap));
+                    }
+                }
                 if changed {
                     for s in lock(&usb.streams).values() {
                         let _ = s.shutdown(Shutdown::Both);

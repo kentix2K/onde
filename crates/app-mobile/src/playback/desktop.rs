@@ -1,5 +1,7 @@
 //! Lecture sur PC (tests de l'appli mobile) : le moteur d'onde.
 
+use std::path::Path;
+
 use onde_audio::{Command, Event, Player};
 
 use super::{Entry, EventSink, NowPlaying, PlaybackEvent, RemoteSink};
@@ -70,6 +72,17 @@ impl Playback {
     pub fn set_speed(&mut self, speed: f32) {
         let _ = self.player.send(Command::SetSpeed(f64::from(speed)));
     }
+
+    /// Le lecteur peut-il reprendre là où il en était ? (Toujours vrai sur PC.)
+    pub fn healthy(&self) -> bool {
+        true
+    }
+
+    /// Repart d'un lecteur neuf (sans effet sur PC).
+    pub fn reset(&mut self) {}
+
+    /// Prépare la pochette du morceau suivant pour l'écran verrouillé (sans effet sur PC).
+    pub fn preload_artwork(&self, _path: Option<&Path>) {}
 
     pub fn item_ended(&mut self, _item: usize, _failed: bool) -> Option<PlaybackEvent> {
         None

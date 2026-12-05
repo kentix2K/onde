@@ -39,6 +39,8 @@ pub enum PlaybackEvent {
     Foreground(bool),
     /// Le système a interrompu la lecture (appel, alarme, casque débranché...).
     Interrupted,
+    /// iPhone : le service audio du système a redémarré ; le lecteur est à recréer.
+    ServiceReset,
 }
 
 // Sur PC, une partie n'est produite que par la version iPhone.

@@ -89,6 +89,10 @@ pub struct App {
     usb_pc: Option<String>,
     /// Morceau repris de la dernière session, pas encore relancé : position où reprendre.
     resume_at: Option<f64>,
+    /// Dernière position connue du morceau (pour le recharger si le lecteur ne répond plus).
+    last_pos: std::cell::Cell<f64>,
+    /// Vérification, deux secondes après une reprise, que le son est vraiment reparti.
+    resume_check: slint::Timer,
     /// Mode nightcore / daycore : activé ?, et vitesse choisie (0,70 à 1,40).
     speed_enabled: bool,
     speed: f32,
@@ -198,6 +202,8 @@ impl App {
             auto_synced: false,
             counting: None,
             count_timer: slint::Timer::default(),
+            last_pos: std::cell::Cell::new(0.0),
+            resume_check: slint::Timer::default(),
             usb_stream: None,
             usb_pc: None,
             resume_at: None,
@@ -505,9 +511,12 @@ impl App {
             return;
         };
         let next = self.queue.peek_next().and_then(|&n| self.entry(n));
+        let next_art = self.queue.peek_next().and_then(|&n| self.artwork_path(n));
         if let Some(p) = self.playback.as_mut() {
             p.load((&path, secs), next.as_ref().map(|(p, s)| (p.as_path(), *s)));
+            p.preload_artwork(next_art.as_deref());
         }
+        self.last_pos.set(0.0);
         self.now = Some(cur);
         self.playing = true;
         self.resume_at = None;
@@ -519,8 +528,10 @@ impl App {
     /// Le morceau suivant confié au lecteur (après aléatoire / répétition / enchaînement).
     fn sync_next(&mut self) {
         let next = self.queue.peek_next().and_then(|&n| self.entry(n));
+        let next_art = self.queue.peek_next().and_then(|&n| self.artwork_path(n));
         if let Some(p) = self.playback.as_mut() {
             p.set_next(next.as_ref().map(|(p, s)| (p.as_path(), *s)));
+            p.preload_artwork(next_art.as_deref());
         }
     }
 
@@ -558,6 +569,8 @@ impl App {
                 self.refresh_now_playing();
             }
             PlaybackEvent::Ended => {
+                // Fin de la file : « lecture » relancera le dernier morceau depuis le début.
+                self.last_pos.set(0.0);
                 self.playing = false;
                 self.refresh_play_state();
             }
@@ -579,6 +592,19 @@ impl App {
                 }
             }
             PlaybackEvent::Interrupted => self.resync_playing(),
+            PlaybackEvent::ServiceReset => {
+                // Le lecteur du système est mort : on en recrée un, et le morceau sera
+                // rechargé à sa dernière position au prochain appui sur lecture.
+                if let Some(p) = self.playback.as_mut() {
+                    p.reset();
+                }
+                if self.now.is_some() {
+                    self.resume_at = Some(self.last_pos.get());
+                    self.playing = false;
+                    self.pause_counting();
+                    self.refresh_play_state();
+                }
+            }
         }
     }
 
@@ -587,13 +613,75 @@ impl App {
         if let Some(real) = self.playback.as_ref().and_then(|p| p.is_playing())
             && real != self.playing
             && self.now.is_some()
+            && self.resume_at.is_none()
         {
             self.playing = real;
+            if !real {
+                self.remember_position();
+                self.pause_counting();
+            }
             self.refresh_play_state();
         }
     }
 
+    /// Note la position du lecteur (seulement s'il en a une valable).
+    fn remember_position(&self) {
+        if let Some(p) = self.playback.as_ref()
+            && p.healthy()
+        {
+            self.last_pos.set(p.position());
+        }
+    }
+
+    /// Relance la lecture du morceau en cours. Si le lecteur n'est plus en état (longue pause :
+    /// le système a pu le vider ou le mettre en erreur), on repart d'un lecteur neuf à la
+    /// dernière position connue. Sinon on lui demande de reprendre, et on vérifie deux secondes
+    /// plus tard (timer à un coup) que la position a bien avancé.
+    fn resume_playback(&mut self) {
+        let Some(id) = self.now else { return };
+        if !self.playback.as_ref().is_some_and(|p| p.healthy()) {
+            self.reload_at(self.last_pos.get());
+            return;
+        }
+        self.remember_position();
+        let from = self.last_pos.get();
+        if let Some(p) = self.playback.as_mut() {
+            p.play();
+        }
+        self.resume_check.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(2),
+            move || with_app(|a| a.check_resumed(id, from)),
+        );
+    }
+
+    /// Deux secondes après une reprise : si on est censé lire le même morceau et que la
+    /// position n'a pas bougé, le lecteur est figé. On le remplace et on recharge le morceau.
+    fn check_resumed(&mut self, id: TrackId, from: f64) {
+        if !self.playing || self.now != Some(id) || self.resume_at.is_some() {
+            return;
+        }
+        let pos = self.playback.as_ref().map_or(from, |p| p.position());
+        if (pos - from).abs() < 0.2 {
+            self.reload_at(from);
+        }
+    }
+
+    /// Lecteur neuf, morceau en cours rechargé à la position `pos`.
+    fn reload_at(&mut self, pos: f64) {
+        if let Some(p) = self.playback.as_mut() {
+            p.reset();
+        }
+        self.start_current();
+        if pos > 1.0 {
+            self.seek(pos as f32);
+        }
+    }
+
     fn remote(&mut self, r: Remote) {
+        // L'état réel d'abord : le système a pu mettre en pause sans que l'appli l'ait su
+        // (elle était suspendue), et « lecture » serait alors ignoré.
+        self.resync_playing();
         match r {
             Remote::Play => {
                 if !self.playing {
@@ -625,17 +713,18 @@ impl App {
             }
             return;
         }
+        // L'état réel d'abord (pause décidée par le système pendant que l'appli dormait).
+        self.resync_playing();
         self.playing = !self.playing;
-        if let Some(p) = self.playback.as_mut() {
-            if self.playing {
-                p.play();
-            } else {
-                p.pause();
-            }
-        }
         if self.playing {
+            self.resume_playback();
             self.resume_counting();
         } else {
+            self.resume_check.stop();
+            self.remember_position();
+            if let Some(p) = self.playback.as_mut() {
+                p.pause();
+            }
             self.pause_counting();
             self.save_session();
         }
@@ -1210,22 +1299,26 @@ impl App {
         self.tick_position();
     }
 
+    /// Pochette d'un morceau pour l'écran verrouillé : l'image reçue du PC (600 px), sinon la
+    /// miniature.
+    fn artwork_path(&self, id: TrackId) -> Option<std::path::PathBuf> {
+        let t = self.lib.track(id)?;
+        match onde_library::covers::cover_source(&self.lib, t.album)? {
+            onde_library::covers::CoverSource::File(p) => Some(p),
+            src => Some(onde_library::covers::thumb_path(
+                &self.paths.covers(),
+                onde_library::covers::cache_key(&src),
+                256,
+            )),
+        }
+    }
+
     /// Écran verrouillé (mis à jour seulement aux changements : le système extrapole).
     fn publish_now_playing(&self, elapsed: f64) {
         let Some(p) = self.playback.as_ref() else {
             return;
         };
-        // Pochette pour l'écran verrouillé : l'image reçue du PC (600 px), sinon la miniature.
-        let artwork = self.now.and_then(|id| self.lib.track(id)).and_then(|t| {
-            match onde_library::covers::cover_source(&self.lib, t.album)? {
-                onde_library::covers::CoverSource::File(p) => Some(p),
-                src => Some(onde_library::covers::thumb_path(
-                    &self.paths.covers(),
-                    onde_library::covers::cache_key(&src),
-                    256,
-                )),
-            }
-        });
+        let artwork = self.now.and_then(|id| self.artwork_path(id));
         let info = self.now.and_then(|id| self.lib.track(id)).map(|t| {
             let album = self
                 .lib
@@ -1269,6 +1362,9 @@ impl App {
         let dur = f64::from(ui.get_duration());
         if dur > 0.0 {
             pos = pos.min(dur);
+        }
+        if self.resume_at.is_none() && self.playing {
+            self.last_pos.set(pos);
         }
         ui.set_position(pos as f32);
         ui.set_position_text(fmt_duration((pos * 1000.0) as u32));
