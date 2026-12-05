@@ -77,6 +77,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_back(|| with_app(|a| a.back()));
     ui.on_play_track(|r| with_app(|a| a.play_row(r.max(0) as usize)));
     ui.on_toggle_favorite_row(|r| with_app(|a| a.toggle_favorite_row(r.max(0) as usize)));
+    ui.on_queue_track(|r| with_app(|a| a.queue_next_row(r.max(0) as usize)));
     ui.on_open_album(|id| with_app(|a| a.open_album(id)));
     ui.on_open_playlist(|id| with_app(|a| a.open_playlist(id)));
     ui.on_search_changed(|t| with_app(|a| a.search_changed(t.to_string())));

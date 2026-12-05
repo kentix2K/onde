@@ -103,8 +103,9 @@ def lookup(title: str, artist: str, secs: float):
     status, rec = http_json("/get", params)
     if status == 200 and usable(rec):
         return rec["syncedLyrics"], "exact", False
-    if status == 200 and isinstance(rec, dict) and rec.get("instrumental"):
-        return None, "instrumental", False
+    # Fiche marquée « instrumental » : on tente quand même la recherche (la marque est
+    # parfois posée à tort sur une fiche alors qu'une autre a les paroles).
+    instrumental = status == 200 and isinstance(rec, dict) and bool(rec.get("instrumental"))
     if status not in (200, 404):
         return None, f"erreur {status}", True
     # 2. Recherche avec un titre nettoyé, en gardant un enregistrement de même durée (±2 s)
@@ -129,7 +130,7 @@ def lookup(title: str, artist: str, secs: float):
                 best = (diff, rec)
     if best:
         return best[1]["syncedLyrics"], "recherche", False
-    return None, "absent", False
+    return None, "instrumental" if instrumental else "absent", False
 
 
 def main() -> int:
@@ -165,7 +166,7 @@ def main() -> int:
             key = key_for_path(path)
             lrc = os.path.join(out, key + ".lrc")
             prev = state.get(key)
-            if os.path.exists(lrc) or (prev and not (a.retry and prev != "trouve")):
+            if os.path.exists(lrc) or (prev and not (a.retry and prev == "absent")):
                 done += 1
                 found += os.path.exists(lrc)
                 continue

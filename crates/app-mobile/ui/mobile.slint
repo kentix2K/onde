@@ -225,6 +225,7 @@ export component MobileWindow inherits Window {
     callback back();
     callback play-track(int);
     callback toggle-favorite-row(int);
+    callback queue-track(int);
     callback open-album(int);
     callback open-playlist(int);
     callback search-changed(string);
@@ -314,29 +315,57 @@ export component MobileWindow inherits Window {
                 content-y <=> root.tracks-scroll;
                 for row[i] in root.tracks: Rectangle {
                     height: 60px;
-                    background: row-ta.pressed ? Theme.raised : transparent;
-                    row-ta := TouchArea { clicked => { blur.focus(); root.play-track(i); } }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 4px;
-                        spacing: 8px;
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text { text: row.title; color: row.playing ? Theme.accent : Theme.text; font-weight: 600; overflow: elide; }
-                            Text { text: row.artist + "  ·  " + row.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
-                        }
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: row.favorite ? Icons.favorite : Icons.favorite-border;
-                            active: row.favorite;
-                            tint: Theme.text-faint;
-                            icon-size: 20px;
-                            clicked => { root.toggle-favorite-row(i); }
+                    clip: true;
+                    // Fond révélé par le balayage vers la droite : « Lire ensuite ».
+                    if swipe.swiping: Rectangle {
+                        background: swipe.shift >= 72px ? Theme.accent : Theme.raised;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            spacing: 8px;
+                            alignment: start;
+                            Path { y: (parent.height - self.height) / 2; width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24; commands: Icons.playlist; fill: swipe.shift >= 72px ? #000000 : Theme.text-dim; }
+                            Text { text: "Lire ensuite"; color: swipe.shift >= 72px ? #000000 : Theme.text-dim; font-weight: 700; font-size: 13px; vertical-alignment: center; }
                         }
                     }
-                    Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: #1c1c22; }
+                    // Le geste n'est reconnu que s'il part nettement à l'horizontale : le
+                    // défilement vertical de la liste n'est pas gêné.
+                    swipe := SwipeGestureHandler {
+                        handle-swipe-right: true;
+                        property <length> shift: self.swiping ? clamp(self.current-position.x - self.pressed-position.x, 0px, 150px) : 0px;
+                        swiped => {
+                            if (self.current-position.x - self.pressed-position.x >= 72px) {
+                                root.queue-track(i);
+                            }
+                        }
+                        Rectangle {
+                            x: swipe.shift;
+                            width: parent.width;
+                            height: parent.height;
+                            background: row-ta.pressed ? Theme.raised : (swipe.swiping ? Theme.bg : transparent);
+                            row-ta := TouchArea { clicked => { blur.focus(); root.play-track(i); } }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 4px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text { text: row.title; color: row.playing ? Theme.accent : Theme.text; font-weight: 600; overflow: elide; }
+                                    Text { text: row.artist + "  ·  " + row.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
+                                }
+                                IconButton {
+                                    y: (parent.height - self.height) / 2;
+                                    icon: row.favorite ? Icons.favorite : Icons.favorite-border;
+                                    active: row.favorite;
+                                    tint: Theme.text-faint;
+                                    icon-size: 20px;
+                                    clicked => { root.toggle-favorite-row(i); }
+                                }
+                            }
+                            Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: #1c1c22; }
+                        }
+                    }
                 }
             }
 

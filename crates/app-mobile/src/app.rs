@@ -71,6 +71,9 @@ pub struct App {
     position_timer: slint::Timer,
     foreground: bool,
     player_open: bool,
+    /// Morceaux glissés « à lire ensuite » : (première position, position après le dernier,
+    /// longueur de la file à ce moment). Sert à garder l'ordre des ajouts successifs.
+    queued_next: Option<(usize, usize, usize)>,
     /// L'utilisateur a demandé les paroles dans le lecteur plein écran.
     lyrics_open: bool,
     /// Paroles du morceau en cours (chargées seulement quand elles sont à l'écran).
@@ -197,6 +200,7 @@ impl App {
             position_timer: slint::Timer::default(),
             foreground: true,
             player_open: false,
+            queued_next: None,
             lyrics_open: false,
             lyrics: RefCell::new(LyricsPane::default()),
             lyrics_timer: slint::Timer::default(),
@@ -497,6 +501,35 @@ impl App {
             self.queue.set(ids, row);
             self.start_current();
         }
+    }
+
+    /// Balayage d'une ligne vers la droite : le morceau sera lu juste après celui en cours, et
+    /// après les morceaux déjà ajoutés de cette façon (dans l'ordre des ajouts).
+    pub fn queue_next_row(&mut self, row: usize) {
+        let Some(id) = self.tracks.id_at(row) else {
+            return;
+        };
+        if self.queue.is_empty() {
+            // Rien en lecture : le morceau démarre tout de suite.
+            self.queue.set(vec![id], 0);
+            self.queued_next = None;
+            self.start_current();
+            return;
+        }
+        let first = self.queue.current_index().map_or(0, |c| c + 1);
+        // Ajouts précédents encore à venir (file inchangée depuis) : on se place après eux.
+        let (start, at) = match self.queued_next {
+            Some((start, end, len))
+                if len == self.queue.len() && (start..=end).contains(&first) =>
+            {
+                (start, end)
+            }
+            _ => (first, first),
+        };
+        self.queue.play_next(id);
+        self.queue.move_item(first, at);
+        self.queued_next = Some((start, at + 1, self.queue.len()));
+        self.sync_next();
     }
 
     pub fn play_all(&mut self) {

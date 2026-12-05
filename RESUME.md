@@ -368,6 +368,10 @@ Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'
 - **PC** : vue « Paroles » dans la barre latérale. **iPhone** : bouton « Paroles » en haut du lecteur
   plein écran (remplace la pochette). 7 lignes calculées, celle en cours au milieu.
 - **Synchro** : les `.lrc` suivent la musique (`LYRICS` / `LYRIC`), miroir compris.
+- Résultat chez l'utilisateur : 1 271 morceaux avec paroles sur 2 080 (5,6 Mo).
+- **iPhone, balayage d'une ligne vers la droite = « Lire ensuite »** (`SwipeGestureHandler` de Slint,
+  seuil 72 px) : le morceau est placé après celui en cours et après les ajouts précédents
+  (`App::queue_next_row`, `queued_next`).
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par
