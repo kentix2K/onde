@@ -22,7 +22,8 @@ import { HomeScreen, HomeState } from "screens/home.slint";
 import { LibraryScreen } from "screens/library.slint";
 import { PlaylistsScreen } from "screens/playlists.slint";
 import { SearchScreen } from "screens/search.slint";
-import { SettingsScreen } from "screens/settings.slint";
+import { SettingsScreen, SettingsState, FoldersSheet } from "screens/settings.slint";
+import { SyncScreen } from "screens/settings-sync.slint";
 import { TrackListScreen } from "screens/track-list.slint";
 import { NowPlayingScreen } from "screens/now-playing.slint";
 import { QueueScreen } from "screens/queue.slint";
@@ -31,6 +32,7 @@ import { QueueScreen } from "screens/queue.slint";
 export { Theme, Themes, Appearance, Palette, Gesture }
 export { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState, HomeState }
 export { TrackRow, AlbumCell, AlbumRow, PlaylistItem, QueueRow }
+export { SettingsState }
 
 export component MobileWindow inherits Window {
     title: "onde";
@@ -195,6 +197,17 @@ export component MobileWindow inherits Window {
                 LibraryState.menu-row = -1;
             }
         }
+    }
+
+    // ---- Réglages : feuille « Dossiers de musique » et sous-page de synchronisation
+    if SettingsState.folders-open: FoldersSheet {
+        bottom-margin: root.bottom-inset + Theme.space-s;
+        dismissed => { SettingsState.folders-open = false; }
+    }
+    if SettingsState.sync-open: SyncScreen {
+        safe-top: root.safe-top;
+        safe-bottom: root.safe-bottom;
+        closed => { SettingsState.sync-open = false; }
     }
 
     // ---- File d'attente (plein cadre, par-dessus tout)

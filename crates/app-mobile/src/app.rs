@@ -35,6 +35,7 @@ use std::time::Instant;
 
 mod nav;
 mod queue_view;
+mod settings;
 
 use nav::{Detail, LibraryView, Tab};
 
@@ -106,6 +107,8 @@ pub struct App {
     toast: Toast,
     /// Écran « File d'attente » (voir `app/queue_view.rs`).
     queue_view: queue_view::QueueView,
+    /// Écran Réglages (voir `app/settings.rs`).
+    settings_view: settings::SettingsView,
 }
 
 thread_local! {
@@ -173,6 +176,7 @@ impl App {
         let sync_found_model = Rc::new(VecModel::default());
         ui.set_sync_found(ModelRc::from(sync_found_model.clone()));
         let queue_view = queue_view::QueueView::new(ui, lib.clone());
+        let settings_view = settings::SettingsView::new(ui);
         nav::wire(ui);
         App {
             ui: ui.as_weak(),
@@ -225,6 +229,7 @@ impl App {
             speed: 1.0,
             toast: Toast::default(),
             queue_view,
+            settings_view,
         }
     }
 
@@ -299,6 +304,7 @@ impl App {
                 self.aliases = external.aliases.into_iter().collect();
                 self.set_library(lib);
                 self.set_status(summary);
+                self.settings_scan_done();
                 // Playlists eSound : importées une seule fois (repère dans le dossier de données).
                 let flag = self.paths.data_dir.join("esound_playlists_imported");
                 if !external.playlists.is_empty() && !flag.exists() {

@@ -351,7 +351,7 @@ Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'
 - **eSound, second passage de doublons** : même titre + même artiste + durée à 3 s près → un seul gardé.
 - **iPhone** : clavier refermé (`blur := FocusScope`, `clear-focus()` sur `accepted`) ; écoute USB recréée après suspension (plus de boucle serrée) ; `set_next` ne touche plus la file d'`AVQueuePlayer` si le système a déjà avancé ; `onde-crash.log` dans Documents (panic hook) ; version affichée dans l'onglet Synchro (`ONDE_BUILD`, posée par `build-ipa.sh`).
 - **État conservé** : aléatoire / répétition (PC : `settings.txt` ; iPhone : `player.txt`), dernier morceau et position sur iPhone (`session.txt`, reprise en pause).
-- **Vitesse nightcore / daycore** (0,70 à 1,40, hauteur liée) : PC = `Command::SetSpeed`, le pipeline présente au rééchantillonneur une fréquence « apparente » (`effective_rate`, arrondie à 300 Hz), `Mark::speed` corrige la position ; iPhone = `AVAudioTimePitchAlgorithmVarispeed` + `defaultRate` / `rate`. Réglage : vue Égaliseur (PC), onglet Synchro → Réglages + curseur dans le lecteur (iPhone).
+- **Vitesse nightcore / daycore** (0,70 à 1,40, hauteur liée) : PC = `Command::SetSpeed`, le pipeline présente au rééchantillonneur une fréquence « apparente » (`effective_rate`, arrondie à 300 Hz), `Mark::speed` corrige la position ; iPhone = `AVAudioTimePitchAlgorithmVarispeed` + `defaultRate` / `rate`. Réglage : vue Égaliseur (PC), Réglages → Lecture + curseur dans le lecteur (iPhone).
 - **Fin de morceau à vitesse modifiée (iPhone)** : signalé par l'utilisateur, le compteur dépassait la durée et l'enchaînement arrivait très tard. Cause supposée (non observable sans Mac) : avec Varispeed, `AVPlayer` s'arrête à la durée annoncée par l'en-tête du fichier au lieu de la fin réelle du son. Parade : `set_end` (`playback/ios.rs`) impose `forwardPlaybackEndTime` = durée de la bibliothèque quand la vitesse ≠ 1 ; position affichée bornée à la durée. Le moteur PC a été vérifié (pas de dépassement à ×0,8 et ×1,25).
 - **Reprise après une longue pause (iPhone, 2026-12-05)** : signalé par l'utilisateur, « lecture » restait sans effet après un long moment en pause. Trois causes possibles traitées (aucune observable sans Mac) : session audio retirée par le système (elle est maintenant redemandée à chaque lecture, `activate_session`) ; état de l'appli désaccordé du lecteur (`resync_playing` avant toute commande) ; lecteur vidé ou en erreur (`healthy` / `reset` dans `playback/ios.rs`, `resume_playback` / `check_resumed` / `reload_at` dans `app.rs` : lecteur neuf et morceau rechargé à `last_pos`, avec vérification par un timer à un coup 2 s après la reprise). `AVAudioSessionMediaServicesWereResetNotification` → `PlaybackEvent::ServiceReset`.
 - **Pochette de l'écran verrouillé** : celle du morceau suivant est lue et décodée à l'avance (`preload_artwork`, deux pochettes gardées), pour ne rien faire au moment du changement de morceau.
@@ -499,6 +499,38 @@ plusieurs sans toucher les mêmes fichiers) :
   correction, à la même échelle : `docs/design/verif-socle-glace/`. Méthode : écran de la maquette
   recadré et ramené à 2 pixels par point, positions lues à la règle, couleurs échantillonnées. Écarts qui ne se voient que sur iPhone : flou, police
   (SF Pro ; Segoe UI dans la fenêtre de test, plus large), barre d'état, haptique, 120 Hz.
+
+## 9 sexies. Écran Réglages et version 0.2.0 (décembre 2026)
+
+Écran refait d'après la 3e maquette de `glace-accueil-bibliotheque-reglages.png`. Les rangées de la
+maquette qui correspondent à des fonctions **absentes** d'onde sont retirées (Importer depuis
+Fichiers, Lecture sans interruption, Fondu enchaîné, Normaliser le volume, Égaliseur) ; une seule
+pastille de thème (Glace, sélectionnée : les autres n'existent pas, voir « Ajouter un thème »).
+Planche de comparaison : `docs/design/verif-ecrans-glace/reglages.png`.
+- **Fichiers** : `ui/screens/settings.slint` (écran, `SettingsState`, feuille `FoldersSheet`),
+  `ui/screens/settings-sync.slint` (sous-page `SyncScreen`, un `Overlay`), `ui/components/settings-parts.slint`
+  (`SettingsLinkRow`, `SettingsSwitchRow`, `ThemeChoice`, icônes `SettingsIcons`, couleurs `Swatches`) ;
+  Rust : `src/app/settings.rs`, `src/storage.rs`. Dans `mobile.slint` : seulement la feuille et la
+  sous-page (posées au-dessus des barres) et l'export de `SettingsState`.
+- **Bibliothèque** : « Dossiers de musique » ouvre une feuille qui explique où sont les morceaux
+  (reçus du PC, ou copiés dans Fichiers → Sur mon iPhone → onde) ; « Analyser à nouveau » appelle
+  `App::start_scan` (texte « En cours… » dans la rangée, toast « Bibliothèque analysée : N morceaux » à
+  la fin) ; « Synchroniser avec le PC » ouvre la sous-page qui contient **toute** l'ancienne section
+  Synchronisation (mêmes données `SyncUi`, mêmes rappels : rien n'a changé côté Rust).
+- **Stockage** : « utilisé » = taille des dossiers de musique et de données d'onde (un dossier dans un autre
+  n'est compté qu'une fois) ; la barre le rapporte à la capacité de l'appareil (iOS :
+  `NSFileSystemSize` ; PC : repli fixe de 64 Go). Mesuré sur un thread à un coup (`onde-storage`) à
+  l'ouverture de l'onglet (`init` de l'écran) et à la fin de chaque scan (donc après une synchro) ; pas de polling.
+  Les erreurs de lecture (« Morceau illisible ignoré ») restent visibles dans le sous-titre de la
+  feuille « Dossiers de musique » (`NavState.status-text`).
+- **Version** : `version` du workspace = **0.2.0** (première version Glace) ; les dépendances par
+  chemin (`version = "0.2.0", path = ...`) et `CFBundleShortVersionString` suivent. Pied de page :
+  « Onde v0.2 · 100 % hors ligne » (`env!("CARGO_PKG_VERSION")`) ; l'identifiant de build de la CI
+  (`ONDE_BUILD`) s'affiche en petit dessous quand il existe.
+- **Mesures de la maquette** (points, 1 pt = 0,83 px) : cartes à 20,5 pt des bords (le jeton partagé
+  `page-margin` vaut 22), rangée de lien 48, rangée à interrupteur 41,5 (44 ici : zone tactile), icônes
+  24 (tracé 22 × 20), chevron à 22 du bord, interrupteur à 8 du bord, pastille de thème 52 × 70,5
+  (disque 32,6 dans un anneau de 44,5), carte Stockage 55 (barre de 9 à 35,5 du haut).
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

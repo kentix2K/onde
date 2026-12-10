@@ -1,0 +1,160 @@
+// Briques propres à l'écran Réglages (maquette `docs/design/glace-accueil-bibliotheque-reglages.png`,
+// troisième écran). Tailles relevées à la règle sur la maquette (1 point = 0,83 pixel de la planche).
+//   - `SettingsIcons`    : icônes au trait de cet écran (dossier, flèches circulaires, écran, chevron) ;
+//   - `Swatches`         : couleurs des pastilles de thème (l'identité d'un thème, pas un jeton) ;
+//   - `SettingsLinkRow`  : rangée à icône, libellé et chevron (carte « Bibliothèque ») ;
+//   - `SettingsSwitchRow`: rangée à libellé et interrupteur (cartes « Lecture » et « Apparence ») ;
+//   - `ThemeChoice`      : pastille ronde d'un thème, entourée d'un anneau quand elle est choisie.
+import { Theme } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Glyph } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { Hairline } from "glass.slint";
+import { Switch } from "inputs.slint";
+
+export global SettingsIcons {
+    out property <Glyph> folder: { line: true, path: "M4.2 3 H9.3 L11.7 5.8 H19.8 A2.4 2.4 0 0 1 22.2 8.2 V18.6 A2.4 2.4 0 0 1 19.8 21 H4.2 A2.4 2.4 0 0 1 1.8 18.6 V5.4 A2.4 2.4 0 0 1 4.2 3 Z" };
+    // Deux flèches qui se suivent : « analyser à nouveau ».
+    out property <Glyph> refresh: { line: true, path: "M3.2 12 A8.8 8.8 0 0 1 18.2 5.7 L21 8.3 M21 3.2 V8.3 H15.9 M20.8 12 A8.8 8.8 0 0 1 5.8 18.3 L3 15.7 M3 20.8 V15.7 H8.1" };
+    // Écran sur pied : le PC.
+    out property <Glyph> computer: { line: true, path: "M5.4 4 H18.6 A2 2 0 0 1 20.6 6 V14.6 A2 2 0 0 1 18.6 16.6 H5.4 A2 2 0 0 1 3.4 14.6 V6 A2 2 0 0 1 5.4 4 Z M8.6 20.4 H15.4 M12 16.6 V20.4" };
+    // Chevron de rangée : plus large que `Icons.forward` (7 × 11 points sur la maquette).
+    out property <Glyph> chevron: { line: true, path: "M9.2 7.2 L14.4 12 L9.2 16.8" };
+}
+
+export global Swatches {
+    // Glace : ciel bleu clair, nappe de vague plus soutenue en bas, reflet blanc.
+    out property <brush> glace: @linear-gradient(170deg, #c6e0fb 0%, #94c8f9 45%, #6eb0f7 100%);
+    out property <color> glace-wave: #bfe3ffb8;
+    out property <color> glace-glint: #ffffffa6;
+}
+
+export component SettingsLinkRow inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> text;
+    // Texte d'état à la place du chevron (« En cours… »).
+    in property <string> detail;
+    // Dernière rangée de la carte : pas de filet dessous.
+    in property <bool> last;
+    callback clicked;
+    height: 48px;
+    // Voile de l'appui, en retrait pour ne pas déborder des angles de la carte.
+    if ta.pressed: Rectangle {
+        x: 6px;
+        y: 1px;
+        width: parent.width - 12px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius-s;
+        background: Theme.pressed;
+    }
+    HorizontalLayout {
+        padding-left: 16.5px;
+        padding-right: 10px;
+        spacing: 16.5px;
+        Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 24px; weight: 2.1; tint: Theme.text; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: Theme.text-secondary;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+        }
+        if root.detail == "": Icon { y: (parent.height - self.height) / 2; glyph: SettingsIcons.chevron; size: 24px; weight: 1.8; tint: Theme.tab-inactive; }
+    }
+    if !root.last: Hairline { x: 57px; y: parent.height - 1px; width: parent.width - 57px - 16px; opacity: 0.3; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SettingsSwitchRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    // L'utilisateur a touché la rangée ou l'interrupteur (à l'appelant de changer `checked`).
+    callback toggled();
+    height: 44px;
+    if ta.pressed: Rectangle {
+        x: 6px;
+        y: 1px;
+        width: parent.width - 12px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius-s;
+        background: Theme.pressed;
+    }
+    // Toute la rangée répond (derrière l'interrupteur, qui a sa propre zone tactile).
+    ta := TouchArea {
+        clicked => {
+            Gesture.haptic();
+            root.toggled();
+        }
+    }
+    Text {
+        x: 14.5px;
+        width: parent.width - self.x - 66px;
+        height: parent.height;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-label;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Switch {
+        x: parent.width - self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        checked: root.checked;
+        toggled => { root.toggled(); }
+    }
+}
+
+export component ThemeChoice inherits Rectangle {
+    in property <string> name;
+    in property <bool> selected;
+    // Remplissage de la pastille ; les enfants sont dessinés dessus (vagues, reflets).
+    in property <brush> swatch;
+    callback clicked;
+    width: 52px;
+    height: 70.5px;
+    border-radius: 14px * Theme.palette.rounding;
+    border-width: root.selected ? Theme.border : 0px;
+    border-color: Theme.glass-border;
+    background: root.selected ? Theme.glass-strong : transparent;
+    // Anneau d'accent autour de la pastille choisie.
+    if root.selected: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 5px;
+        width: 44.5px;
+        height: 44.5px;
+        border-radius: Theme.pill(self.height);
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+    disc := Rectangle {
+        width: root.selected ? 32.6px : 34.5px;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: 27.25px - self.height / 2;
+        border-radius: Theme.pill(self.height);
+        background: root.swatch;
+        clip: true;
+        @children
+    }
+    Text {
+        y: 52.5px;
+        width: parent.width;
+        height: 14px;
+        text: root.name;
+        color: root.selected ? Theme.accent : Theme.text;
+        font-size: Theme.font-caption - 1px;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}

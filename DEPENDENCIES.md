@@ -65,7 +65,7 @@ Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de
 | `slint` (`renderer-software`) | 1.19.0 | PC | Fenêtre de test au format téléphone | Oui |
 | `objc2` | 0.6.5 | iOS | Appels aux API Objective-C d'Apple | Bindings |
 | `block2` | 0.6.2 | iOS | Blocs (rappels) des API d'Apple | Bindings |
-| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications | Bindings |
+| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications ; feature `NSFileManager` (capacité de l'appareil pour la carte « Stockage » des Réglages : `attributesOfFileSystemForPath` → `NSFileSystemSize`, `src/storage.rs`) : aucune crate en plus (`bitflags` 2.x était déjà dans `Cargo.lock`) | Bindings |
 | `objc2-av-foundation` | 0.3.2 | iOS | `AVQueuePlayer` (lecture par le système, décodage matériel) | Bindings |
 | `objc2-avf-audio` | 0.3.2 | iOS | `AVAudioSession` (lecture en arrière-plan, interruptions) | Bindings |
 | `objc2-media-player` | 0.3.2 | iOS | Écran verrouillé, Centre de contrôle, boutons du casque | Bindings |

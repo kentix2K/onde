@@ -11,6 +11,7 @@ mod paths;
 mod phone_sync;
 mod platform;
 mod playback;
+mod storage;
 mod toast;
 mod workers;
 

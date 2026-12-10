@@ -12,5 +12,5 @@ workspace = true
 
 [dependencies]
 crossbeam-channel = "=0.5.17"
-onde-core = { version = "0.1.0", path = "../core" }
-onde-library = { version = "0.1.0", path = "../library" }
+onde-core = { version = "0.2.0", path = "../core" }
+onde-library = { version = "0.2.0", path = "../library" }

@@ -23,17 +23,17 @@ dbg_macro = "deny"
 
 [dependencies]
 crossbeam-channel = "=0.5.17"
-onde-core = { version = "0.1.0", path = "../core" }
-onde-appdata = { version = "0.1.0", path = "../appdata" }
-onde-import = { version = "0.1.0", path = "../import" }
-onde-library = { version = "0.1.0", path = "../library" }
-onde-sync = { version = "0.1.0", path = "../sync" }
+onde-core = { version = "0.2.0", path = "../core" }
+onde-appdata = { version = "0.2.0", path = "../appdata" }
+onde-import = { version = "0.2.0", path = "../import" }
+onde-library = { version = "0.2.0", path = "../library" }
+onde-sync = { version = "0.2.0", path = "../sync" }
 slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit"] }
 
 # Sur PC (tests de l'interface en fenêtre de téléphone) : rendu logiciel + moteur audio d'onde.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 slint = { version = "=1.19.0", default-features = false, features = ["renderer-software"] }
-onde-audio = { version = "0.1.0", path = "../audio" }
+onde-audio = { version = "0.2.0", path = "../audio" }
 
 # Sur iPhone : Skia (Metal) pour le rendu, et les API d'Apple pour la lecture (décodage
 # matériel dans le service audio du système, lecture en arrière-plan, écran verrouillé).
@@ -43,7 +43,7 @@ onde-audio = { version = "0.1.0", path = "../audio" }
 slint = { version = "=1.19.0", default-features = false, features = ["renderer-skia", "unstable-winit-030"] }
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSFileManager", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "AVPlayer", "AVPlayerItem", "AVAsset", "AVTime", "AVAudioProcessingSettings"] }
 objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMTime"] }
