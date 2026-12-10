@@ -482,7 +482,10 @@ fn is_disc_folder(name: &str) -> bool {
 }
 
 /// Clé de comparaison : minuscules, sans accents, articles initiaux ignorés si demandé.
-fn collation_key(s: &str, strip_article: bool) -> String {
+/// C'est la clé des tris précalculés : les artistes sont triés avec `strip_article` à vrai,
+/// les titres et les albums à faux. Publique pour que les vues qui découpent une liste triée
+/// par initiale (index alphabétique) tombent sur les mêmes frontières que le tri.
+pub fn collation_key(s: &str, strip_article: bool) -> String {
     let mut k: String = s
         .chars()
         .map(nucleo_matcher::chars::normalize)

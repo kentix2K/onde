@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
-use onde_library::covers::{cache_key, cover_source, decode_rgb, thumb_path};
+use onde_library::covers::{cache_key, cover_source, decode_rgb, square_thumbnail, thumb_path};
 use onde_library::{AlbumId, Library};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 
@@ -21,6 +21,11 @@ pub const CAP_BYTES: usize = 6 * 1024 * 1024;
 
 /// Taille des petites miniatures (lignes de morceaux, mini-lecteur).
 pub const SMALL: u32 = 64;
+
+/// Taille intermédiaire (cartes des carrousels de l'Accueil, 112 points de large) : il n'y a
+/// pas de fichier de cette taille, le thread de décodage réduit la miniature de 256 px.
+/// 77 Ko par image au lieu de 197.
+pub const MEDIUM: u32 = 160;
 
 /// Part du cache laissée aux petites miniatures : une longue liste que l'on fait défiler en
 /// demande des centaines, il n'en faut que quelques dizaines à la fois (12 Ko chacune).
@@ -67,9 +72,18 @@ pub fn spawn_loader(
                 let key = *keys
                     .entry(req.album)
                     .or_insert_with(|| cover_source(&req.lib, req.album).map(|s| cache_key(&s)));
+                // Le cache disque n'a que deux tailles (64 et 256 px).
+                let file_size = if req.size <= SMALL { SMALL } else { 256 };
                 let decoded = key
-                    .and_then(|k| std::fs::read(thumb_path(&cover_dir, k, req.size)).ok())
-                    .and_then(|bytes| decode_rgb(&bytes).ok());
+                    .and_then(|k| std::fs::read(thumb_path(&cover_dir, k, file_size)).ok())
+                    .and_then(|bytes| decode_rgb(&bytes).ok())
+                    .and_then(|rgb| {
+                        if req.size == MEDIUM {
+                            square_thumbnail(&rgb, MEDIUM).ok()
+                        } else {
+                            Some(rgb)
+                        }
+                    });
                 let generated = decoded.is_none();
                 let rgb = decoded.unwrap_or_else(|| {
                     let side = if req.size <= SMALL { SMALL } else { ART_LARGE };
@@ -203,6 +217,20 @@ impl CoverUi {
         for key in generated {
             self.remove(key);
         }
+    }
+
+    /// Libère toutes les images d'une taille (celles d'un écran que l'on quitte).
+    pub fn forget_size(&mut self, size: u32) {
+        let keys: Vec<(AlbumId, u32)> = self
+            .entries
+            .keys()
+            .filter(|key| key.1 == size)
+            .copied()
+            .collect();
+        for key in keys {
+            self.remove(key);
+        }
+        self.pending.retain(|key| key.1 != size);
     }
 
     /// Fenêtre réduite / nouvel index : on libère toutes les images.

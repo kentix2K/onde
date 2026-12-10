@@ -1,36 +1,51 @@
-// Onglet Accueil. EMPLACEMENT PROVISOIRE du socle « Glace » : l'en-tête et la section « Vos
-// playlists » de la maquette (`docs/design/glace-accueil-bibliotheque-reglages.png`), avec les
-// vraies playlists, puis un raccourci « Tout lire ». Restent à faire par l'écran définitif :
-// « Écoutés récemment » et « Ajoutés récemment ».
+// Onglet Accueil (maquette `docs/design/glace-accueil-bibliotheque-reglages.png`) : emblème
+// « hors ligne » et salutation, puis trois sections qui défilent ensemble :
+//   - « Écoutés récemment » : carrousel des albums des dernières écoutes ;
+//   - « Vos playlists »     : quatre cartes (les trois premières playlists et les favoris) ;
+//   - « Ajoutés récemment » : carrousel des albums arrivés le plus récemment sur l'appareil.
+// Une section sans rien à montrer (aucune écoute encore, bibliothèque vide) n'est pas
+// affichée. Chaque « Tout voir » mène à un vrai écran : les derniers morceaux écoutés,
+// l'onglet Playlists, la bibliothèque triée par ajout récent.
+// L'icône réglettes en haut à droite de la maquette n'a pas de fonction dans onde : retirée.
 //
-// Les données propres à cet écran vont dans `HomeState` (exporté par `mobile.slint`, rempli
-// côté Rust par `ui.global::<HomeState>()`), pas dans `MobileWindow`.
+// Positions relevées sur la maquette (points, depuis le haut de l'écran, zone système de 59) :
+// salutation centrée à 90 ; titres de section centrés à 152, 340 et 602 ; carrousels à 178 et
+// 623 ; cartes de playlists à 364.
+//
+// Données : `HomeState` (rempli côté Rust par `src/app/home.rs`).
 import { Theme } from "../theme.slint";
 import { Icons } from "../icons.slint";
+import { AlbumCell } from "../types.slint";
 import { Tabs, NavState, LibraryState } from "../state.slint";
 import { Screen, ScrollPage, SectionHeader } from "../components/screen.slint";
 import { GlassCard } from "../components/glass.slint";
 import { CollectionGrid } from "../components/cards.slint";
+import { CoverCarousel } from "../components/carousel.slint";
 import { PrimaryButton } from "../components/buttons.slint";
 import { Icon } from "../components/icon.slint";
 
 export global HomeState {
-    // Salutation de l'en-tête (« Bonjour », « Bonsoir »...).
+    // Salutation de l'en-tête : « Bonjour » ou « Bonsoir », selon l'heure locale.
     in property <string> greeting: "Bonjour";
-    // Nombre de morceaux de la bibliothèque.
-    in property <int> track-count;
+    // Albums des dernières écoutes, du plus récent au plus ancien.
+    in property <[AlbumCell]> played;
+    // Albums arrivés le plus récemment sur l'appareil.
+    in property <[AlbumCell]> added;
+    // Position de la page : gardée quand on revient d'un album ouvert depuis l'Accueil.
+    in-out property <length> scroll;
+    in-out property <length> played-scroll;
+    in-out property <length> added-scroll;
+    // « Tout voir » : derniers morceaux écoutés ; bibliothèque triée par ajout récent.
+    callback show-history();
+    callback show-added();
 }
 
 export component HomeScreen inherits Screen {
-    pure function count(n: int, one: string, many: string) -> string {
-        return n + " " + (n > 1 ? many : one);
-    }
-
     VerticalLayout {
         padding-top: root.safe-top;
         // En-tête : emblème « hors ligne » et salutation.
         Rectangle {
-            height: 80px;
+            height: 77px;
             // Boîte de 42 points : le dessin en fait 32, comme sur la maquette.
             Icon { x: Theme.page-margin - 2px; y: 11px; glyph: Icons.offline; size: 42px; tint: Theme.text; weight: 1.45; }
             Text {
@@ -49,45 +64,98 @@ export component HomeScreen inherits Screen {
         ScrollPage {
             vertical-stretch: 1;
             bottom-inset: root.bottom-inset;
-            spacing: 13px;
+            // Les carrousels vont d'un bord à l'autre de l'écran : chaque section pose
+            // elle-même sa marge.
+            margin: 0px;
+            spacing: 0px;
+            content-y <=> HomeState.scroll;
 
-            SectionHeader {
-                text: "Vos playlists";
-                action: "Tout voir";
-                action-clicked => { NavState.select-tab(Tabs.playlists); }
-            }
-            CollectionGrid {
-                playlists: LibraryState.playlists;
-                favorites-count: LibraryState.favorites-count;
-                limit: 4;
-                open-favorites => { LibraryState.open-favorites(); }
-                open-playlist(id) => { LibraryState.open-playlist(id); }
+            if HomeState.played.length > 0: Rectangle {
+                height: 188px;
+                SectionHeader {
+                    x: Theme.page-margin;
+                    y: 0px;
+                    width: parent.width - 2 * Theme.page-margin;
+                    text: "Écoutés récemment";
+                    action: "Tout voir";
+                    action-clicked => { HomeState.show-history(); }
+                }
+                CoverCarousel {
+                    x: 0px;
+                    y: 38px;
+                    width: parent.width;
+                    items: HomeState.played;
+                    scroll <=> HomeState.played-scroll;
+                    clicked(id) => { LibraryState.open-album(id); }
+                }
             }
 
-            Rectangle { height: 6px; }
-            SectionHeader { text: NavState.empty-library ? "Ta bibliothèque est vide" : "Toute la bibliothèque"; }
-            GlassCard {
-                VerticalLayout {
-                    padding: Theme.space-l + 2px;
-                    spacing: Theme.space-m;
-                    Text {
-                        text: NavState.empty-library
-                            ? "Associe ce téléphone à onde sur ton PC (onglet Réglages) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde."
-                            : root.count(HomeState.track-count, "titre", "titres") + " sur ce téléphone, sans connexion.";
-                        color: Theme.text-secondary;
-                        font-size: Theme.font-label;
-                        wrap: word-wrap;
-                    }
-                    if !NavState.empty-library: PrimaryButton {
-                        text: "Tout lire";
-                        glyph: Icons.play;
-                        has-icon: true;
-                        haptic: true;
-                        clicked => { LibraryState.play-all(); }
-                    }
-                    if NavState.empty-library: PrimaryButton {
-                        text: "Ouvrir les réglages";
-                        clicked => { NavState.select-tab(Tabs.settings); }
+            Rectangle {
+                height: 36px + grid.height + 20px;
+                SectionHeader {
+                    x: Theme.page-margin;
+                    y: 0px;
+                    width: parent.width - 2 * Theme.page-margin;
+                    text: "Vos playlists";
+                    action: "Tout voir";
+                    action-clicked => { NavState.select-tab(Tabs.playlists); }
+                }
+                grid := CollectionGrid {
+                    x: Theme.page-margin;
+                    y: 36px;
+                    width: parent.width - 2 * Theme.page-margin;
+                    playlists: LibraryState.playlists;
+                    favorites-count: LibraryState.favorites-count;
+                    limit: 4;
+                    open-favorites => { LibraryState.open-favorites(); }
+                    open-playlist(id) => { LibraryState.open-playlist(id); }
+                }
+            }
+
+            if HomeState.added.length > 0: Rectangle {
+                height: 33px + Theme.carousel-height;
+                SectionHeader {
+                    x: Theme.page-margin;
+                    y: 0px;
+                    width: parent.width - 2 * Theme.page-margin;
+                    text: "Ajoutés récemment";
+                    action: "Tout voir";
+                    action-clicked => { HomeState.show-added(); }
+                }
+                CoverCarousel {
+                    x: 0px;
+                    y: 33px;
+                    width: parent.width;
+                    items: HomeState.added;
+                    scroll <=> HomeState.added-scroll;
+                    clicked(id) => { LibraryState.open-album(id); }
+                }
+            }
+
+            if NavState.empty-library: Rectangle {
+                height: card.preferred-height;
+                card := GlassCard {
+                    x: Theme.page-margin;
+                    width: parent.width - 2 * Theme.page-margin;
+                    VerticalLayout {
+                        padding: Theme.space-l + 2px;
+                        spacing: Theme.space-m;
+                        Text {
+                            text: "Ta bibliothèque est vide.";
+                            color: Theme.text;
+                            font-size: Theme.font-heading;
+                            font-weight: Theme.weight-bold;
+                        }
+                        Text {
+                            text: "Associe ce téléphone à onde sur ton PC (onglet Réglages) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde.";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-label;
+                            wrap: word-wrap;
+                        }
+                        PrimaryButton {
+                            text: "Ouvrir les réglages";
+                            clicked => { NavState.select-tab(Tabs.settings); }
+                        }
                     }
                 }
             }

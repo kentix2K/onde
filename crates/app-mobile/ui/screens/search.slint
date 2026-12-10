@@ -1,26 +1,59 @@
-// Onglet Recherche : champ et résultats (recherche floue, faite par Rust hors du thread UI).
-// Version provisoire du socle « Glace » (écran sans maquette : champ et lignes de la maquette
-// Bibliothèque).
+// Onglet Recherche : champ, puis les résultats par sorte (Titres / Albums / Artistes), dans
+// le langage visuel de la maquette Bibliothèque (écran sans maquette). La recherche est
+// floue et tolère les fautes de frappe ; elle est faite par Rust hors du thread UI
+// (`src/workers.rs`, `src/app/search_view.rs`).
+//
+// Données : `SearchState` ; les morceaux trouvés sont dans `LibraryState.tracks` (le modèle de
+// morceaux partagé), le texte dans `LibraryState.query`.
 import { Theme } from "../theme.slint";
 import { Icons } from "../icons.slint";
+import { AlbumRow } from "../types.slint";
 import { NavState, LibraryState } from "../state.slint";
 import { Screen, ScreenHeader, EmptyState } from "../components/screen.slint";
+import { SegmentedControl } from "../components/chips.slint";
 import { TextField } from "../components/inputs.slint";
 import { ListView } from "../components/lists.slint";
 import { TrackItem } from "../components/track-item.slint";
+import { AlbumGridRow } from "../components/album-grid.slint";
+import { GroupRow, GroupItem } from "../components/group-item.slint";
+
+export global SearchState {
+    // Des résultats sont affichés (un texte a été cherché et la réponse est arrivée).
+    in property <bool> searched;
+    // « 12 titres · 3 albums · 2 artistes ».
+    in property <string> summary;
+    in property <int> track-count;
+    in property <int> album-count;
+    in property <int> artist-count;
+    in property <[AlbumRow]> album-rows;
+    in property <[GroupRow]> artists;
+    // Sorte de résultats affichée : 0 titres, 1 albums, 2 artistes.
+    in-out property <int> mode;
+    // Position de la liste d'albums ou d'artistes (celle des morceaux est
+    // `LibraryState.tracks-scroll`).
+    in-out property <length> list-scroll;
+    // Artiste touché (numéro de la ligne `GroupRow.id`).
+    callback open-artist(int);
+}
 
 export component SearchScreen inherits Screen {
+    // Grille d'albums : comme dans la Bibliothèque.
+    property <int> per-row: root.width > 600px ? 3 : 2;
+    property <length> gap: 10px;
+    property <length> cell: (root.width - 2 * Theme.page-margin - (root.per-row - 1) * root.gap) / root.per-row;
+    property <int> shown: SearchState.mode == 0 ? SearchState.track-count : (SearchState.mode == 1 ? SearchState.album-count : SearchState.artist-count);
+
     VerticalLayout {
         padding-top: root.safe-top;
         ScreenHeader {
             title: "Recherche";
-            subtitle: NavState.list-subtitle;
+            subtitle: SearchState.searched ? SearchState.summary : "Titres, albums, artistes";
         }
         Rectangle {
-            height: 8px + Theme.field-height + 18px;
+            height: 13px + Theme.field-height + 15px;
             field := TextField {
                 x: Theme.page-margin;
-                y: 8px;
+                y: 13px;
                 width: parent.width - 2 * Theme.page-margin;
                 glyph: Icons.search;
                 has-icon: true;
@@ -32,9 +65,24 @@ export component SearchScreen inherits Screen {
                 accepted => { self.clear-focus(); }
             }
         }
+        if SearchState.searched: Rectangle {
+            height: Theme.chip-height + 17px;
+            SegmentedControl {
+                x: Theme.page-margin;
+                y: 0px;
+                width: parent.width - 2 * Theme.page-margin;
+                labels: ["Titres", "Albums", "Artistes"];
+                current: SearchState.mode;
+                selected(i) => {
+                    field.clear-focus();
+                    SearchState.mode = i;
+                }
+            }
+        }
         Rectangle {
             vertical-stretch: 1;
-            ListView {
+
+            if SearchState.searched && SearchState.mode == 0: ListView {
                 bottom-inset: root.bottom-inset;
                 content-y <=> LibraryState.tracks-scroll;
                 for row[i] in LibraryState.tracks: TrackItem {
@@ -53,9 +101,46 @@ export component SearchScreen inherits Screen {
                     }
                 }
             }
-            if LibraryState.query == "": EmptyState {
+
+            if SearchState.searched && SearchState.mode == 1: ListView {
+                bottom-inset: root.bottom-inset;
+                content-y <=> SearchState.list-scroll;
+                for arow[i] in SearchState.album-rows: AlbumGridRow {
+                    albums: arow;
+                    cell: root.cell;
+                    gap: root.gap;
+                    last: i == SearchState.album-rows.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    open(id) => {
+                        field.clear-focus();
+                        LibraryState.open-album(id);
+                    }
+                }
+            }
+
+            if SearchState.searched && SearchState.mode == 2: ListView {
+                bottom-inset: root.bottom-inset;
+                content-y <=> SearchState.list-scroll;
+                for group[i] in SearchState.artists: GroupItem {
+                    item: group;
+                    last: i == SearchState.artists.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    clicked => {
+                        field.clear-focus();
+                        SearchState.open-artist(group.id);
+                    }
+                }
+            }
+
+            if !SearchState.searched: EmptyState {
                 height: parent.height - root.bottom-inset;
-                text: NavState.empty-library ? "Ta bibliothèque est vide." : "Cherche un titre, un artiste ou un album.\nLes fautes de frappe sont tolérées.";
+                text: NavState.empty-library ? "Ta bibliothèque est vide."
+                    : (LibraryState.query == "" ? "Cherche un titre, un artiste ou un album.\nLes fautes de frappe sont tolérées." : "");
+            }
+            if SearchState.searched && root.shown == 0: EmptyState {
+                height: parent.height - root.bottom-inset;
+                text: SearchState.mode == 0 ? "Aucun titre ne correspond à « " + LibraryState.query + " »."
+                    : (SearchState.mode == 1 ? "Aucun album ne correspond à « " + LibraryState.query + " »." : "Aucun artiste ne correspond à « " + LibraryState.query + " ».");
             }
         }
     }

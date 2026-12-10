@@ -1,0 +1,59 @@
+// Trois barres d'égaliseur : le morceau en cours dans une liste (maquette Bibliothèque).
+// À l'arrêt (`running` faux), les barres ont la forme de la maquette. En marche, elles
+// changent de hauteur à pas lents (`Motion.eq-step`), sans interpolation : un `Timer` et
+// quelques redessins par seconde d'un carré de 26 points, au lieu d'une animation continue
+// qui redessinerait l'écran à chaque image (sur iPhone, chaque redessin refiltre aussi le
+// flou des barres flottantes). Le `Timer` n'existe que tant que la ligne est à l'écran, et ne
+// tourne que si `running` est vrai (lecture en cours, appli au premier plan, liste visible).
+import { Theme, Motion } from "../theme.slint";
+
+export component EqBars inherits Rectangle {
+    in property <bool> running;
+    in property <color> tint: Theme.accent;
+    in property <length> size: 26px;
+    // Position dans le cycle (0 : forme de la maquette).
+    property <int> phase;
+    // Hauteur de chaque barre à chaque pas, dans une boîte de 24 (comme les icônes).
+    property <[float]> left: [10.1, 6.0, 12.5, 8.0, 14.0, 9.0, 5.0, 11.5];
+    property <[float]> middle: [14.6, 9.5, 5.5, 13.0, 7.0, 15.0, 11.0, 6.5];
+    property <[float]> right: [8.1, 13.0, 9.0, 4.5, 11.5, 6.0, 14.0, 10.0];
+    property <length> unit: root.size / 24;
+    width: root.size;
+    height: root.size;
+
+    changed running => {
+        if (!root.running) {
+            root.phase = 0;
+        }
+    }
+    Timer {
+        interval: Motion.eq-step;
+        running: root.running;
+        triggered => { root.phase = mod(root.phase + 1, 8); }
+    }
+
+    Rectangle {
+        x: 5.2 * root.unit;
+        y: 19.3 * root.unit - self.height;
+        width: 2.6 * root.unit;
+        height: root.left[root.phase] * root.unit;
+        border-radius: self.width / 2;
+        background: root.tint;
+    }
+    Rectangle {
+        x: 10.7 * root.unit;
+        y: 19.3 * root.unit - self.height;
+        width: 2.6 * root.unit;
+        height: root.middle[root.phase] * root.unit;
+        border-radius: self.width / 2;
+        background: root.tint;
+    }
+    Rectangle {
+        x: 16.2 * root.unit;
+        y: 19.3 * root.unit - self.height;
+        width: 2.6 * root.unit;
+        height: root.right[root.phase] * root.unit;
+        border-radius: self.width / 2;
+        background: root.tint;
+    }
+}

@@ -4,6 +4,8 @@
 mod app;
 mod appearance;
 mod art;
+mod browse;
+mod clock;
 mod covers_ui;
 mod diag;
 mod models;
@@ -69,8 +71,8 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     appearance::init(&ui, &paths.data_dir, look);
     let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(cover_tx)));
-    let search_tx = workers::spawn_search(lib.clone(), |generation, ids| {
-        post(move |a| a.search_done(generation, ids))
+    let search_tx = workers::spawn_search(lib.clone(), |generation, lib, found| {
+        post(move |a| a.search_done(generation, lib, found))
     });
 
     let app = Rc::new(RefCell::new(App::new(

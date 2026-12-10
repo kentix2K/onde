@@ -313,3 +313,50 @@ mais les modèles, les images et l'arbre d'éléments sont les mêmes.
   d'onglets et du mini-lecteur sur iPhone. Il ne joue qu'aux redessins (1 à 2 par seconde en
   lecture au premier plan, aucun au repos ni en arrière-plan) et se coupe dans Réglages (« Verre
   dépoli »).
+
+## Appli iPhone, écrans Accueil / Bibliothèque / Playlists / Recherche — 10 décembre 2026
+
+Même protocole que le socle (fenêtre de test sur PC, rendu logiciel, 10 007 morceaux, son coupé,
+`tools/ui-test/measure-mobile.ps1 -Touch -Secs 60 -ListSecs 60`). « Avant » = socle (`47c3fc8`),
+« après » = ces écrans ; les deux exe mesurés le même jour, l'un après l'autre.
+
+| Mesure | Avant (socle) | Après | Remarque |
+|---|---|---|---|
+| RAM au repos, liste des morceaux affichée | 9,1 – 9,5 Mo | **10,0 – 10,2 Mo** | 2 essais chacun ; voir ci-dessous |
+| RAM après défilement réel (20 glissements) | 9,5 – 9,9 Mo | **11,0 – 11,5 Mo** | liste triée par titre : une pochette différente à chaque ligne (cache des petites plafonné à 1 Mo), au lieu de quelques albums du même artiste |
+| RAM en lecture, liste affichée | 12,5 – 12,7 Mo | **13,7 – 14,2 Mo** | |
+| RAM en lecture, « Lecture en cours » ouvert | 12,7 – 12,8 Mo | **13,6 – 13,7 Mo** | |
+| CPU au repos | 0 % | 0 % | aucun timer, aucune animation au repos |
+| CPU en lecture, liste affichée, 60 s, morceaux de 4 s | 0,42 – 0,44 % | **0,44 %** | l'égaliseur animé tourne tant que la ligne du morceau est à l'écran |
+| CPU en lecture, « Lecture en cours » ouvert, 60 s, morceaux de 4 s | 0,39 – 0,65 % | **0,42 – 0,47 %** | égaliseur arrêté (liste recouverte) |
+
+- **D'où vient la mémoire en plus** (+0,7 Mo au repos, +1,2 à 1,5 Mo en lecture) : l'Accueil,
+  premier écran affiché, montre jusqu'à 16 pochettes dans ses deux carrousels. Elles sont
+  décodées en 160 px (77 Ko chacune, au lieu de 197 Ko en 256 px) et rendues quand on quitte
+  l'onglet. Relevé à part, même session : Accueil 10,4 Mo, onglet Playlists juste après
+  9,5 Mo, liste des morceaux 10,0 Mo. Restent le nouveau thread de calcul (`onde-browse`), la
+  dernière liste gardée pour l'onglet Bibliothèque (40 Ko pour 10 000 morceaux), l'index A–Z
+  et les éléments d'interface en plus. Une première version (pochettes de 256 px, 10 par
+  carrousel, jamais rendues) montait à 19 Mo après un tour des écrans. Piste si l'on veut
+  reprendre 0,5 Mo sur l'Accueil : ne décoder que les cartes visibles des carrousels.
+- **Égaliseur animé du morceau en cours** (`tools/ui-test/measure-mobile-eq.ps1` : même morceau
+  de 3 min 13, 60 s avec sa ligne à l'écran puis 60 s avec la liste remontée ailleurs) :
+
+  | Pas de l'animation | Ligne à l'écran | Ligne hors de l'écran | Coût |
+  |---|---|---|---|
+  | 250 ms (4 par seconde), 2 essais | 0,52 % / 0,70 % | 0,39 % / 0,50 % | 0,13 à 0,21 % d'un cœur |
+  | **300 ms (retenu)**, 2 essais | 0,39 % / 0,50 % | 0,29 % / 0,39 % | **0,10 % d'un cœur** |
+
+  À 4 pas par seconde le coût frôlait la limite fixée (0,2 % d'un cœur) : l'animation a été
+  ralentie à un pas toutes les 300 ms. C'est un `Timer` qui change la hauteur de trois
+  rectangles, sans interpolation : chaque pas redessine un carré de 26 points. Elle ne tourne
+  que ligne à l'écran, lecture en cours, appli au premier plan et liste non recouverte. Les
+  essais à 250 ms incluaient un ou deux changements de morceau (filtre moins précis).
+- **Non mesurable depuis ce PC** : sur iPhone, Skia redessine tout l'écran à chaque pas (et
+  refiltre le flou des deux barres flottantes) ; le coût réel de l'égaliseur y est donc plus
+  élevé que dans la fenêtre de test, sans que l'on puisse le chiffrer ici. Il se règle en un
+  seul endroit (`Motion.eq-step`, `ui/theme.slint`).
+- Calculs hors du thread UI (thread `onde-browse`, bibliothèque de 10 007 morceaux) : liste
+  filtrée ou triée, regroupements, index alphabétique. **Non chronométrés** : dans les essais,
+  la liste était à l'écran à la capture suivante (prise 0,6 s après la frappe simulée), ce
+  qui ne donne qu'une borne large.

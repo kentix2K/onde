@@ -1,0 +1,61 @@
+// Index alphabétique A–Z posé sur le bord droit d'une liste triée (maquette Bibliothèque).
+// Toucher une lettre, ou glisser le doigt le long de l'index, appelle `picked` avec le numéro
+// de la lettre (0 pour A) : à l'appelant de faire sauter sa liste à la section. Un léger
+// retour haptique marque chaque changement de lettre.
+//
+// L'index est une bande tactile posée DEVANT la liste (pas dans la liste) : le doigt y est
+// pris en charge dès l'appui, sans les 100 ms pendant lesquelles un `Flickable` retient un
+// appui avant de le donner à ses enfants.
+import { Theme } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+
+export component AlphaIndex inherits Rectangle {
+    // Hauteur disponible : si elle manque (petit écran), les lettres se resserrent.
+    in property <length> available: 26 * Theme.index-pitch;
+    out property <bool> pressed: ta.pressed;
+    callback picked(int);
+    property <[string]> letters: ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"];
+    property <length> pitch: min(Theme.index-pitch, root.available / 26);
+    // Zone tactile plus large que les lettres, jusqu'au bord de l'écran.
+    width: 32px;
+    height: 26 * root.pitch;
+
+    for letter[i] in root.letters: Text {
+        // Lettres centrées à 21 points du bord droit, comme sur la maquette.
+        x: 0px;
+        y: i * root.pitch;
+        width: 22px;
+        height: root.pitch;
+        text: letter;
+        color: Theme.primary;
+        font-size: min(Theme.font-index, root.pitch * 0.8);
+        font-weight: Theme.weight-bold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        // Dernière lettre signalée pendant ce geste (-1 : aucune).
+        property <int> last: -1;
+        function pick() {
+            let i = clamp(floor(self.mouse-y / root.pitch), 0, 25);
+            if (i != self.last) {
+                self.last = i;
+                Gesture.haptic();
+                root.picked(i);
+            }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.last = -1;
+                Gesture.haptic-prepare();
+                self.pick();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.pick();
+            }
+        }
+    }
+}

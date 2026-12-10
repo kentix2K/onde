@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
 use onde_import::external::External;
-use onde_library::{Library, ScanOptions, Searcher, TrackId, covers, scan, store};
+use onde_library::{AlbumId, Library, ScanOptions, Searcher, TrackId, covers, scan, store};
 use onde_sync::manifest::Manifest;
 
 pub enum SearchMsg {
@@ -13,10 +13,20 @@ pub enum SearchMsg {
     Query { generation: u64, text: String },
 }
 
-/// Thread de recherche : ne traite que la dernière requête reçue.
+/// Résultats d'une recherche, du plus pertinent au moins pertinent dans chaque liste.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    pub tracks: Vec<TrackId>,
+    pub albums: Vec<AlbumId>,
+    /// Artistes, prêts à afficher (nombre de titres, pochette).
+    pub artists: Vec<crate::browse::Group>,
+}
+
+/// Thread de recherche : ne traite que la dernière requête reçue. `deliver` reçoit le numéro
+/// de la requête, l'index sur lequel elle a porté et ce qui a été trouvé.
 pub fn spawn_search(
     lib: Arc<Library>,
-    deliver: impl Fn(u64, Vec<TrackId>) + Send + 'static,
+    deliver: impl Fn(u64, Arc<Library>, Found) + Send + 'static,
 ) -> Sender<SearchMsg> {
     let (tx, rx): (Sender<SearchMsg>, Receiver<SearchMsg>) = crossbeam_channel::unbounded();
     let _ = std::thread::Builder::new()
@@ -40,8 +50,15 @@ pub fn spawn_search(
                     SearchMsg::Query { generation, text } => {
                         // Index de vocabulaire construit à la première recherche seulement
                         // (pas de travail au démarrage si l'on ne cherche pas).
-                        let r = searcher.search(&lib, &text);
-                        deliver(generation, r.tracks);
+                        let tracks = searcher.search(&lib, &text).tracks;
+                        // Albums et artistes : même correspondance floue, sur leurs noms.
+                        let groups = searcher.search_groups(&lib, &text);
+                        let found = Found {
+                            tracks,
+                            albums: groups.albums,
+                            artists: crate::browse::artist_groups(&lib, &groups.artists),
+                        };
+                        deliver(generation, lib.clone(), found);
                     }
                 }
             }

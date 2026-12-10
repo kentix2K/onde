@@ -214,6 +214,8 @@ export component TextField inherits Rectangle {
                 }
             }
         }
-        if root.clearable && root.text == "": Rectangle { width: 12px; }
+        // Champ vide : le texte d'invite va presque jusqu'au bord (maquette Bibliothèque :
+        // « Rechercher dans votre bibliothèque… » tient en entier dans un champ de 303 points).
+        if root.clearable && root.text == "": Rectangle { width: 0px; }
     }
 }

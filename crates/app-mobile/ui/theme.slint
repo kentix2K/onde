@@ -244,6 +244,25 @@ export global Theme {
     // ---- Ombre douce sous les surfaces de verre et les pochettes
     out property <length> shadow-blur: 16px;
     out property <length> shadow-y: 6px;
+
+    // ---- Écrans Accueil et Bibliothèque (relevés sur la maquette, comme le reste)
+    // Carrousel de pochettes de l'Accueil : cartes un peu plus hautes que larges.
+    out property <length> carousel-width: 112px;
+    out property <length> carousel-height: 121px;
+    out property <length> carousel-gap: 8px;
+    out property <length> carousel-radius: 17px * self.palette.rounding;
+    // Liseré clair et franc autour d'une carte du carrousel (2 points).
+    out property <color> rim-strong: self.palette.glass-border.with-alpha(0.85);
+    // Index alphabétique A–Z : pas entre deux lettres, taille des lettres, et place qu'il
+    // prend à droite d'une liste (le surlignage du morceau en cours s'arrête avant lui).
+    out property <length> index-pitch: 14.13px;
+    out property <length> font-index: 11.3px;
+    out property <length> index-gutter: 12px;
+    // Bouton carré à droite d'un champ (tri) : côté, rayon, et verre plus soutenu que les
+    // pastilles (la pastille assombrie par la couleur principale).
+    out property <length> square-button: 40px;
+    out property <length> radius-button: 13px * self.palette.rounding;
+    out property <brush> chip-deep: @linear-gradient(180deg, self.palette.chip-top.mix(self.palette.primary, 0.88) 0%, self.palette.chip-bottom.mix(self.palette.primary, 0.82) 100%);
 }
 
 // Animations : courtes (200 à 300 ms), courbes douces. Jamais d'animation qui tourne au
@@ -255,4 +274,7 @@ export global Motion {
     out property <duration> slow: 280ms;      // écran plein cadre qui monte ou descend
     out property <easing> ease: cubic-bezier(0.25, 0.1, 0.25, 1);
     out property <easing> ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    // Pas de l'égaliseur animé du morceau en cours (un peu plus de 3 changements par seconde : voir
+    // `components/eq-bars.slint` et PERF.md).
+    out property <duration> eq-step: 300ms;
 }

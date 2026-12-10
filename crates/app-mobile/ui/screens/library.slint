@@ -1,103 +1,268 @@
-// Onglet Bibliothèque : morceaux ou albums (contrôle segmenté).
-// Version provisoire du socle « Glace » : listes existantes, dans la mise en page de la
-// maquette (`docs/design/glace-accueil-bibliotheque-reglages.png`). Restent à faire par l'écran
-// définitif : champ de recherche intégré, Artistes, Dossiers, index alphabétique.
+// Onglet Bibliothèque (maquette `docs/design/glace-accueil-bibliotheque-reglages.png`) :
+// titre, sous-titre « X titres · X,X Go sur l'appareil », segments Titres / Albums / Artistes
+// (/ Dossiers), champ « Rechercher dans votre bibliothèque… » qui filtre la liste, bouton de
+// tri, puis la liste virtualisée avec son index alphabétique A–Z.
+//
+// - Le segment « Dossiers » n'apparaît que si la musique est rangée dans au moins deux
+//   dossiers (`LibraryUi.has-folders`) : la musique reçue du PC arrive à plat dans un seul.
+// - L'index A–Z n'apparaît que sur une liste triée par ordre alphabétique (`index-shown`) ;
+//   sinon la liste garde son repère de défilement.
+// - L'icône réglettes en haut à droite de la maquette n'a pas de fonction : retirée. Celle
+//   à droite du champ est le bouton de tri (menu `SortSheet`, posé par `mobile.slint`).
+//
+// Positions relevées sur la maquette (points, zone système de 59) : segments de 152 à 188,
+// champ de 208 à 249 (bouton de tri de 334 à 374), liste à partir de 266, lettre « A »
+// centrée à 303, lettres tous les 14,1 points, centrées à 21 points du bord droit.
+//
+// Données : `LibraryUi` (rempli côté Rust par `src/app/library_view.rs`), et `LibraryState`
+// pour ce que le socle partage déjà (morceaux, albums, vue courante).
 import { Theme } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Glyph, Icons } from "../icons.slint";
 import { NavState, LibraryState } from "../state.slint";
 import { Screen, ScreenHeader, EmptyState } from "../components/screen.slint";
 import { SegmentedControl } from "../components/chips.slint";
+import { TextField } from "../components/inputs.slint";
 import { ListView } from "../components/lists.slint";
 import { TrackItem } from "../components/track-item.slint";
-import { Cover } from "../components/cover.slint";
+import { AlbumGridRow } from "../components/album-grid.slint";
+import { GroupRow, GroupItem } from "../components/group-item.slint";
+import { AlphaIndex } from "../components/alpha-index.slint";
+import { Icon } from "../components/icon.slint";
+import { ActionSheet, SheetAction } from "../components/sheet.slint";
+
+export global LibraryUi {
+    // « 1 248 titres · 6,2 Go sur l'appareil ».
+    in property <string> subtitle;
+    // La musique est rangée dans plusieurs dossiers : le segment « Dossiers » a un sens.
+    in property <bool> has-folders;
+    // Ordre de tri de la vue courante (numéro dans le menu de tri de cette vue).
+    in property <int> sort;
+    // Texte du champ de recherche (filtre de la liste).
+    in-out property <string> filter;
+    // La liste affichée est filtrée par ce texte ; nombre d'éléments qu'elle contient ;
+    // vrai tant que la liste demandée n'est pas arrivée (quelques millisecondes).
+    in property <bool> filtered;
+    in property <int> count;
+    in property <bool> loading;
+    // Artistes ou dossiers (segments 2 et 3).
+    in property <[GroupRow]> groups;
+    // Index alphabétique : affiché ?, et pour chaque lettre (A = 0) la position du premier
+    // élément de la liste à cette lettre ou après.
+    in property <bool> index-shown;
+    in property <[int]> letter-rows;
+    // Position de la liste d'albums, d'artistes ou de dossiers (celle des morceaux est
+    // `LibraryState.tracks-scroll`, partagée avec la vue détail).
+    in-out property <length> list-scroll;
+    // Menu de tri ouvert.
+    in-out property <bool> sort-menu;
+    callback set-sort(int);
+    callback filter-changed(string);
+    // Artiste ou dossier touché (numéro de la ligne `GroupRow.id`).
+    callback open-group(int);
+}
+
+// Menu du bouton de tri : les ordres proposés pour la vue courante, celui en cours coché.
+// À instancier dans la fenêtre (il la recouvre) : `if LibraryUi.sort-menu: SortSheet { }`.
+//
+// Les cinq lignes sont déclarées une à une (celles en trop pour la vue sont repliées) plutôt
+// que par un `for` : la carte d'`ActionSheet` calcule sa position une seule fois, à sa
+// création, et doit alors connaître sa hauteur définitive.
+component SortOption inherits SheetAction {
+    in property <int> index;
+    in property <[string]> options;
+    property <Glyph> check: { line: true, path: "M5 12.6 L10 17.4 L19.2 7" };
+    property <Glyph> none: { line: true, path: "" };
+    visible: root.index < root.options.length;
+    height: self.visible ? 52px : 0px;
+    glyph: root.index == LibraryUi.sort ? root.check : root.none;
+    active: root.index == LibraryUi.sort;
+    text: root.options[root.index];
+    clicked => {
+        Gesture.haptic();
+        LibraryUi.set-sort(root.index);
+        LibraryUi.sort-menu = false;
+    }
+}
+
+export component SortSheet inherits ActionSheet {
+    property <int> view: LibraryState.library-view;
+    property <[string]> options: root.view == 0 ? ["Titre", "Artiste", "Album", "Durée", "Ajout récent"]
+        : (root.view == 1 ? ["Titre de l'album", "Artiste", "Ajout récent"] : ["Nom", "Nombre de titres"]);
+    title: "Trier";
+    subtitle: root.view == 0 ? "Titres" : (root.view == 1 ? "Albums" : (root.view == 2 ? "Artistes" : "Dossiers"));
+    dismissed => { LibraryUi.sort-menu = false; }
+    SortOption { index: 0; options: root.options; }
+    SortOption { index: 1; options: root.options; }
+    SortOption { index: 2; options: root.options; }
+    SortOption { index: 3; options: root.options; }
+    SortOption { index: 4; options: root.options; }
+}
 
 export component LibraryScreen inherits Screen {
-    // Largeur d'une pochette de la grille (2 par ligne, 3 sur un écran large : voir
-    // `App::layout_changed`).
+    property <int> view: LibraryState.library-view;
+    // Place prise à droite par l'index alphabétique (0 s'il n'est pas affiché).
+    property <length> gutter: LibraryUi.index-shown ? Theme.index-gutter : 0px;
+    // Grille d'albums : 2 par ligne, 3 sur un écran large (voir `App::layout_changed`).
     property <int> per-row: root.width > 600px ? 3 : 2;
     property <length> gap: 10px;
-    property <length> cell: (root.width - 2 * Theme.page-margin - (root.per-row - 1) * root.gap) / root.per-row;
+    property <length> cell: (root.width - 2 * Theme.page-margin - root.gutter - (root.per-row - 1) * root.gap) / root.per-row;
+    // Réglettes du bouton de tri, telles que la maquette les dessine : trois traits, un rond
+    // au bout du premier et dans le troisième, le deuxième coupé.
+    property <Glyph> sliders: { line: true, path: "M4.50 5.85 a0.70 0.70 0 1 0 1.40 0 a0.70 0.70 0 1 0 -1.40 0 Z M9.8 5.85 H20.5 M3.5 12 H12.2 M14.9 12 H20.5 M3.5 18.15 H9.6 M12.90 18.15 a0.70 0.70 0 1 0 1.40 0 a0.70 0.70 0 1 0 -1.40 0 Z M17.4 18.15 H20.5" };
+    // Hauteur d'une ligne de la liste courante, et nombre d'éléments par ligne.
+    property <length> row-pitch: root.view == 1 ? root.cell + 62px : Theme.row-height;
+    property <int> per-line: root.view == 1 ? root.per-row : 1;
+
+    // Saut à la section d'une lettre (index alphabétique).
+    function jump(letter: int) {
+        let row = floor(LibraryUi.letter-rows[letter] / root.per-line);
+        let lines = ceil(LibraryUi.count / root.per-line);
+        // Jamais plus loin que la fin de la liste (la dernière ligne s'allonge de
+        // `bottom-inset` pour remonter au-dessus des barres flottantes).
+        let y = min(row * root.row-pitch, max(0px, lines * root.row-pitch + root.bottom-inset - list-area.height));
+        if (root.view == 0) {
+            LibraryState.tracks-scroll = -y;
+        } else {
+            LibraryUi.list-scroll = -y;
+        }
+    }
 
     VerticalLayout {
         padding-top: root.safe-top;
         ScreenHeader {
             title: "Bibliothèque";
-            subtitle: NavState.list-subtitle;
+            subtitle: LibraryUi.subtitle;
         }
         Rectangle {
-            height: 13px + Theme.chip-height + 16px;
+            height: 127px;
             SegmentedControl {
                 x: Theme.page-margin;
                 y: 13px;
                 width: parent.width - 2 * Theme.page-margin;
-                labels: ["Titres", "Albums"];
-                current: LibraryState.library-view;
-                selected(i) => { LibraryState.set-library-view(i); }
+                labels: LibraryUi.has-folders ? ["Titres", "Albums", "Artistes", "Dossiers"] : ["Titres", "Albums", "Artistes"];
+                current: root.view;
+                selected(i) => {
+                    field.clear-focus();
+                    LibraryState.set-library-view(i);
+                }
+            }
+            field := TextField {
+                x: Theme.page-margin;
+                y: 69px;
+                width: sort.x - 9px - self.x;
+                glyph: Icons.search;
+                has-icon: true;
+                clearable: true;
+                placeholder: "Rechercher dans votre bibliothèque…";
+                text <=> LibraryUi.filter;
+                edited(t) => { LibraryUi.filter-changed(t); }
+                // Touche « retour » du clavier : on le referme.
+                accepted => { self.clear-focus(); }
+            }
+            // Bouton de tri : carré de verre soutenu, réglettes.
+            sort := Rectangle {
+                x: parent.width - Theme.page-margin + 3px - self.width;
+                y: 69px + (Theme.field-height - self.height) / 2;
+                width: Theme.square-button;
+                height: Theme.square-button;
+                border-radius: Theme.radius-button;
+                background: Theme.chip-deep;
+                drop-shadow-blur: 8px;
+                drop-shadow-offset-y: 3px;
+                drop-shadow-color: Theme.shadow;
+                if sort-ta.pressed: Rectangle {
+                    border-radius: parent.border-radius;
+                    background: Theme.pressed;
+                }
+                Icon { glyph: root.sliders; size: 22px; weight: 2.4; tint: Theme.text; }
+                sort-ta := TouchArea {
+                    clicked => {
+                        field.clear-focus();
+                        Gesture.haptic();
+                        LibraryUi.sort-menu = true;
+                    }
+                }
             }
         }
-        Rectangle {
+        list-area := Rectangle {
             vertical-stretch: 1;
 
-            if LibraryState.library-view == 0: ListView {
+            if root.view == 0: ListView {
                 bottom-inset: root.bottom-inset;
+                thumb: !LibraryUi.index-shown;
+                scrubber: !LibraryUi.index-shown;
                 content-y <=> LibraryState.tracks-scroll;
                 for row[i] in LibraryState.tracks: TrackItem {
                     track: row;
                     index: i;
                     last: i == LibraryState.tracks.length - 1;
                     bottom-inset: root.bottom-inset;
-                    play => { LibraryState.play-track(i); }
+                    index-gutter: root.gutter;
+                    play => {
+                        field.clear-focus();
+                        LibraryState.play-track(i);
+                    }
                     queue-next(index) => { LibraryState.queue-track(index); }
-                    more => { LibraryState.menu-row = i; }
+                    more => {
+                        field.clear-focus();
+                        LibraryState.menu-row = i;
+                    }
                 }
             }
 
             // Grille d'albums : une ligne de la liste = `per-row` albums.
-            if LibraryState.library-view == 1: ListView {
+            if root.view == 1: ListView {
                 bottom-inset: root.bottom-inset;
-                for arow[i] in LibraryState.album-rows: Rectangle {
-                    height: root.cell + 62px + (i == LibraryState.album-rows.length - 1 ? root.bottom-inset : 0px);
-                    for cell[j] in arow.cells: Rectangle {
-                        x: Theme.page-margin + j * (root.cell + root.gap);
-                        y: 0px;
-                        width: root.cell;
-                        height: root.cell + 54px;
-                        opacity: cell-ta.pressed ? 0.7 : 1;
-                        Cover {
-                            x: 0px;
-                            y: 0px;
-                            size: root.cell;
-                            radius: Theme.radius-m;
-                            rim: 1.5px;
-                            source: cell.cover;
-                            loaded: cell.has-cover;
-                        }
-                        Text {
-                            x: 4px;
-                            y: root.cell + 8px;
-                            width: parent.width - 8px;
-                            text: cell.title;
-                            color: Theme.text;
-                            font-size: Theme.font-body;
-                            font-weight: Theme.weight-semibold;
-                            overflow: elide;
-                        }
-                        Text {
-                            x: 4px;
-                            y: root.cell + 30px;
-                            width: parent.width - 8px;
-                            text: cell.artist;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-small;
-                            overflow: elide;
-                        }
-                        cell-ta := TouchArea { clicked => { LibraryState.open-album(cell.id); } }
+                thumb: !LibraryUi.index-shown;
+                scrubber: !LibraryUi.index-shown;
+                content-y <=> LibraryUi.list-scroll;
+                for arow[i] in LibraryState.album-rows: AlbumGridRow {
+                    albums: arow;
+                    cell: root.cell;
+                    gap: root.gap;
+                    last: i == LibraryState.album-rows.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    open(id) => {
+                        field.clear-focus();
+                        LibraryState.open-album(id);
                     }
                 }
+            }
+
+            // Artistes, dossiers.
+            if root.view >= 2: ListView {
+                bottom-inset: root.bottom-inset;
+                thumb: !LibraryUi.index-shown;
+                scrubber: !LibraryUi.index-shown;
+                content-y <=> LibraryUi.list-scroll;
+                for group[i] in LibraryUi.groups: GroupItem {
+                    item: group;
+                    folder: root.view == 3;
+                    last: i == LibraryUi.groups.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    index-gutter: root.gutter;
+                    clicked => {
+                        field.clear-focus();
+                        LibraryUi.open-group(group.id);
+                    }
+                }
+            }
+
+            if LibraryUi.index-shown: AlphaIndex {
+                x: parent.width - self.width;
+                y: 30.5px;
+                available: parent.height - root.bottom-inset - self.y;
+                picked(letter) => { root.jump(letter); }
             }
 
             if NavState.empty-library: EmptyState {
                 height: parent.height - root.bottom-inset;
                 text: "Ta bibliothèque est vide.\n\nAssocie ce téléphone à onde sur ton PC (onglet Réglages) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde.";
+            }
+            if !NavState.empty-library && !LibraryUi.loading && LibraryUi.count == 0: EmptyState {
+                height: parent.height - root.bottom-inset;
+                text: LibraryUi.filtered ? "Rien ne correspond à « " + LibraryUi.filter + " »." : "Rien ici pour l'instant.";
             }
         }
     }

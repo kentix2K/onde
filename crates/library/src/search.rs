@@ -20,7 +20,7 @@ use nucleo_matcher::pattern::{Atom, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::index::{Library, TrackSort};
-use crate::model::TrackId;
+use crate::model::{AlbumId, TrackId};
 use crate::pool::StrId;
 
 /// En dessous de ce nombre de résultats, on lance la passe « fautes de frappe ».
@@ -168,6 +168,111 @@ impl Searcher {
         self.last_results = tracks.clone();
         self.last_used_typos = used_typos;
         SearchResult { tracks, used_typos }
+    }
+}
+
+/// Albums et artistes trouvés par [`Searcher::search_groups`], du plus pertinent au moins
+/// pertinent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupResult {
+    pub albums: Vec<AlbumId>,
+    /// Numéros d'artistes (positions dans [`Library::artists`]).
+    pub artists: Vec<u32>,
+}
+
+impl Searcher {
+    /// Albums (titre ou artiste de l'album) et artistes (nom) qui correspondent à la requête :
+    /// même passe fuzzy que pour les morceaux (chaque mot doit apparaître, lettres dans
+    /// l'ordre), sans la passe « fautes de frappe ». Quelques milliers de noms au plus : pas
+    /// de rétrécissement ni de parallélisme.
+    pub fn search_groups(&mut self, lib: &Library, query: &str) -> GroupResult {
+        let q = query.trim();
+        if q.is_empty() {
+            return GroupResult::default();
+        }
+        let pattern = Pattern::parse(q, CaseMatching::Ignore, Normalization::Smart);
+        let atoms = &pattern.atoms;
+        let w = &mut self.main;
+        w.memo.clear();
+        // Somme, sur les mots, du meilleur score parmi les champs ; `None` si un mot manque.
+        let total = |w: &mut Worker, fields: &[StrId]| -> Option<u32> {
+            let mut sum = 0u32;
+            for (k, atom) in atoms.iter().enumerate() {
+                let best = fields
+                    .iter()
+                    .filter_map(|&f| w.score_shared(lib, atom, k, f))
+                    .max()?;
+                sum += u32::from(best);
+            }
+            Some(sum)
+        };
+        // À égalité, l'ordre alphabétique est conservé (tri stable sur des listes déjà triées).
+        let mut albums: Vec<(u32, AlbumId)> = lib
+            .albums_by_title()
+            .iter()
+            .filter_map(|&a| {
+                let rec = lib.album(a)?;
+                Some((total(w, &[rec.title, rec.artist])?, a))
+            })
+            .collect();
+        albums.sort_by_key(|&(s, _)| std::cmp::Reverse(s));
+        let mut artists: Vec<(u32, u32)> = lib
+            .artists_by_name()
+            .iter()
+            .filter_map(|&a| {
+                let rec = lib.artists().get(a as usize)?;
+                Some((total(w, &[rec.name])?, a))
+            })
+            .collect();
+        artists.sort_by_key(|&(s, _)| std::cmp::Reverse(s));
+        w.memo.clear();
+        GroupResult {
+            albums: albums.into_iter().map(|(_, a)| a).collect(),
+            artists: artists.into_iter().map(|(_, a)| a).collect(),
+        }
+    }
+}
+
+/// Filtre strict d'une liste : chaque mot tapé doit figurer tel quel (sans tenir compte de la
+/// casse ni des accents) dans l'un des champs. Contrairement à la recherche floue, l'ordre de
+/// la liste filtrée ne change pas : c'est ce qu'on attend d'un champ « filtrer » posé
+/// au-dessus d'une liste triée.
+#[derive(Debug, Clone, Default)]
+pub struct WordFilter {
+    words: Vec<String>,
+    /// Tampon réutilisé d'un champ à l'autre (pas d'allocation par morceau).
+    buf: String,
+}
+
+impl WordFilter {
+    pub fn new(query: &str) -> Self {
+        WordFilter {
+            words: query.split_whitespace().map(fold).collect(),
+            buf: String::new(),
+        }
+    }
+
+    /// Aucun mot : tout passe.
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
+    }
+
+    /// Vrai si chaque mot du filtre figure dans au moins un des champs.
+    pub fn matches(&mut self, fields: &[&str]) -> bool {
+        if self.words.is_empty() {
+            return true;
+        }
+        // Champs mis bout à bout, séparés par un caractère qu'aucun mot ne contient.
+        self.buf.clear();
+        for f in fields {
+            self.buf.extend(
+                f.chars()
+                    .map(nucleo_matcher::chars::normalize)
+                    .flat_map(char::to_lowercase),
+            );
+            self.buf.push('\n');
+        }
+        self.words.iter().all(|w| self.buf.contains(w.as_str()))
     }
 }
 
@@ -471,6 +576,42 @@ mod tests {
     #[test]
     fn fold_removes_case_and_accents() {
         assert_eq!(fold("Éléphant Café"), "elephant cafe");
+    }
+
+    #[test]
+    fn word_filter_ignores_case_and_accents() {
+        let mut f = WordFilter::new("  ELE cafe ");
+        assert!(!f.is_empty());
+        assert!(f.matches(&["Éléphant", "Au Café"]));
+        assert!(f.matches(&["le café des éléphants"]));
+        // Chaque mot doit figurer ; un mot ne peut pas être à cheval sur deux champs.
+        assert!(!f.matches(&["Éléphant"]));
+        assert!(!WordFilter::new("phantau").matches(&["Éléphant", "Au Café"]));
+        assert!(WordFilter::new("   ").is_empty());
+        assert!(WordFilter::new("").matches(&["n'importe quoi"]));
+    }
+
+    #[test]
+    fn groups_match_album_and_artist_names() {
+        let lib = crate::index::synthetic(200);
+        let mut s = Searcher::new();
+        assert_eq!(s.search_groups(&lib, "  "), GroupResult::default());
+        // Le nom exact d'un artiste le retrouve.
+        let artist = lib.artists_by_name()[0];
+        let name = lib.str(lib.artists()[artist as usize].name).to_string();
+        let r = s.search_groups(&lib, &name);
+        assert!(
+            r.artists.contains(&artist),
+            "artiste « {name} » introuvable"
+        );
+        // Le titre exact d'un album le retrouve.
+        let album = lib.albums_by_title()[0];
+        let title = lib.str(lib.albums()[album as usize].title).to_string();
+        let r = s.search_groups(&lib, &title);
+        assert!(r.albums.contains(&album), "album « {title} » introuvable");
+        // Une suite de lettres absente de tous les noms ne trouve rien.
+        let r = s.search_groups(&lib, "qzxjqzxj");
+        assert!(r.albums.is_empty() && r.artists.is_empty());
     }
 
     #[test]

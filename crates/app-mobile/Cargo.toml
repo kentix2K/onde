@@ -35,6 +35,12 @@ slint = { version = "=1.19.0", default-features = false, features = ["std", "com
 slint = { version = "=1.19.0", default-features = false, features = ["renderer-software"] }
 onde-audio = { version = "0.2.0", path = "../audio" }
 
+# Sur Windows (fenêtre de test) : `GetLocalTime`, pour la salutation de l'Accueil selon l'heure
+# locale (`src/clock.rs`). Crate déjà présente dans l'arbre (winit, cpal...) : rien de plus à
+# compiler.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
 # Sur iPhone : Skia (Metal) pour le rendu, et les API d'Apple pour la lecture (décodage
 # matériel dans le service audio du système, lecture en arrière-plan, écran verrouillé).
 [target.'cfg(target_os = "ios")'.dependencies]
@@ -43,7 +49,7 @@ onde-audio = { version = "0.2.0", path = "../audio" }
 slint = { version = "=1.19.0", default-features = false, features = ["renderer-skia", "unstable-winit-030"] }
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSFileManager", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSFileManager", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError", "NSTimeZone"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "AVPlayer", "AVPlayerItem", "AVAsset", "AVTime", "AVAudioProcessingSettings"] }
 objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMTime"] }

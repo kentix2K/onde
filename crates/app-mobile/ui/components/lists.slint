@@ -21,6 +21,8 @@ export component ListView inherits Rectangle {
     in property <bool> interactive: true;
     // Bande tactile du bord droit : y glisser le doigt parcourt vite une longue liste.
     in property <bool> scrubber: true;
+    // Repère de défilement visible (faux : un index alphabétique le remplace).
+    in property <bool> thumb: true;
     in property <length> bottom-inset;
     out property <length> visible-width <=> fl.width;
     out property <length> visible-height <=> fl.height;
@@ -40,7 +42,7 @@ export component ListView inherits Rectangle {
 
     // Repère de défilement.
     Rectangle {
-        visible: root.scroll-max > 0;
+        visible: root.thumb && root.scroll-max > 0;
         x: parent.width - self.width - 3px;
         y: (root.track-height - self.height) * clamp(-root.content-y / max(1px, root.scroll-max), 0, 1);
         width: scrub.pressed ? 5px : 3px;

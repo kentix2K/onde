@@ -56,6 +56,8 @@ export component CollectionGrid inherits Rectangle {
     in property <[PlaylistItem]> playlists;
     in property <int> favorites-count;
     in property <int> limit;
+    // Les favoris en premier (onglet Playlists) plutôt qu'en dernier (Accueil, maquette).
+    in property <bool> favorites-first;
     callback open-favorites();
     callback open-playlist(int);
     property <length> gap-x: 9px;
@@ -69,20 +71,23 @@ export component CollectionGrid inherits Rectangle {
         return mod(id, 4) == 0 ? Icons.waves : (mod(id, 4) == 1 ? Icons.sun : (mod(id, 4) == 2 ? Icons.moon : Icons.notes));
     }
     height: ceil((root.shown + 1) / 2) * (98px + root.gap-y) - root.gap-y;
+    // Rang de la carte des favoris, et décalage des playlists quand elle passe devant.
+    property <int> favorites-at: root.favorites-first ? 0 : root.shown;
+    property <int> shift: root.favorites-first ? 1 : 0;
     for p[i] in root.playlists: CollectionCard {
         visible: i < root.shown;
-        x: mod(i, 2) * (root.cell + root.gap-x);
-        y: floor(i / 2) * (98px + root.gap-y);
+        x: mod(i + root.shift, 2) * (root.cell + root.gap-x);
+        y: floor((i + root.shift) / 2) * (98px + root.gap-y);
         width: root.cell;
         glyph: root.emblem(p.id);
         title: p.name;
         subtitle: root.titles(p.count);
         clicked => { root.open-playlist(p.id); }
     }
-    // Les favoris ferment la marche, comme sur la maquette.
+    // Les favoris ferment la marche, comme sur la maquette (sauf `favorites-first`).
     CollectionCard {
-        x: mod(root.shown, 2) * (root.cell + root.gap-x);
-        y: floor(root.shown / 2) * (98px + root.gap-y);
+        x: mod(root.favorites-at, 2) * (root.cell + root.gap-x);
+        y: floor(root.favorites-at / 2) * (98px + root.gap-y);
         width: root.cell;
         glyph: Icons.heart;
         dark-icon: true;
