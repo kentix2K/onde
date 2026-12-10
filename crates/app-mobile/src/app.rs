@@ -33,6 +33,8 @@ use onde_sync::userdata::PhoneChanges;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+mod queue_view;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Tracks,
@@ -112,6 +114,8 @@ pub struct App {
     speed: f32,
     /// Confirmation discrète en bas de l'écran (`show_toast`).
     toast: Toast,
+    /// Écran « File d'attente » (voir `app/queue_view.rs`).
+    queue_view: queue_view::QueueView,
 }
 
 thread_local! {
@@ -182,6 +186,7 @@ impl App {
             .unwrap_or_default();
         let sync_found_model = Rc::new(VecModel::default());
         ui.set_sync_found(ModelRc::from(sync_found_model.clone()));
+        let queue_view = queue_view::QueueView::new(ui, lib.clone());
         App {
             ui: ui.as_weak(),
             lib,
@@ -231,12 +236,11 @@ impl App {
             speed_enabled: false,
             speed: 1.0,
             toast: Toast::default(),
+            queue_view,
         }
     }
 
     /// Affiche une confirmation discrète (fondu, ~1,8 s, ne bloque aucun toucher).
-    /// Pas encore appelée : l'intégration branchera `show_toast("Ajouté à la file d'attente")`.
-    #[allow(dead_code)]
     pub fn show_toast(&self, text: &str) {
         if let Some(ui) = self.ui() {
             self.toast.show(&ui, text);
@@ -547,6 +551,8 @@ impl App {
         self.queue.move_item(first, at);
         self.queued_next = Some((start, at + 1, self.queue.len()));
         self.sync_next();
+        self.refresh_queue_view();
+        self.show_toast("Ajouté à la file d'attente");
     }
 
     pub fn play_all(&mut self) {
@@ -1004,6 +1010,7 @@ impl App {
         self.queue.set_shuffle(on);
         self.save_player_prefs();
         self.sync_next();
+        self.refresh_queue_view();
         if let Some(ui) = self.ui() {
             ui.set_shuffle(on);
         }
@@ -1415,6 +1422,7 @@ impl App {
                 ui.set_has_now(false);
             }
         }
+        self.refresh_queue_view();
         self.refresh_lyrics();
         self.refresh_play_state();
     }

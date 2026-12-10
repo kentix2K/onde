@@ -1,6 +1,6 @@
 // onde pour téléphone : interface tactile, portrait. Même thème que l'appli de bureau.
 // Les valeurs de taille sont en points iOS (iPhone 15 Pro : 393 × 852).
-import { ListView, LineEdit, Palette } from "std-widgets.slint";
+import { LineEdit, Palette } from "std-widgets.slint";
 
 export struct TrackRow {
     title: string,
@@ -28,6 +28,14 @@ export struct PlaylistItem {
     count: int,
 }
 
+// Un morceau de la file d'attente (`id` : identifiant du morceau, vérifié au retrait).
+export struct QueueRow {
+    id: int,
+    title: string,
+    artist: string,
+    duration: string,
+}
+
 export global Theme {
     out property <color> bg: #0c0c0e;
     out property <color> panel: #141418;
@@ -40,6 +48,26 @@ export global Theme {
     out property <color> text: #f0f0f4;
     out property <color> text-dim: #a8a8b3;
     out property <color> text-faint: #75757f;
+    // Texte et icônes posés sur la couleur d'accent ; filet entre deux lignes ; retrait ; ombre.
+    out property <color> on-accent: #000000;
+    out property <color> separator: #1c1c22;
+    out property <color> danger: #ff5c6c;
+    out property <color> shadow: #000000b0;
+}
+
+// Gestes sur les lignes des listes (état partagé entre les lignes, les listes et Rust).
+export global Gesture {
+    // Un balayage horizontal est en cours : les listes ne défilent plus (voir `ListView`).
+    in-out property <bool> busy;
+    // Doigt tout juste relâché après un balayage (voir `GestureShield`).
+    in-out property <bool> settling;
+    // Fenêtre de test sur PC : la souris fait défiler les listes comme un doigt
+    // (variable d'environnement ONDE_MOBILE_TOUCH), pour reproduire le comportement tactile.
+    in property <bool> pan-with-mouse;
+    // Retour haptique (iPhone) : `haptic-prepare` réveille le moteur de vibration au début
+    // d'un geste, `haptic` donne un léger coup au franchissement du seuil.
+    callback haptic-prepare();
+    callback haptic();
 }
 
 // Onglets (mêmes numéros que `Tab` côté Rust).
@@ -68,6 +96,10 @@ export global Icons {
     out property <string> back: "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z";
     out property <string> down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
     out property <string> sync: "M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z";
+    out property <string> queue: "M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm13-1v8l6-4z";
+    out property <string> queue-add: "M14 10H2v2h12v-2zm0-4H2v2h12V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2 16h8v-2H2v2z";
+    out property <string> drag-handle: "M20 9H4v2h16V9zM4 15h16v-2H4v2z";
+    out property <string> delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
     out property <string> computer: "M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z";
 }
 
@@ -178,6 +210,492 @@ component Toast inherits Rectangle {
     }
 }
 
+// Liste virtualisée tactile. Remplace le `ListView` de la bibliothèque standard, qui ne permet
+// pas de suspendre le défilement : or le `Flickable` de Slint reprend la main sur le geste
+// d'une ligne dès que le doigt dévie de 10 points à la verticale dans les 500 ms qui suivent
+// l'appui (le balayage est alors annulé au lieu d'être validé au relâchement). Ici, le
+// défilement est suspendu tant qu'un balayage est en cours (`Gesture.busy`).
+// Le compilateur Slint virtualise le `for` placé dans un composant nommé `ListView` qui
+// expose `content-y`, `content-height`, `content-width`, `visible-height`, `visible-width`.
+component ListView inherits Rectangle {
+    // Faux : la liste ne suit plus le doigt (la molette reste active).
+    in property <bool> interactive: true;
+    // Bande tactile du bord droit : y glisser le doigt parcourt vite une longue liste.
+    in property <bool> scrubber: true;
+    out property <length> visible-width <=> fl.width;
+    out property <length> visible-height <=> fl.height;
+    in-out property <length> content-width <=> fl.content-width;
+    in-out property <length> content-height <=> fl.content-height;
+    in-out property <length> content-y <=> fl.content-y;
+    property <length> scroll-max: max(0px, root.content-height - root.visible-height);
+    property <length> thumb-height: max(28px, root.visible-height * (root.visible-height / max(1px, root.content-height)));
+
+    fl := Flickable {
+        interactive: root.interactive && !Gesture.busy;
+        mouse-drag-pan-enabled: Gesture.pan-with-mouse;
+        @children
+    }
+
+    // Repère de défilement.
+    Rectangle {
+        visible: root.scroll-max > 0;
+        x: parent.width - self.width - 2px;
+        y: (root.visible-height - self.height) * clamp(-root.content-y / max(1px, root.scroll-max), 0, 1);
+        width: scrub.pressed ? 5px : 3px;
+        height: root.thumb-height;
+        border-radius: self.width / 2;
+        background: scrub.pressed ? Theme.accent-soft : Theme.rail;
+    }
+
+    scrub := TouchArea {
+        property <length> start-y;
+        property <length> start-content;
+        x: parent.width - self.width;
+        width: 14px;
+        enabled: root.scrubber && root.scroll-max > 0;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.start-y = self.mouse-y;
+                self.start-content = root.content-y;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.content-y = -clamp(
+                    (self.mouse-y - self.start-y) * (root.scroll-max / max(1px, root.visible-height - root.thumb-height)) - self.start-content,
+                    0px, root.scroll-max);
+            }
+        }
+    }
+}
+
+// À poser tout devant dans la fenêtre. Quand un balayage se termine, Slint envoie aussitôt
+// un événement de survol à la position du doigt. Le `Flickable` de la liste, qui n'a pas vu
+// le relâchement (son défilement était suspendu), le prendrait pour la suite de son appui
+// et ferait sauter la liste. Cet écran absorbe ce seul événement ; le `Flickable` reçoit à
+// la place une sortie du pointeur, qui lui fait oublier l'appui.
+component GestureShield inherits TouchArea {
+    enabled: Gesture.settling;
+    pointer-event(e) => { Gesture.settling = false; }
+}
+
+// Ligne de liste que l'on balaie d'un côté pour déclencher une action : elle suit le doigt,
+// découvre une icône et un libellé, et l'action est validée au relâchement si la ligne a
+// parcouru environ un tiers de sa largeur ou si le doigt allait assez vite. Sinon elle
+// revient à sa place. Un toucher simple appelle `tapped`.
+component SwipeRow inherits Rectangle {
+    in property <bool> enabled: true;
+    // Sens du geste : vers la gauche (vrai) ou vers la droite (faux).
+    in property <bool> to-left;
+    // Vrai : une fois le geste validé, la ligne sort de l'écran avant `committed` (retrait).
+    in property <bool> dismiss;
+    // Couleur du fond découvert quand le seuil est franchi.
+    in property <color> tint: Theme.accent;
+    in property <string> icon;
+    in property <string> label;
+    // Valeur rendue par `committed`, relevée au relâchement (la ligne peut changer de
+    // contenu pendant qu'elle sort de l'écran).
+    in property <int> key;
+    out property <bool> swiping: handler.swiping;
+    callback committed(int);
+    callback tapped();
+
+    property <float> dir: root.to-left ? -1 : 1;
+    property <length> threshold: root.width * 0.32;
+    // Chemin parcouru par le doigt dans le sens du geste.
+    property <length> travel: handler.swiping ? root.distance() : 0px;
+    // Passé le seuil, la ligne résiste : elle ne suit plus le doigt qu'au tiers.
+    property <length> limit: root.threshold + 28px;
+    property <length> offset: root.travel <= root.limit ? root.travel : root.limit + (root.travel - root.limit) / 3;
+    property <bool> armed: root.travel >= root.threshold;
+    property <bool> was-armed;
+    property <bool> confirmed;
+    property <bool> leaving;
+    property <int> leaving-key;
+    // Deux relevés de position espacés d'au moins 30 ms, pour la vitesse au relâchement.
+    property <bool> tracking;
+    property <length> old-d;
+    property <duration> old-t;
+    property <length> new-d;
+    property <duration> new-t;
+
+    pure function distance() -> length {
+        return max(0px, root.dir * (handler.current-position.x - handler.pressed-position.x));
+    }
+
+    function validate() {
+        root.confirmed = true;
+        if (root.dismiss) {
+            root.leaving-key = root.key;
+            root.leaving = true;
+        } else {
+            root.committed(root.key);
+        }
+    }
+
+    // Fin du geste. `released` : le doigt a été levé (sinon le geste a été interrompu).
+    function finish(released: bool) {
+        let d = root.distance();
+        // Vitesse moyenne sur les 30 à 60 dernières millisecondes, en points par seconde.
+        let speed = (d - root.old-d) / 1px * 1000 / max(1, (animation-tick() - root.old-t) / 1ms);
+        root.tracking = false;
+        root.was-armed = false;
+        Gesture.busy = false;
+        if (released) {
+            Gesture.settling = true;
+            if (d >= root.threshold || (speed >= 500 && d >= 24px)) {
+                root.validate();
+            }
+        }
+    }
+
+    clip: true;
+
+    // Fond découvert par le balayage.
+    Rectangle {
+        visible: content.x * root.dir > 0;
+        background: root.armed || root.confirmed ? root.tint : Theme.raised;
+        animate background { duration: 120ms; }
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 8px;
+            alignment: root.to-left ? end : start;
+            if !root.to-left: Path { y: (parent.height - self.height) / 2; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: label.color; }
+            label := Text {
+                text: root.label;
+                color: root.armed || root.confirmed ? Theme.on-accent : Theme.text-dim;
+                font-weight: 700;
+                font-size: 13px;
+                vertical-alignment: center;
+                animate color { duration: 120ms; }
+            }
+            if root.to-left: Path { y: (parent.height - self.height) / 2; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: label.color; }
+        }
+    }
+
+    // Le geste n'est reconnu que s'il part à l'horizontale : le défilement vertical de la
+    // liste garde la priorité tant que le balayage n'a pas commencé.
+    handler := SwipeGestureHandler {
+        enabled: root.enabled && !root.leaving;
+        handle-swipe-left: root.to-left;
+        handle-swipe-right: !root.to-left;
+        moved => {
+            if (self.swiping) {
+                let d = root.distance();
+                let now = animation-tick();
+                if (!root.tracking && abs(self.current-position.y - self.pressed-position.y) * 1.5 > d) {
+                    // Départ trop en biais (plus de 34° environ) : c'est un défilement. Le
+                    // geste est abandonné, la liste peut encore le reprendre.
+                    self.cancel();
+                } else if (!root.tracking) {
+                    root.tracking = true;
+                    root.confirmed = false;
+                    root.old-d = d;
+                    root.old-t = now;
+                    root.new-d = d;
+                    root.new-t = now;
+                    Gesture.busy = true;
+                    Gesture.haptic-prepare();
+                } else if (now - root.new-t >= 30ms) {
+                    root.old-d = root.new-d;
+                    root.old-t = root.new-t;
+                    root.new-d = d;
+                    root.new-t = now;
+                }
+                if (self.swiping && root.armed != root.was-armed) {
+                    root.was-armed = root.armed;
+                    if (root.armed) {
+                        Gesture.haptic();
+                    }
+                }
+            }
+        }
+        swiped => { root.finish(true); }
+        cancelled => { root.finish(false); }
+
+        content := Rectangle {
+            x: 0px;
+            width: root.width;
+            height: root.height;
+            background: ta.pressed ? Theme.raised : (self.x != 0 ? Theme.bg : transparent);
+            ta := TouchArea {
+                pointer-event(e) => {
+                    // Garde-fou : si la ligne balayée a disparu en plein geste (liste
+                    // rechargée), le défilement serait resté suspendu.
+                    if (e.kind == PointerEventKind.down && Gesture.busy) {
+                        Gesture.busy = false;
+                    }
+                }
+                clicked => {
+                    let dx = self.mouse-x - self.pressed-x;
+                    let dy = self.mouse-y - self.pressed-y;
+                    if (abs(dx) < 10px && abs(dy) < 10px) {
+                        root.tapped();
+                    } else if (handler.enabled && root.dir * dx >= 40px && root.dir * dx > 2 * abs(dy)) {
+                        // Balayage terminé avant même que la liste ait transmis l'appui
+                        // (elle le retient 100 ms) : un geste aussi vif vaut validation.
+                        Gesture.haptic();
+                        root.validate();
+                    }
+                }
+            }
+            @children
+        }
+    }
+
+    // La ligne validée sort de l'écran (160 ms), puis l'action est déclenchée.
+    Timer {
+        interval: 170ms;
+        running: root.leaving;
+        triggered => {
+            root.committed(root.leaving-key);
+            root.leaving = false;
+        }
+    }
+
+    states [
+        leaving when root.leaving: {
+            content.x: root.dir * root.width;
+            in {
+                animate content.x { duration: 160ms; easing: ease-in; }
+            }
+        }
+        dragging when handler.swiping: {
+            content.x: root.dir * root.offset;
+            // Rattrapage du doigt au début (la liste retient l'appui 100 ms), puis suivi exact.
+            in {
+                animate content.x { duration: 90ms; easing: ease-out; }
+            }
+            // Retour élastique, que le geste soit validé ou non.
+            out {
+                animate content.x { duration: 260ms; easing: cubic-bezier(0.3, 1.3, 0.6, 1); }
+            }
+        }
+    ]
+}
+
+// Petit bouton en forme de pilule.
+component PillButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: label.preferred-width + 28px;
+    height: 34px;
+    border-radius: 17px;
+    background: ta.pressed ? Theme.pressed : Theme.raised;
+    label := Text { text: root.text; color: Theme.text; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Intertitre au-dessus d'une liste.
+component SectionTitle inherits HorizontalLayout {
+    in property <string> text;
+    padding-left: 16px;
+    padding-right: 16px;
+    Text { text: root.text; color: Theme.text-faint; font-size: 12px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+}
+
+// Contenu d'une ligne de la file d'attente : titre, artiste, durée et poignée de déplacement.
+component QueueItem inherits Rectangle {
+    in property <QueueRow> item;
+    in property <bool> lifted;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.item.title; color: Theme.text; font-weight: 600; overflow: elide; }
+            Text { text: root.item.artist + "  ·  " + root.item.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
+        }
+        Path { y: (parent.height - self.height) / 2; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: Icons.drag-handle; fill: root.lifted ? Theme.accent : Theme.text-faint; }
+    }
+    if !root.lifted: Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: Theme.separator; }
+}
+
+// Écran « File d'attente » : le morceau en cours puis la suite, que l'on peut réordonner
+// (poignée à droite), alléger (balayage vers la gauche) ou vider.
+component QueueScreen inherits Rectangle {
+    in property <[QueueRow]> rows;
+    in property <string> now-title;
+    in property <string> now-artist;
+    in property <image> now-cover;
+    in property <bool> now-has-cover;
+    in property <length> safe-top;
+    in property <length> safe-bottom;
+    callback close();
+    // Lire tout de suite le morceau de la ligne donnée.
+    callback play(int);
+    // Retirer la ligne donnée (second argument : identifiant du morceau, pour vérification).
+    callback remove(int, int);
+    // Déplacer la ligne `from` à la position `to`.
+    callback move(int, int);
+    // Vider la suite (le morceau en cours reste).
+    callback clear();
+
+    property <length> row-height: 60px;
+    property <int> count: root.rows.length;
+    // Glisser-déposer : ligne saisie (-1 : aucune), position du doigt dans la liste, écart
+    // entre le doigt et le haut de la ligne au moment de la saisie.
+    property <int> drag-from: -1;
+    property <length> drag-y;
+    property <length> grab-dy;
+    property <length> ghost-y: clamp(root.drag-y - root.grab-dy, -root.row-height / 2, list.height - root.row-height / 2);
+    // Position où la ligne tomberait si on la lâchait maintenant.
+    property <int> drag-to: root.drag-from < 0 ? -1 : clamp(floor((root.ghost-y + root.row-height / 2 - list.content-y) / root.row-height), 0, root.count - 1);
+    // Doigt près d'un bord pendant le déplacement : la liste défile (-1 vers le haut, 1 vers le bas).
+    property <int> edge: root.drag-from < 0 ? 0
+        : (root.drag-y < 44px && list.content-y < 0 ? -1
+        : (root.drag-y > list.height - 44px && list.content-y > list.visible-height - list.content-height ? 1 : 0));
+
+    // La file a changé pendant un déplacement (fin de morceau) : les positions ne valent plus.
+    changed count => { root.drag-from = -1; }
+
+    background: Theme.bg;
+    // Absorbe les touchers (les écrans dessous ne doivent pas réagir).
+    TouchArea { }
+
+    VerticalLayout {
+        padding-top: root.safe-top;
+        padding-bottom: root.safe-bottom;
+        HorizontalLayout {
+            height: 56px;
+            padding-left: 8px;
+            padding-right: 16px;
+            spacing: 4px;
+            IconButton { y: (parent.height - self.height) / 2; icon: Icons.down; icon-size: 30px; clicked => { root.close(); } }
+            Text { horizontal-stretch: 1; text: "File d'attente"; font-size: 20px; font-weight: 800; color: Theme.text; vertical-alignment: center; overflow: elide; }
+            if root.count > 0: PillButton { y: (parent.height - self.height) / 2; text: "Tout vider"; clicked => { root.clear(); } }
+        }
+        SectionTitle { height: 28px; text: "En cours"; }
+        HorizontalLayout {
+            height: 64px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 12px;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                background: Theme.raised;
+                clip: true;
+                if root.now-has-cover: Image { width: 44px; height: 44px; source: root.now-cover; image-fit: cover; }
+                if !root.now-has-cover: Path { width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24; commands: Icons.songs; fill: Theme.text-faint; }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text { text: root.now-title; color: Theme.accent; font-weight: 600; overflow: elide; }
+                Text { text: root.now-artist; color: Theme.text-dim; font-size: 13px; overflow: elide; }
+            }
+        }
+        SectionTitle { height: 36px; text: root.count > 0 ? "À suivre  ·  " + root.count : "À suivre"; }
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            list := ListView {
+                scrubber: false;
+                for row[i] in root.rows: Rectangle {
+                    // Pendant un déplacement, les lignes entre le départ et l'arrivée
+                    // glissent d'un cran pour ouvrir la place.
+                    property <length> slide: root.drag-from < 0 || i == root.drag-from ? 0px
+                        : (i > root.drag-from && i <= root.drag-to ? -root.row-height
+                        : (i < root.drag-from && i >= root.drag-to ? root.row-height : 0px));
+                    height: root.row-height;
+                    SwipeRow {
+                        y: parent.slide;
+                        height: root.row-height;
+                        opacity: i == root.drag-from ? 0 : 1;
+                        enabled: root.drag-from < 0;
+                        to-left: true;
+                        dismiss: true;
+                        tint: Theme.danger;
+                        icon: Icons.delete;
+                        label: "Retirer";
+                        key: row.id;
+                        committed(id) => { root.remove(i, id); }
+                        tapped => { root.play(i); }
+                        // Au lâcher, les lignes reprennent leur place d'un coup : le
+                        // contenu de la file vient d'être mis à jour dans le même temps.
+                        animate y { duration: root.drag-from >= 0 ? 140ms : 0ms; easing: ease-out; }
+                        QueueItem { item: row; }
+                    }
+                }
+            }
+
+            if root.count == 0: Text {
+                x: 32px;
+                width: parent.width - 64px;
+                text: "Rien à suivre.\n\nDans une liste, glisse un morceau vers la droite pour l'ajouter ici.";
+                color: Theme.text-dim;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            // Ligne en cours de déplacement : elle suit le doigt par-dessus la liste.
+            if root.drag-from >= 0: QueueItem {
+                y: root.ghost-y;
+                height: root.row-height;
+                item: root.rows[root.drag-from];
+                lifted: true;
+                background: Theme.raised;
+                drop-shadow-blur: 14px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: Theme.shadow;
+            }
+
+            // Poignées : une bande tactile posée devant la liste, pour que le déplacement
+            // commence dès l'appui (à l'intérieur de la liste, l'appui serait retenu 100 ms
+            // puis repris par le défilement).
+            TouchArea {
+                x: parent.width - self.width;
+                width: 56px;
+                enabled: root.count > 0;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        let at = self.mouse-y - list.content-y;
+                        let index = floor(at / root.row-height);
+                        if (index >= 0 && index < root.count) {
+                            root.grab-dy = at - index * root.row-height;
+                            root.drag-y = self.mouse-y;
+                            root.drag-from = index;
+                            Gesture.haptic();
+                        }
+                    } else if (e.kind == PointerEventKind.up && root.drag-from >= 0) {
+                        if (root.drag-to != root.drag-from) {
+                            root.move(root.drag-from, root.drag-to);
+                        }
+                        root.drag-from = -1;
+                    } else if (e.kind == PointerEventKind.cancel) {
+                        root.drag-from = -1;
+                    }
+                }
+                moved => {
+                    if (root.drag-from >= 0) {
+                        root.drag-y = self.mouse-y;
+                    }
+                }
+            }
+
+            // Défilement automatique pendant un déplacement, doigt près d'un bord. Ne tourne
+            // que dans ce cas (animation liée à un geste en cours, 500 points par seconde).
+            Timer {
+                interval: 16ms;
+                running: root.edge != 0;
+                triggered => {
+                    list.content-y = clamp(list.content-y - root.edge * 8px, min(0px, list.visible-height - list.content-height), 0px);
+                }
+            }
+        }
+    }
+}
+
 export component MobileWindow inherits Window {
     title: "onde";
     preferred-width: 393px;
@@ -241,6 +759,9 @@ export component MobileWindow inherits Window {
     // Toast : texte et visibilité (voir `toast.rs`).
     in property <string> toast-text;
     in property <bool> toast-visible;
+    // File d'attente : écran ouvert ?, et morceaux à suivre (remplis seulement écran ouvert).
+    in property <bool> queue-open;
+    in property <[QueueRow]> queue-rows;
     pure function speed-label(v: float) -> string {
         return "×" + round(v * 100) / 100 + (v > 1.005 ? " · nightcore" : (v < 0.995 ? " · daycore" : " · normale"));
     }
@@ -257,6 +778,11 @@ export component MobileWindow inherits Window {
     callback play-track(int);
     callback toggle-favorite-row(int);
     callback queue-track(int);
+    callback queue-show(bool);
+    callback queue-play(int);
+    callback queue-remove(int, int);
+    callback queue-move(int, int);
+    callback queue-clear();
     callback open-album(int);
     callback open-playlist(int);
     callback search-changed(string);
@@ -344,59 +870,35 @@ export component MobileWindow inherits Window {
             // Liste de morceaux (onglets Morceaux et Favoris, détail d'album ou de playlist)
             if root.tab == Tabs.tracks || root.tab == Tabs.favorites || root.detail: ListView {
                 content-y <=> root.tracks-scroll;
-                for row[i] in root.tracks: Rectangle {
+                for row[i] in root.tracks: SwipeRow {
                     height: 60px;
-                    clip: true;
-                    // Fond révélé par le balayage vers la droite : « Lire ensuite ».
-                    if swipe.swiping: Rectangle {
-                        background: swipe.shift >= 72px ? Theme.accent : Theme.raised;
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            spacing: 8px;
-                            alignment: start;
-                            Path { y: (parent.height - self.height) / 2; width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24; commands: Icons.playlist; fill: swipe.shift >= 72px ? #000000 : Theme.text-dim; }
-                            Text { text: "Lire ensuite"; color: swipe.shift >= 72px ? #000000 : Theme.text-dim; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+                    // Balayage vers la droite : « lire ensuite ».
+                    icon: Icons.queue-add;
+                    label: "Lire ensuite";
+                    key: i;
+                    committed(index) => { root.queue-track(index); }
+                    tapped => { blur.focus(); root.play-track(i); }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text { text: row.title; color: row.playing ? Theme.accent : Theme.text; font-weight: 600; overflow: elide; }
+                            Text { text: row.artist + "  ·  " + row.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: row.favorite ? Icons.favorite : Icons.favorite-border;
+                            active: row.favorite;
+                            tint: Theme.text-faint;
+                            icon-size: 20px;
+                            clicked => { root.toggle-favorite-row(i); }
                         }
                     }
-                    // Le geste n'est reconnu que s'il part nettement à l'horizontale : le
-                    // défilement vertical de la liste n'est pas gêné.
-                    swipe := SwipeGestureHandler {
-                        handle-swipe-right: true;
-                        property <length> shift: self.swiping ? clamp(self.current-position.x - self.pressed-position.x, 0px, 150px) : 0px;
-                        swiped => {
-                            if (self.current-position.x - self.pressed-position.x >= 72px) {
-                                root.queue-track(i);
-                            }
-                        }
-                        Rectangle {
-                            x: swipe.shift;
-                            width: parent.width;
-                            height: parent.height;
-                            background: row-ta.pressed ? Theme.raised : (swipe.swiping ? Theme.bg : transparent);
-                            row-ta := TouchArea { clicked => { blur.focus(); root.play-track(i); } }
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 4px;
-                                spacing: 8px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    horizontal-stretch: 1;
-                                    spacing: 2px;
-                                    Text { text: row.title; color: row.playing ? Theme.accent : Theme.text; font-weight: 600; overflow: elide; }
-                                    Text { text: row.artist + "  ·  " + row.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
-                                }
-                                IconButton {
-                                    y: (parent.height - self.height) / 2;
-                                    icon: row.favorite ? Icons.favorite : Icons.favorite-border;
-                                    active: row.favorite;
-                                    tint: Theme.text-faint;
-                                    icon-size: 20px;
-                                    clicked => { root.toggle-favorite-row(i); }
-                                }
-                            }
-                            Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: #1c1c22; }
-                        }
-                    }
+                    Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: Theme.separator; }
                 }
             }
 
@@ -619,12 +1121,13 @@ export component MobileWindow inherits Window {
                     Text { text: root.now-title; color: Theme.text; font-weight: 600; font-size: 14px; overflow: elide; }
                     Text { text: root.now-artist; color: Theme.text-dim; font-size: 12px; overflow: elide; }
                 }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.queue; tint: Theme.text-dim; clicked => { root.queue-show(true); } }
                 IconButton { y: (parent.height - self.height) / 2; icon: root.playing ? Icons.pause : Icons.play; icon-size: 28px; clicked => { root.toggle-play(); } }
                 IconButton { y: (parent.height - self.height) / 2; icon: Icons.next; clicked => { root.next(); } }
             }
             // Toucher la zone du titre ouvre le lecteur plein écran.
             TouchArea {
-                width: parent.width - 100px;
+                width: parent.width - 160px;
                 x: 0;
                 clicked => { root.player-open = true; }
             }
@@ -661,6 +1164,8 @@ export component MobileWindow inherits Window {
                 height: 48px;
                 IconButton { icon: Icons.down; icon-size: 30px; clicked => { root.player-open = false; } }
                 Rectangle { horizontal-stretch: 1; }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.queue; clicked => { root.queue-show(true); } }
+                Rectangle { width: 4px; }
                 // Bascule pochette / paroles.
                 Rectangle {
                     y: (parent.height - self.height) / 2;
@@ -772,6 +1277,23 @@ export component MobileWindow inherits Window {
         }
     }
 
+    // ---- File d'attente (par-dessus la liste ou le lecteur plein écran)
+    if root.queue-open: QueueScreen {
+        rows: root.queue-rows;
+        now-title: root.now-title;
+        now-artist: root.now-artist;
+        now-cover: root.now-cover;
+        now-has-cover: root.now-has-cover;
+        safe-top: root.safe-top;
+        safe-bottom: root.safe-bottom;
+        close => { root.queue-show(false); }
+        play(i) => { root.queue-play(i); }
+        remove(i, id) => { root.queue-remove(i, id); }
+        move(from, to) => { root.queue-move(from, to); }
+        clear => { root.queue-clear(); }
+    }
+
+
     // ---- Toast (par-dessus tout, sans capter de toucher), au-dessus du mini-lecteur et des onglets.
     Toast {
         text: root.toast-text;
@@ -779,4 +1301,7 @@ export component MobileWindow inherits Window {
         x: (root.width - self.width) / 2;
         y: root.height - root.safe-bottom - 52px - (root.has-now ? 64px : 0px) - 12px - self.height;
     }
+
+    // Doit rester le dernier élément (tout devant).
+    GestureShield { }
 }

@@ -117,7 +117,9 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
 
 ### 3.4 Appli iPhone (`crates/app-mobile`)
 - `ui/mobile.slint` : onglets Morceaux / Albums / Playlists / Favoris / Synchro, mini-lecteur, lecteur
-  plein écran, zones de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro).
+  plein écran, file d'attente, zones de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro).
+  Composants réutilisables : `ListView` maison, `SwipeRow`, `QueueScreen`, `PillButton` (voir 9 quater).
+- `src/app/queue_view.rs` : écran File d'attente. `src/platform.rs` : retour haptique.
 - `src/playback/` : même interface sur deux plateformes.
   - `ios.rs` : `AVQueuePlayer` (le système décode, l'app ne se réveille qu'en fin de morceau),
     `AVAudioSession` « playback » (lecture écran verrouillé, activée à la première lecture),
@@ -245,16 +247,18 @@ compte GitHub `kentix2K`), Python (scripts annexes). Dans Git Bash : `export PAT
 **Piloter les interfaces sans l'utilisateur** (`tools/ui-test/`) : `shot.ps1` (capture **de la fenêtre
 d'onde seulement**, par `PrintWindow` — ne **jamais** capturer l'écran : on capturerait ses fenêtres
 privées), `input.ps1` (clics, double-clic, clic droit, Ctrl/Maj+clic, touches, frappe, `digits` par le
-pavé numérique à cause de l'AZERTY, glisser), `findwin.cs` (trouve la fenêtre). Option `-Proc onde-mobile`.
+pavé numérique à cause de l'AZERTY, glisser), `gesture.ps1` (suite de gestes avec captures bouton
+maintenu), `findwin.cs` (trouve la fenêtre). Option `-Proc onde-mobile`.
 Pour les tests, utiliser des **données isolées** (`ONDE_DATA_DIR`, `ONDE_MOBILE_DATA`) et, si l'utilisateur
 a onde ouvert, une **copie de l'exe sous un autre nom** (sinon les scripts visent sa fenêtre). Les
 fenêtres de test s'ouvrent devant lui : faire vite et les fermer.
 
 Variables utiles : `ONDE_DATA_DIR`, `ONDE_BENCH=1`, `--bench-scroll S`, `ONDE_WINDOW_SIZE=LxH`,
 `ONDE_SYNC_BIND=127.0.0.1` (Wi-Fi sans pare-feu), `ONDE_USB_DIRECT=127.0.0.1:47381` (USB simulé),
-`ONDE_MOBILE_MUSIC`, `ONDE_MOBILE_DATA`.
+`ONDE_MOBILE_MUSIC`, `ONDE_MOBILE_DATA`, `ONDE_MOBILE_TOUCH=1` (fenêtre de test : la souris fait
+défiler les listes comme un doigt, voir 9 quater).
 
-**Tests** : 62 (`check.ps1`), dont un gapless au bit près, Opus contre libopus, le lecteur SQLite contre le vrai SQLite et contre 200 fichiers corrompus,
+**Tests** : 65 (`check.ps1`), dont un gapless au bit près, Opus contre libopus, le lecteur SQLite contre le vrai SQLite et contre 200 fichiers corrompus,
 et une synchro de bout en bout avec un vrai serveur TCP.
 
 ---
@@ -371,7 +375,52 @@ Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'
 - Résultat chez l'utilisateur : 1 271 morceaux avec paroles sur 2 080 (5,6 Mo).
 - **iPhone, balayage d'une ligne vers la droite = « Lire ensuite »** (`SwipeGestureHandler` de Slint,
   seuil 72 px) : le morceau est placé après celui en cours et après les ajouts précédents
-  (`App::queue_next_row`, `queued_next`).
+  (`App::queue_next_row`, `queued_next`). **Geste refait le 10 décembre : voir 9 quater.**
+
+## 9 quater. Gestes des listes et écran File d'attente (iPhone, 10 décembre 2026)
+- **Pourquoi le balayage « n'était pas validé au relâchement » sur le vrai iPhone** (et marchait à
+  la souris) : le `Flickable` de Slint (dans `ListView`) garde la priorité sur ses enfants pendant
+  les **500 ms** qui suivent l'appui ; dès que le doigt dévie de **10 points à la verticale**, il
+  reprend le geste, la ligne reçoit `cancelled` au lieu de `swiped` et la liste défile
+  (`i-slint-core/items/flickable.rs`, `DISTANCE_THRESHOLD` / `DURATION_THRESHOLD`). À la souris, le
+  `Flickable` ignore les glissers (`mouse-drag-pan-enabled: false`), d'où le test PC trompeur.
+  **Reproduire sur PC** : `ONDE_MOBILE_TOUCH=1` (la souris fait défiler comme un doigt).
+- **Parade** (`ui/mobile.slint`) : composant maison **`ListView`** (un `Flickable` + repère de
+  défilement ; le compilateur virtualise le `for` de tout composant nommé `ListView` qui expose
+  `content-y`, `content-height`, `content-width`, `visible-height`, `visible-width`) dont le
+  défilement est suspendu pendant un balayage (`Gesture.busy` → `interactive: false`). Au
+  relâchement, Slint renvoie un événement de survol : le `Flickable`, qui n'a pas vu le
+  relâchement, le prendrait pour la suite de son appui (saut de la liste, ou appui suivant sur
+  l'en-tête avalé) → **`GestureShield`**, tout devant dans la fenêtre, absorbe ce seul événement
+  et le `Flickable` reçoit une sortie du pointeur qui remet son état à zéro.
+- **`SwipeRow`** (ligne balayable réutilisable, sens au choix) : suit le doigt (états Slint avec
+  transitions : rattrapage 90 ms, retour élastique 260 ms), résiste passé le seuil, valide au
+  relâchement si le chemin ≥ **32 % de la largeur** ou si la vitesse ≥ **500 points/s** (et ≥ 24
+  points), retour haptique au franchissement du seuil (`src/platform.rs` :
+  `UIImpactFeedbackGenerator` léger ; rien sur PC). `dismiss` : la ligne sort de l'écran (160 ms)
+  avant l'action. Un geste fini en moins de 100 ms arrive comme un clic (voir limite) : `SwipeRow`
+  le reconnaît à son déplacement.
+- **Limite de Slint** : un `Flickable` tactile retient chaque appui **100 ms** avant de le donner à
+  ses enfants (`FORWARD_DELAY`, non réglable). La ligne ne peut donc commencer à suivre le doigt
+  que 100 ms après l'appui ; elle le rattrape alors en 90 ms. Aucun élément de Slint 1.19 ne permet
+  de faire mieux sans retarder aussi le défilement (un `SwipeGestureHandler` autour de la liste
+  avale les défilements de moins de 100 ms).
+- **Animations et réglages du système** : Slint 1.19 coupe toutes les animations quand le système
+  demande moins de mouvement. Sur le PC de l'utilisateur, « Effets d'animation » de Windows est
+  **désactivé** : aucune animation d'onde n'y est visible (retour de ligne, interrupteurs...).
+  Sur iPhone, le backend ne lit pas ce réglage : les animations jouent toujours.
+- **Écran File d'attente** (`QueueScreen`, bouton liste du mini-lecteur et du lecteur plein écran) :
+  morceau en cours, puis « À suivre » (liste virtualisée). Toucher une ligne = la lire tout de
+  suite ; balayage vers la gauche = retirer ; poignée à droite = déplacer ; « Tout vider » garde
+  le morceau en cours (`PlayQueue::clear_upcoming`). Les poignées sont une **bande tactile posée
+  devant la liste** (pas dans les lignes) : le déplacement commence dès l'appui, sans les 100 ms
+  ni la reprise par le défilement ; près d'un bord, la liste défile (timer de 16 ms actif
+  seulement à ce moment-là). Logique : `src/app/queue_view.rs` (sous-module de `app` ; le modèle
+  ne garde que les identifiants, écran ouvert, et ne signale que les lignes touchées).
+- **Tests de gestes** : `tools/ui-test/gesture.ps1` (appui, glisser en plusieurs temps, captures
+  bouton maintenu). Pour voir les animations sur ce PC, il a fallu les forcer le temps d'un essai
+  (appel interne `set_motion_preference`, non gardé dans le code) ; `SLINT_SLOW_ANIMATIONS=8` les
+  ralentit pour les captures.
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

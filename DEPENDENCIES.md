@@ -68,7 +68,7 @@ Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de
 | `objc2-av-foundation` | 0.3.2 | iOS | `AVQueuePlayer` (lecture par le système, décodage matériel) | Bindings |
 | `objc2-avf-audio` | 0.3.2 | iOS | `AVAudioSession` (lecture en arrière-plan, interruptions) | Bindings |
 | `objc2-media-player` | 0.3.2 | iOS | Écran verrouillé, Centre de contrôle, boutons du casque | Bindings |
-| `objc2-ui-kit` | 0.3.2 | iOS | Notifications premier plan / arrière-plan | Bindings |
+| `objc2-ui-kit` | 0.3.2 | iOS | Notifications premier plan / arrière-plan ; retour haptique des gestes (`UIImpactFeedbackGenerator` : features `UIFeedbackGenerator` et `UIImpactFeedbackGenerator`, aucune crate en plus) | Bindings |
 | `objc2-core-media` | 0.3.2 | iOS | `CMTime` (position, seek) | Bindings |
 | `onde-audio` | — | PC | Lecture dans la fenêtre de test | Oui |
 

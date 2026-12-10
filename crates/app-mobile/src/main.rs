@@ -7,6 +7,7 @@ mod diag;
 mod models;
 mod paths;
 mod phone_sync;
+mod platform;
 mod playback;
 mod toast;
 mod workers;
@@ -102,6 +103,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_sync_search(|manual| with_app(|a| a.sync_search(manual.to_string())));
     ui.on_sync_pair(|i, code| with_app(|a| a.sync_pair(i, code.to_string())));
     ui.on_sync_forget(|| with_app(|a| a.sync_forget()));
+    // Gestes des listes : retour haptique (les actions de l'écran File d'attente sont
+    // branchées par `app/queue_view.rs`).
+    platform::wire_gestures(&ui);
 
     // Synchronisation par câble : attente du PC sur la boucle locale.
     phone_sync::spawn_usb_listener();

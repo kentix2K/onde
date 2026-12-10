@@ -231,6 +231,19 @@ impl<T: Clone + PartialEq> PlayQueue<T> {
         }
     }
 
+    /// Vide la suite de la file (« tout vider » de l'écran File d'attente) : le morceau courant
+    /// et ceux déjà passés restent. Renvoie le nombre d'éléments retirés. L'ordre d'origine
+    /// devient l'ordre restant, pour que couper l'aléatoire ne fasse rien réapparaître.
+    pub fn clear_upcoming(&mut self) -> usize {
+        let keep = self.current.map_or(0, |c| c + 1).min(self.items.len());
+        let removed = self.items.len() - keep;
+        if removed > 0 {
+            self.items.truncate(keep);
+            self.original = self.items.clone();
+        }
+        removed
+    }
+
     /// Active / désactive l'aléatoire. Le morceau courant reste en place ; seuls les morceaux
     /// à venir sont mélangés (ou remis dans l'ordre d'origine).
     pub fn set_shuffle(&mut self, on: bool) {
@@ -372,6 +385,23 @@ mod tests {
         assert_eq!(q.current(), Some(&9));
         q.remove(1); // on retire le courant : on passe au suivant (1)
         assert_eq!(q.current(), Some(&1));
+    }
+
+    #[test]
+    fn clear_upcoming_keeps_current_and_history() {
+        let mut q = q(5);
+        q.jump_to(1);
+        q.set_shuffle(true);
+        assert_eq!(q.clear_upcoming(), 3);
+        assert_eq!(q.items(), &[0, 1]);
+        assert_eq!(q.current(), Some(&1));
+        assert_eq!(q.peek_next(), None);
+        q.set_shuffle(false);
+        assert_eq!(q.items(), &[0, 1], "couper l'aléatoire ne ramène rien");
+        assert_eq!(q.current(), Some(&1));
+        assert_eq!(q.clear_upcoming(), 0);
+        q.enqueue(9);
+        assert_eq!(q.peek_next(), Some(&9));
     }
 
     #[test]
