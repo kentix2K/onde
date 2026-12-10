@@ -74,8 +74,9 @@ l'écran** (`CopyFromScreen` capturerait ses fenêtres privées) : seulement la 
 `PrintWindow`. Données isolées (`ONDE_DATA_DIR`, `ONDE_MOBILE_DATA`) et, s'il a onde ouvert, une copie
 de l'exe sous un autre nom. Les fenêtres s'ouvrent devant lui : faire vite et les fermer.
 
-## État d'avancement (2026-11-22)
+## État d'avancement (2026-12-10)
 
 - Phases 0 à 4 (PROMPT.md) **terminées** : moteur audio, bibliothèque, interface PC, playlists / favoris / écoutes / multi-sélection / M3U8.
 - Ajouts demandés par l'utilisateur : logo et thème rose, égaliseur 10 bandes, import eSound (noms, pochettes, playlists, doublons masqués), **appli iPhone** (Slint + Skia, AVQueuePlayer, CI GitHub Actions, Sideloadly), **synchro PC ↔ iPhone par câble USB** (mode utilisé) et par Wi-Fi, **paroles synchronisées** (fichiers `.lrc` récupérés sur LRCLIB par l'outil de dev `tools/fetch-lyrics.py` ; l'appli reste hors ligne — RESUME.md §9 ter).
+- Décembre : corrections de lecture (fins de morceau, reprise, journal de diagnostic — RESUME.md §9 octies), geste « lire ensuite » et File d'attente, **refonte « Glace » de l'appli iPhone** (v0.2.0, RESUME.md §9 quinquies à septies ; maquettes dans `docs/design/`, à reproduire à l'identique, fonctions absentes retirées).
 - **En attente** : retours de l'utilisateur sur le vrai iPhone (rien n'y est encore confirmé). Ensuite : phase 5 (touches média, restauration d'état, raccourcis, surveillance des dossiers, ReplayGain, optimisation : binaire 15,6 Mo pour une cible de 10), phase 6 (distribution), Linux.

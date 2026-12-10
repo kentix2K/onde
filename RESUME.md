@@ -613,6 +613,38 @@ Recherche n'en ont pas et reprennent le même langage. Planches de comparaison m
   pas par un `for` (sinon elle déborde en bas) ; `cargo fmt` peut convertir en LF un fichier
   CRLF auquel on a ajouté des lignes LF (diff de tout le fichier : le remettre en CRLF).
 
+## 9 octies. Lecture : corrections de la phase 1 et journal de diagnostic (décembre 2026)
+
+**Bug 1 — la lecture s'arrête en fin de morceau (iPhone).** Cause : `set_next` (`src/playback/ios.rs`)
+ne mettait le morceau suivant dans l'`AVQueuePlayer` que si `currentItem` était encore le morceau
+courant. Quand l'appli traitait la notification de fin avant que le lecteur ait avancé, le suivant
+n'était jamais ajouté et la lecture s'arrêtait un morceau plus loin. Correction : `apply_next`
+réconcilie la file du lecteur avec `items()` + `canInsertItem:afterItem:` (le suivant voulu est gardé
+dans `wanted_next` et réappliqué dès que possible) ; la file de l'appli fait foi : sur `Ended` alors
+que la file continue, l'appli avance elle-même et relance (`start_current`). Non reproductible sur
+PC (c'est une course avec AVFoundation) : à confirmer sur le téléphone.
+
+**Bug 1 bis — même symptôme sur PC.** Un fichier qui s'ouvre mais dont le décodage échoue en cours de
+route laissait le moteur muet et « en lecture » : `SetUpcoming` effaçait `end_at_frame` alors que plus
+rien ne serait décodé. Correction dans `crates/audio` (`engine.rs` : effacement seulement si
+`!pipe.decoding_done()` ; `TrackError` retire les marques en attente) et dans l'appli PC (le morceau
+suivant en échec est retiré de la file). Tests `decode_error_midway_keeps_the_queue_going` et
+`upcoming_can_be_replaced_after_skipped_failures` (fixture `broken_midway.m4a`).
+
+**Bug 2 — après une longue pause, Lecture ne reprend pas (iPhone).** Cause non confirmée sans
+appareil. Ajouts : reprise à la fin d'une interruption si iOS le permet (`ShouldResume`) et si la
+lecture était en cours, arrêt propre quand le casque est débranché (`RouteLost`), lecteur reconstruit
+s'il n'est plus sain (`current_alive`, `healthy`), session audio réactivée à chaque lecture.
+
+**Bug 3 — geste « lire ensuite »** : voir §9 quater.
+
+**Journal de diagnostic** (`src/diag.rs`) : 500 dernières lignes horodatées (UTC) des événements de
+lecture (enchaînements, fins, échecs avec l'erreur d'AVFoundation, interruptions, retours au premier
+plan). Sur l'iPhone : app Fichiers → onde → `onde-diagnostic.log`. Il est aussi envoyé au PC à chaque
+synchro par câble : `%APPDATA%\onde\iphone-diagnostic.log`. **Procédure** quand un bug de lecture se
+reproduit : noter l'heure, synchroniser (ou ouvrir le fichier dans Fichiers), lire les lignes autour de
+cette heure.
+
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par
   `AVQueuePlayer` (dont les MP4 fragmentés d'eSound), écran verrouillé / casque, zones de sécurité,
