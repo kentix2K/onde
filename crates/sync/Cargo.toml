@@ -12,5 +12,5 @@ workspace = true
 
 [dependencies]
 getrandom = "=0.3.4"
-onde-core = { version = "0.1.0", path = "../core" }
-onde-library = { version = "0.1.0", path = "../library" }
+onde-core = { version = "0.2.0", path = "../core" }
+onde-library = { version = "0.2.0", path = "../library" }
