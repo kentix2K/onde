@@ -151,6 +151,33 @@ component TabButton inherits Rectangle {
     TouchArea { clicked => { root.clicked(); } }
 }
 
+// Confirmation discrète : pastille qui apparaît et disparaît en fondu. Aucun TouchArea : elle ne
+// capte aucun toucher, ce qui est dessous reste utilisable pendant qu'elle est affichée.
+component Toast inherits Rectangle {
+    in property <string> text;
+    in property <bool> shown;
+    height: 36px;
+    width: min(toast-label.preferred-width + 32px, 340px);
+    border-radius: 18px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.rail;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 200ms; easing: ease-in-out; }
+    toast-label := Text {
+        x: 16px;
+        width: parent.width - 32px;
+        height: parent.height;
+        text: root.text;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 export component MobileWindow inherits Window {
     title: "onde";
     preferred-width: 393px;
@@ -210,6 +237,10 @@ export component MobileWindow inherits Window {
     in-out property <bool> lyrics-open;
     in property <int> lyrics-state;
     in property <[string]> lyrics-lines;
+
+    // Toast : texte et visibilité (voir `toast.rs`).
+    in property <string> toast-text;
+    in property <bool> toast-visible;
     pure function speed-label(v: float) -> string {
         return "×" + round(v * 100) / 100 + (v > 1.005 ? " · nightcore" : (v < 0.995 ? " · daycore" : " · normale"));
     }
@@ -739,5 +770,13 @@ export component MobileWindow inherits Window {
             }
             Rectangle { vertical-stretch: 1; }
         }
+    }
+
+    // ---- Toast (par-dessus tout, sans capter de toucher), au-dessus du mini-lecteur et des onglets.
+    Toast {
+        text: root.toast-text;
+        shown: root.toast-visible;
+        x: (root.width - self.width) / 2;
+        y: root.height - root.safe-bottom - 52px - (root.has-now ? 64px : 0px) - 12px - self.height;
     }
 }

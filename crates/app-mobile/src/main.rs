@@ -8,6 +8,7 @@ mod models;
 mod paths;
 mod phone_sync;
 mod playback;
+mod toast;
 mod workers;
 
 use std::cell::RefCell;
