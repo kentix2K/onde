@@ -283,3 +283,33 @@ Moteur audio seul (`onde-cli bench`, 60 s par format) :
 - Une série intermédiaire a montré 47 frames perdues à 400 Hz et une frame de 17 ms : l'utilisateur se servait du PC pendant la mesure. La série refaite au calme est celle du tableau.
 - **iPhone** : rien n'est mesurable depuis ce PC (pas de Mac, pas d'Instruments). Le coût de la pochette de l'écran verrouillé n'est donc pas chiffré : une lecture + un décodage JPEG 600 px par changement d'album, maintenant faits à l'avance pour le morceau suivant.
 
+## Appli iPhone, thème « Glace » (socle) — 10 décembre 2026
+
+Fenêtre de test sur PC (rendu logiciel, 393 × 852), bibliothèque de 10 007 morceaux, son coupé :
+`tools/ui-test/measure-mobile.ps1` (working set privé, CPU par `GetProcessTimes`). « Avant » = commit
+`99bb6e6` recompilé à part ; « après » = thème Glace. Ce n'est pas l'iPhone (Skia / Metal y dessine),
+mais les modèles, les images et l'arbre d'éléments sont les mêmes.
+
+| Mesure | Avant | Après | Remarque |
+|---|---|---|---|
+| RAM au repos, liste des morceaux affichée | 9,2 – 9,7 Mo | **9,0 – 9,5 Mo** | 3 à 4 essais chacun |
+| RAM après défilement réel (`-Touch`, 20 glissements) | 9,1 – 9,8 Mo | **9,4 – 9,5 Mo** | les lignes affichent maintenant leur pochette (cache des petites plafonné à 1 Mo) |
+| RAM en lecture, « Lecture en cours » ouvert | 11,4 – 12,2 Mo | **11,8 – 12,6 Mo** | |
+| CPU au repos | 0 % | 0 % | aucun timer, aucune animation au repos |
+| CPU en lecture, « Lecture en cours » ouvert, 60 s, morceaux de 4 s | 0,65 % | **0,55 %** | bibliothèque de test : un changement de morceau toutes les 4 s |
+| CPU en lecture, « Lecture en cours » ouvert, 60 s, morceau de 5 min | 0,31 % | **0,34 %** | régime établi (position rafraîchie 2 fois par seconde) |
+| CPU en lecture, mini-lecteur seul, 30 s, morceau de 5 min | 0,37 % | 0,37 % | |
+
+- Le protocole d'origine (sans `-Touch`) ne faisait pas défiler la liste : le défilement à la souris
+  est coupé hors mode tactile. Le script a maintenant `-Touch` (défilement réel), `-Old` (positions
+  des clics de l'ancienne interface) et `-Secs` (durée de la mesure du CPU). Sur 10 s, le CPU en
+  lecture varie de 0,16 à 1,25 % d'un essai à l'autre pour un même exe (pas de 15,6 ms de
+  `GetProcessTimes`, changement de morceau toutes les 4 s) : ne comparer que des mesures de 60 s.
+- Une première version redessinait à chaque avancée de la lecture la zone du mini-lecteur, cachée
+  sous « Lecture en cours » (sa barre de progression bougeait), ombre floue comprise : 0,42 % en
+  régime établi. Le mini-lecteur est maintenant retiré tant que l'écran le recouvre, et le bouton
+  du curseur de lecture n'a plus d'ombre (0,34 %).
+- **Non mesurable depuis ce PC** : le coût du flou d'arrière-plan (`backdrop-blur`, Skia) de la barre
+  d'onglets et du mini-lecteur sur iPhone. Il ne joue qu'aux redessins (1 à 2 par seconde en
+  lecture au premier plan, aucun au repos ni en arrière-plan) et se coupe dans Réglages (« Verre
+  dépoli »).

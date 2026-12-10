@@ -1,0 +1,184 @@
+// Boutons du thème.
+//   - `IconButton`    : icône seule, zone tactile de 44 points ;
+//   - `RoundButton`   : rond plein (lecture / pause) ;
+//   - `PillButton`    : pilule de verre (action secondaire), pleine quand elle est « cochée » ;
+//   - `PrimaryButton` : pilule pleine, pleine largeur (action principale) ;
+//   - `TextButton`    : simple texte cliquable (action discrète).
+// `haptic: true` : léger retour haptique au toucher (à réserver aux actions importantes).
+import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Glyph } from "../icons.slint";
+import { Icon } from "icon.slint";
+
+export component IconButton inherits Rectangle {
+    in property <Glyph> glyph;
+    // Icône « allumée » (favori, aléatoire actif...) : couleur d'accent.
+    in property <bool> active;
+    in property <length> size: Theme.touch;
+    in property <length> icon-size: 24px;
+    in property <color> tint: Theme.text;
+    in property <color> active-tint: Theme.accent;
+    in property <float> weight: 1.8;
+    in property <bool> haptic;
+    out property <bool> pressed: ta.pressed;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.pill(root.size);
+    background: ta.pressed ? Theme.pressed : transparent;
+    animate background { duration: Motion.fast; }
+    Icon {
+        glyph: root.glyph;
+        size: root.icon-size;
+        weight: root.weight;
+        tint: root.active ? root.active-tint : root.tint;
+        animate tint { duration: Motion.fast; }
+    }
+    ta := TouchArea {
+        clicked => {
+            if (root.haptic) {
+                Gesture.haptic();
+            }
+            root.clicked();
+        }
+    }
+}
+
+export component RoundButton inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <length> size: 62px;
+    in property <length> icon-size: root.size / 2;
+    // Couleur du rond (pressé : `pressed-tint`) et de l'icône.
+    in property <color> tint: Theme.primary;
+    in property <color> pressed-tint: Theme.primary-pressed;
+    in property <color> ink: Theme.on-primary;
+    // Zone tactile, au moins aussi grande que le rond.
+    in property <length> touch: max(root.size, Theme.touch);
+    in property <bool> haptic: true;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.pill(root.size);
+    background: ta.pressed ? root.pressed-tint : root.tint;
+    animate background { duration: Motion.fast; }
+    Icon { glyph: root.glyph; size: root.icon-size; tint: root.ink; }
+    ta := TouchArea {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.touch;
+        height: root.touch;
+        clicked => {
+            if (root.haptic) {
+                Gesture.haptic();
+            }
+            root.clicked();
+        }
+    }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <Glyph> glyph;
+    in property <bool> has-icon;
+    // Pilule pleine (état actif d'une bascule, ou action mise en avant).
+    in property <bool> checked;
+    in property <bool> haptic;
+    callback clicked;
+    property <color> ink: root.checked ? Theme.on-accent : Theme.text;
+    width: row.preferred-width;
+    height: Theme.chip-height;
+    border-radius: Theme.pill(self.height);
+    background: Theme.chip;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.shadow;
+    Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.accent;
+        opacity: root.checked ? 1 : 0;
+        animate opacity { duration: Motion.normal; easing: Motion.ease; }
+    }
+    if ta.pressed: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.pressed;
+    }
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        alignment: center;
+        if root.has-icon: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 16px; tint: root.ink; }
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.font-label;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            if (root.haptic) {
+                Gesture.haptic();
+            }
+            root.clicked();
+        }
+    }
+}
+
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <Glyph> glyph;
+    in property <bool> has-icon;
+    in property <bool> haptic;
+    callback clicked;
+    height: 46px;
+    border-radius: Theme.pill(self.height);
+    background: Theme.accent;
+    if ta.pressed: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.pressed;
+    }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        if root.has-icon: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 18px; tint: Theme.on-accent; }
+        Text {
+            text: root.text;
+            color: Theme.on-accent;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            if (root.haptic) {
+                Gesture.haptic();
+            }
+            root.clicked();
+        }
+    }
+}
+
+export component TextButton inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.accent;
+    callback clicked;
+    width: label.preferred-width + 16px;
+    height: 36px;
+    border-radius: Theme.radius-xs;
+    background: ta.pressed ? Theme.pressed : transparent;
+    label := Text {
+        text: root.text;
+        color: root.tint;
+        font-size: Theme.font-label;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}

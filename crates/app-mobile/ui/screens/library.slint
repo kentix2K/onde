@@ -1,0 +1,104 @@
+// Onglet Bibliothèque : morceaux ou albums (contrôle segmenté).
+// Version provisoire du socle « Glace » : listes existantes, dans la mise en page de la
+// maquette (`docs/design/glace-accueil-bibliotheque-reglages.png`). Restent à faire par l'écran
+// définitif : champ de recherche intégré, Artistes, Dossiers, index alphabétique.
+import { Theme } from "../theme.slint";
+import { NavState, LibraryState } from "../state.slint";
+import { Screen, ScreenHeader, EmptyState } from "../components/screen.slint";
+import { SegmentedControl } from "../components/chips.slint";
+import { ListView } from "../components/lists.slint";
+import { TrackItem } from "../components/track-item.slint";
+import { Cover } from "../components/cover.slint";
+
+export component LibraryScreen inherits Screen {
+    // Largeur d'une pochette de la grille (2 par ligne, 3 sur un écran large : voir
+    // `App::layout_changed`).
+    property <int> per-row: root.width > 600px ? 3 : 2;
+    property <length> gap: 10px;
+    property <length> cell: (root.width - 2 * Theme.page-margin - (root.per-row - 1) * root.gap) / root.per-row;
+
+    VerticalLayout {
+        padding-top: root.safe-top;
+        ScreenHeader {
+            title: "Bibliothèque";
+            subtitle: NavState.list-subtitle;
+        }
+        Rectangle {
+            height: 13px + Theme.chip-height + 16px;
+            SegmentedControl {
+                x: Theme.page-margin;
+                y: 13px;
+                width: parent.width - 2 * Theme.page-margin;
+                labels: ["Titres", "Albums"];
+                current: LibraryState.library-view;
+                selected(i) => { LibraryState.set-library-view(i); }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+
+            if LibraryState.library-view == 0: ListView {
+                bottom-inset: root.bottom-inset;
+                content-y <=> LibraryState.tracks-scroll;
+                for row[i] in LibraryState.tracks: TrackItem {
+                    track: row;
+                    index: i;
+                    last: i == LibraryState.tracks.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    play => { LibraryState.play-track(i); }
+                    queue-next(index) => { LibraryState.queue-track(index); }
+                    more => { LibraryState.menu-row = i; }
+                }
+            }
+
+            // Grille d'albums : une ligne de la liste = `per-row` albums.
+            if LibraryState.library-view == 1: ListView {
+                bottom-inset: root.bottom-inset;
+                for arow[i] in LibraryState.album-rows: Rectangle {
+                    height: root.cell + 62px + (i == LibraryState.album-rows.length - 1 ? root.bottom-inset : 0px);
+                    for cell[j] in arow.cells: Rectangle {
+                        x: Theme.page-margin + j * (root.cell + root.gap);
+                        y: 0px;
+                        width: root.cell;
+                        height: root.cell + 54px;
+                        opacity: cell-ta.pressed ? 0.7 : 1;
+                        Cover {
+                            x: 0px;
+                            y: 0px;
+                            size: root.cell;
+                            radius: Theme.radius-m;
+                            rim: 1.5px;
+                            source: cell.cover;
+                            loaded: cell.has-cover;
+                        }
+                        Text {
+                            x: 4px;
+                            y: root.cell + 8px;
+                            width: parent.width - 8px;
+                            text: cell.title;
+                            color: Theme.text;
+                            font-size: Theme.font-body;
+                            font-weight: Theme.weight-semibold;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: 4px;
+                            y: root.cell + 30px;
+                            width: parent.width - 8px;
+                            text: cell.artist;
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-small;
+                            overflow: elide;
+                        }
+                        cell-ta := TouchArea { clicked => { LibraryState.open-album(cell.id); } }
+                    }
+                }
+            }
+
+            if NavState.empty-library: EmptyState {
+                height: parent.height - root.bottom-inset;
+                text: "Ta bibliothèque est vide.\n\nAssocie ce téléphone à onde sur ton PC (onglet Réglages) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde.";
+            }
+        }
+    }
+}

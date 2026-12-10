@@ -1,0 +1,258 @@
+// Jetons de design de l'appli téléphone : couleurs, rayons, espacements, typographie, ombres,
+// flou, durées. AUCUNE couleur ni taille « en dur » dans les écrans : tout passe par `Theme`.
+//
+// Organisation :
+//   - `Palette`  : ce qui change d'un thème à l'autre (une valeur par thème, dans `Themes`) ;
+//   - `Themes`   : les palettes disponibles (pour l'instant « Glace » seulement) ;
+//   - `Theme`    : le thème courant (`palette`) et tous les jetons que lisent les composants ;
+//   - `Motion`   : durées et courbes des animations.
+// Ajouter un thème = ajouter une palette dans `Themes` (voir RESUME.md, section 9 quinquies).
+//
+// Les valeurs de « Glace » sont RELEVÉES sur les maquettes (`docs/design/`), pixel par pixel
+// pour les couleurs, à la règle pour les tailles (1 point = 0,83 pixel de la planche).
+
+export struct Palette {
+    name: string,
+    // Fond sombre ? (sert à choisir la couleur du texte de la barre d'état d'iOS, côté Rust)
+    dark: bool,
+    // Fond de l'appli : dégradé vertical.
+    bg-top: color,
+    bg-bottom: color,
+    // Surfaces « verre » : dégradé vertical (plus clair en haut) et liseré clair. Couleurs
+    // OPAQUES, telles qu'on les relève sur la maquette (un verre blanc à ~40 % posé sur le
+    // fond) : une ombre portée sous une surface translucide se verrait au travers et la
+    // grisait. Seules les barres flottantes, qui recouvrent du contenu, sont translucides.
+    // `glass` : cartes ; `glass-strong` : champs de saisie, éléments mis en avant ;
+    // `chip` : pastilles et boutons de verre (plus clair en haut, légèrement ombré en bas).
+    glass-top: color,
+    glass-bottom: color,
+    glass-strong-top: color,
+    glass-strong-bottom: color,
+    chip-top: color,
+    chip-bottom: color,
+    glass-border: color,
+    // Barres flottantes : voile translucide quand le flou d'arrière-plan est actif, et repli
+    // opaque sans flou (ce qui défile dessous ne doit pas brouiller le texte).
+    // `bar-*` : mini-lecteur (dégradé) ; `tab-*` : barre d'onglets.
+    bar-blurred-top: color,
+    bar-blurred-bottom: color,
+    bar-flat-top: color,
+    bar-flat-bottom: color,
+    tab-blurred: color,
+    tab-flat: color,
+    // Encre : textes, du plus foncé au plus discret.
+    text: color,
+    text-soft: color,
+    text-secondary: color,
+    text-faint: color,
+    // Accent : sélection (pastille active, onglet actif), interrupteurs, progression.
+    accent: color,
+    accent-bright: color,
+    accent-tint: color,
+    on-accent: color,
+    // Couleur principale : commandes de l'écran « Lecture en cours » (rond lecture / pause,
+    // barre de progression) ; `contrast` : rond lecture / pause du mini-lecteur.
+    primary: color,
+    primary-pressed: color,
+    on-primary: color,
+    contrast: color,
+    on-contrast: color,
+    // Divers : onglet inactif, filet entre deux lignes, rail d'un curseur (et sa version
+    // discrète), voile d'un élément pressé, bouton d'un curseur, action destructrice, ombre.
+    tab-inactive: color,
+    separator: color,
+    rail: color,
+    rail-soft: color,
+    pressed: color,
+    knob: color,
+    danger: color,
+    on-danger: color,
+    shadow: color,
+    // Voile sombre derrière un menu posé par-dessus l'écran, et fond (opaque) de ce menu.
+    scrim: color,
+    sheet: color,
+    // Écart-type du flou d'arrière-plan des barres flottantes (0 : pas de flou).
+    blur: length,
+    // Facteur des rayons d'angle (1 : normal ; 0 : angles vifs, pour un thème « brutal »).
+    rounding: float,
+}
+
+export global Themes {
+    // Glace : verre dépoli clair sur fond bleu pâle, encre bleu nuit, accent bleu roi.
+    out property <Palette> glace: {
+        name: "Glace",
+        dark: false,
+        bg-top: #dbe8f9,
+        bg-bottom: #d1dff3,
+        glass-top: #e2ecfb,
+        glass-bottom: #d8e6f8,
+        glass-strong-top: #e9f1fd,
+        glass-strong-bottom: #deeafa,
+        chip-top: #e0eafc,
+        chip-bottom: #cddcf1,
+        glass-border: #ffffff73,
+        bar-blurred-top: #ffffff61,
+        bar-blurred-bottom: #ffffff2e,
+        bar-flat-top: #e4ecfb,
+        bar-flat-bottom: #dae7f8,
+        tab-blurred: #ffffff33,
+        tab-flat: #dbe8f9,
+        text: #0a1128,
+        text-soft: #1f2b42,
+        text-secondary: #56657f,
+        text-faint: #7b8aa8,
+        accent: #0050b0,
+        accent-bright: #1574e6,
+        accent-tint: #5aa2f02b,
+        on-accent: #ffffff,
+        primary: #234a75,
+        primary-pressed: #1a3a5e,
+        on-primary: #ffffff,
+        contrast: #08132f,
+        on-contrast: #ffffff,
+        tab-inactive: #40526b,
+        separator: #234a7514,
+        rail: #234a7538,
+        rail-soft: #234a751c,
+        pressed: #234a7518,
+        knob: #fbfdfc,
+        danger: #d6455d,
+        on-danger: #ffffff,
+        shadow: #4a6fa52e,
+        scrim: #0a112840,
+        sheet: #e9f1fcfa,
+        blur: 22px,
+        rounding: 1.0,
+    };
+    // Thèmes prévus par la planche `docs/design/explorations-6-themes.png`, à ajouter ici :
+    // Minuit, Papier, Synthwave, Forêt, Brutal (une palette chacun, et une ligne dans `named`).
+
+    // Palette d'un thème d'après son nom (thème inconnu : Glace). Appelée par Rust.
+    public pure function named(name: string) -> Palette {
+        return self.glace;
+    }
+}
+
+// Réglages d'apparence demandés par l'interface ; Rust (`src/appearance.rs`) les applique à
+// `Theme` et les garde d'un lancement à l'autre.
+export global Appearance {
+    callback set-blur(bool);
+    // Nom d'une palette de `Themes` (« Glace »...).
+    callback set-theme(string);
+}
+
+export global Theme {
+    // ---- Thème courant (posé par Rust : `src/appearance.rs`).
+    in-out property <Palette> palette: Themes.glace;
+    // Flou d'arrière-plan des barres flottantes (`backdrop-blur` de Slint). Coûteux : il relit
+    // et filtre les pixels dessous à chaque redessin de sa zone, donc réservé à la barre
+    // d'onglets et au mini-lecteur.
+    //   - `blur-supported` : le moteur de rendu sait le dessiner (Skia = iPhone ; la fenêtre
+    //     de test sur PC, en rendu logiciel, le met à faux) ;
+    //   - `blur-enabled`   : choix de l'utilisateur (Réglages → Verre dépoli) ;
+    //   - `glass-blur`     : le jeton lu par `GlassBar`. À 0 : repli en aplat presque opaque.
+    in-out property <bool> blur-supported: true;
+    in-out property <bool> blur-enabled: true;
+    out property <length> glass-blur: self.blur-supported && self.blur-enabled ? self.palette.blur : 0px;
+
+    // ---- Fonds et surfaces
+    out property <brush> background: @linear-gradient(180deg, self.palette.bg-top 0%, self.palette.bg-bottom 100%);
+    out property <color> bg-top: self.palette.bg-top;
+    out property <color> bg-bottom: self.palette.bg-bottom;
+    out property <brush> glass: @linear-gradient(180deg, self.palette.glass-top 0%, self.palette.glass-bottom 100%);
+    out property <brush> glass-strong: @linear-gradient(180deg, self.palette.glass-strong-top 0%, self.palette.glass-strong-bottom 100%);
+    out property <brush> chip: @linear-gradient(180deg, self.palette.chip-top 0%, self.palette.chip-bottom 100%);
+    out property <color> glass-border: self.palette.glass-border;
+    out property <brush> bar: self.glass-blur > 0
+        ? @linear-gradient(180deg, self.palette.bar-blurred-top 0%, self.palette.bar-blurred-bottom 100%)
+        : @linear-gradient(180deg, self.palette.bar-flat-top 0%, self.palette.bar-flat-bottom 100%);
+    out property <color> tab-bar: self.glass-blur > 0 ? self.palette.tab-blurred : self.palette.tab-flat;
+
+    // ---- Couleurs
+    out property <color> text: self.palette.text;
+    out property <color> text-soft: self.palette.text-soft;
+    out property <color> text-secondary: self.palette.text-secondary;
+    out property <color> text-faint: self.palette.text-faint;
+    out property <color> accent: self.palette.accent;
+    out property <color> accent-bright: self.palette.accent-bright;
+    out property <color> accent-tint: self.palette.accent-tint;
+    out property <color> on-accent: self.palette.on-accent;
+    out property <color> primary: self.palette.primary;
+    out property <color> primary-pressed: self.palette.primary-pressed;
+    out property <color> on-primary: self.palette.on-primary;
+    out property <color> contrast: self.palette.contrast;
+    out property <color> on-contrast: self.palette.on-contrast;
+    out property <color> tab-inactive: self.palette.tab-inactive;
+    out property <color> separator: self.palette.separator;
+    out property <color> rail: self.palette.rail;
+    out property <color> rail-soft: self.palette.rail-soft;
+    out property <color> pressed: self.palette.pressed;
+    out property <color> knob: self.palette.knob;
+    out property <color> danger: self.palette.danger;
+    out property <color> on-danger: self.palette.on-danger;
+    out property <color> shadow: self.palette.shadow;
+    out property <color> scrim: self.palette.scrim;
+    out property <color> sheet: self.palette.sheet;
+
+    // ---- Rayons d'angle
+    out property <length> radius-xs: 8px * self.palette.rounding;    // petites vignettes
+    out property <length> radius-s: 12px * self.palette.rounding;    // pochettes des lignes
+    out property <length> radius-m: 16px * self.palette.rounding;    // champs, lignes surlignées
+    out property <length> radius-l: 22px * self.palette.rounding;    // cartes, mini-lecteur
+    out property <length> radius-xl: 27px * self.palette.rounding;   // grandes pochettes
+    // Rayon d'une pilule ou d'un rond de hauteur `h`.
+    pure public function pill(h: length) -> length {
+        return h / 2 * self.palette.rounding;
+    }
+
+    // ---- Espacements
+    out property <length> space-xs: 4px;
+    out property <length> space-s: 8px;
+    out property <length> space-m: 12px;
+    out property <length> space-l: 16px;
+    out property <length> space-xl: 24px;
+    // Marge latérale des écrans.
+    out property <length> page-margin: 22px;
+
+    // ---- Tailles de référence (points iOS, relevées sur la maquette)
+    out property <length> touch: 44px;            // zone tactile minimale (recommandation d'Apple)
+    out property <length> row-height: 67px;       // ligne de morceau
+    out property <length> cover-row: 52px;        // pochette d'une ligne de morceau
+    out property <length> chip-height: 36px;      // pastilles, contrôle segmenté
+    out property <length> field-height: 41px;     // champ de recherche
+    out property <length> header-height: 62px;    // en-tête d'écran (sans sous-titre)
+    out property <length> tab-bar-height: 61px;   // barre d'onglets (hors zone système)
+    out property <length> mini-height: 70px;      // mini-lecteur
+    out property <length> mini-gap: 9px;          // écart mini-lecteur / barre d'onglets
+    out property <length> border: 1px;            // liseré des surfaces de verre
+
+    // ---- Typographie (police du système : SF Pro sur iPhone)
+    out property <length> font-display: 28px;     // titre d'écran
+    out property <length> font-title: 22px;       // en-tête d'une vue détail
+    out property <length> font-heading: 18px;     // titre de section
+    out property <length> font-row: 17px;         // titre d'une ligne de morceau
+    out property <length> font-body: 16px;        // texte courant, libellé d'un réglage
+    out property <length> font-label: 15px;       // pastilles, boutons, sous-titre d'écran, durée
+    out property <length> font-small: 14px;       // artiste d'une ligne, texte secondaire
+    out property <length> font-caption: 11.5px;   // onglets, légendes
+    out property <int> weight-regular: 400;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+    out property <int> weight-bold: 700;
+    out property <int> weight-heavy: 800;
+
+    // ---- Ombre douce sous les surfaces de verre et les pochettes
+    out property <length> shadow-blur: 16px;
+    out property <length> shadow-y: 6px;
+}
+
+// Animations : courtes (200 à 300 ms), courbes douces. Jamais d'animation qui tourne au
+// repos, jamais d'animation qui retient une interaction. (Global à part, non exporté vers
+// Rust : le type `easing` n'y est pas exposable.)
+export global Motion {
+    out property <duration> fast: 120ms;      // retour d'un appui, changement de couleur
+    out property <duration> normal: 220ms;    // fondu d'un écran, pastille, interrupteur
+    out property <duration> slow: 280ms;      // écran plein cadre qui monte ou descend
+    out property <easing> ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+    out property <easing> ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}

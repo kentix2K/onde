@@ -15,7 +15,7 @@ use onde_appdata::lyrics::{self, LyricsPane};
 use onde_appdata::pathindex::PathIndex;
 use onde_appdata::userdata::{self, UserData};
 use onde_core::{PlayQueue, Repeat};
-use onde_library::{AlbumId, Library, TrackId, TrackSort};
+use onde_library::{Library, TrackId, TrackSort};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::covers_ui::{CoverUi, Loaded};
@@ -33,22 +33,10 @@ use onde_sync::userdata::PhoneChanges;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+mod nav;
 mod queue_view;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Tracks,
-    Albums,
-    Playlists,
-    Favorites,
-    Sync,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Detail {
-    Album(AlbumId),
-    Playlist(u64),
-}
+use nav::{Detail, LibraryView, Tab};
 
 pub struct App {
     ui: slint::Weak<MobileWindow>,
@@ -59,6 +47,8 @@ pub struct App {
     now: Option<TrackId>,
     playing: bool,
     tab: Tab,
+    /// Onglet Bibliothèque : morceaux ou albums.
+    library_view: LibraryView,
     detail: Option<Detail>,
     query: String,
     tracks: Rc<TracksModel>,
@@ -158,10 +148,6 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n > 1 { many } else { one })
-}
-
 impl App {
     pub fn new(
         ui: &MobileWindow,
@@ -171,7 +157,7 @@ impl App {
         search_tx: crossbeam_channel::Sender<SearchMsg>,
     ) -> App {
         let fav = Rc::new(RefCell::new(Vec::new()));
-        let tracks = Rc::new(TracksModel::new(lib.clone(), fav.clone()));
+        let tracks = Rc::new(TracksModel::new(lib.clone(), fav.clone(), covers.clone()));
         let albums = Rc::new(AlbumGridModel::new(lib.clone(), covers.clone()));
         let playlists_model = Rc::new(VecModel::default());
         ui.set_tracks(ModelRc::from(tracks.clone()));
@@ -187,6 +173,7 @@ impl App {
         let sync_found_model = Rc::new(VecModel::default());
         ui.set_sync_found(ModelRc::from(sync_found_model.clone()));
         let queue_view = queue_view::QueueView::new(ui, lib.clone());
+        nav::wire(ui);
         App {
             ui: ui.as_weak(),
             lib,
@@ -195,7 +182,8 @@ impl App {
             queue: PlayQueue::new().with_seed(seed()),
             now: None,
             playing: false,
-            tab: Tab::Tracks,
+            tab: Tab::Home,
+            library_view: LibraryView::Tracks,
             detail: None,
             query: String::new(),
             tracks,
@@ -331,6 +319,7 @@ impl App {
             LibEvent::CoversReady => {
                 self.covers.borrow_mut().forget_missing();
                 self.albums.reset();
+                self.tracks.covers_changed();
                 self.refresh_now_playing();
             }
         }
@@ -361,158 +350,7 @@ impl App {
         self.playlists_model.set_vec(items);
     }
 
-    // ------------------------------------------------------------------ navigation
-
-    pub fn select_tab(&mut self, tab: i32) {
-        self.tab = match tab {
-            1 => Tab::Albums,
-            2 => Tab::Playlists,
-            3 => Tab::Favorites,
-            4 => Tab::Sync,
-            _ => Tab::Tracks,
-        };
-        self.detail = None;
-        self.refresh_list();
-    }
-
-    pub fn back(&mut self) {
-        self.detail = None;
-        self.refresh_list();
-    }
-
-    pub fn open_album(&mut self, id: i32) {
-        self.detail = Some(Detail::Album(id.max(0) as u32));
-        self.refresh_list();
-    }
-
-    pub fn open_playlist(&mut self, id: i32) {
-        self.detail = Some(Detail::Playlist(id.max(0) as u64));
-        self.refresh_list();
-    }
-
-    pub fn layout_changed(&self) {
-        if let Some(ui) = self.ui() {
-            let w = ui.get_content_width();
-            // Au moins 2 albums par ligne ; 3 sur un écran large (iPad, paysage).
-            let per_row = if w > 600.0 { 3 } else { 2 };
-            if self.albums.per_row.replace(per_row) != per_row {
-                self.albums.reset();
-            }
-        }
-    }
-
-    /// Recalcule la liste affichée (onglet, détail, recherche).
-    fn refresh_list(&mut self) {
-        let Some(ui) = self.ui() else { return };
-        let lib = self.lib.clone();
-        let (title, subtitle, ids): (SharedString, String, Option<Vec<TrackId>>) =
-            match (self.detail, self.tab) {
-                (Some(Detail::Album(a)), _) => {
-                    let rec = lib.album(a);
-                    let ids = lib.album_tracks(a).to_vec();
-                    let sub = format!(
-                        "{} · {}",
-                        or_unknown(rec.map_or("", |r| lib.str(r.artist)), "Artiste inconnu"),
-                        plural(ids.len(), "morceau", "morceaux")
-                    );
-                    (
-                        or_unknown(rec.map_or("", |r| lib.str(r.title)), "Titres divers"),
-                        sub,
-                        Some(ids),
-                    )
-                }
-                (Some(Detail::Playlist(id)), _) => match self.user.playlists.get(id) {
-                    Some(p) => {
-                        let ids: Vec<TrackId> = p
-                            .items
-                            .iter()
-                            .filter_map(|path| self.path_index.get(&lib, path))
-                            .collect();
-                        let sub = plural(ids.len(), "morceau", "morceaux");
-                        (p.name.as_str().into(), sub, Some(ids))
-                    }
-                    None => ("Playlist".into(), String::new(), Some(Vec::new())),
-                },
-                (None, Tab::Tracks) => {
-                    if self.query.trim().is_empty() {
-                        (
-                            "Morceaux".into(),
-                            plural(lib.track_count(), "morceau", "morceaux"),
-                            Some(lib.sorted(TrackSort::Artist).to_vec()),
-                        )
-                    } else {
-                        // Résultats livrés par le thread de recherche.
-                        ("Morceaux".into(), String::new(), None)
-                    }
-                }
-                (None, Tab::Albums) => {
-                    self.albums.set(&lib, lib.albums_by_title().to_vec());
-                    (
-                        "Albums".into(),
-                        plural(lib.album_count(), "album", "albums"),
-                        None,
-                    )
-                }
-                (None, Tab::Playlists) => (
-                    "Playlists".into(),
-                    plural(self.user.playlists.all().len(), "playlist", "playlists"),
-                    None,
-                ),
-                (None, Tab::Sync) => ("Synchro".into(), String::new(), None),
-                (None, Tab::Favorites) => {
-                    let ids: Vec<TrackId> = self
-                        .user
-                        .favorites
-                        .items()
-                        .iter()
-                        .rev()
-                        .filter_map(|p| self.path_index.get(&lib, p))
-                        .collect();
-                    let sub = plural(ids.len(), "morceau", "morceaux");
-                    ("Favoris".into(), sub, Some(ids))
-                }
-            };
-        if let Some(ids) = ids {
-            self.tracks.set(&lib, ids);
-            self.tracks.set_playing(self.now);
-        }
-        ui.set_tab(match self.tab {
-            Tab::Tracks => 0,
-            Tab::Albums => 1,
-            Tab::Playlists => 2,
-            Tab::Favorites => 3,
-            Tab::Sync => 4,
-        });
-        ui.set_detail(self.detail.is_some());
-        ui.set_list_title(title);
-        ui.set_list_subtitle(subtitle.into());
-        ui.set_tracks_scroll(0.0);
-    }
-
-    pub fn search_changed(&mut self, text: String) {
-        self.query = text.clone();
-        self.search_generation += 1;
-        if text.trim().is_empty() {
-            self.refresh_list();
-            return;
-        }
-        let _ = self.search_tx.send(SearchMsg::Query {
-            generation: self.search_generation,
-            text,
-        });
-    }
-
-    pub fn search_done(&mut self, generation: u64, ids: Vec<TrackId>) {
-        if generation != self.search_generation || self.tab != Tab::Tracks || self.detail.is_some()
-        {
-            return;
-        }
-        if let Some(ui) = self.ui() {
-            ui.set_list_subtitle(slint::format!("{} résultats", ids.len()));
-        }
-        self.tracks.set(&self.lib, ids);
-        self.tracks.set_playing(self.now);
-    }
+    // Navigation (onglets, vue détail, liste affichée, recherche) : voir `app/nav.rs`.
 
     // ------------------------------------------------------------------ lecture
 
@@ -1368,9 +1206,10 @@ impl App {
         }
         self.save_favorites();
         self.tracks.refresh_ids(&[id]);
-        if self.tab == Tab::Favorites && self.detail.is_none() {
+        if self.detail == Some(Detail::Favorites) {
             self.refresh_list();
         }
+        self.refresh_counts();
         self.refresh_now_playing();
     }
 
@@ -1603,6 +1442,8 @@ impl App {
             }
             if size == 256 {
                 self.albums.album_changed(album);
+            } else {
+                self.tracks.album_changed(album);
             }
         }
     }

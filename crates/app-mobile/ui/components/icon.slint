@@ -1,0 +1,26 @@
+// Affichage d'une icône (`Glyph` du global `Icons`), au trait ou pleine selon l'icône.
+import { Theme } from "../theme.slint";
+import { Glyph } from "../icons.slint";
+
+export component Icon inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <color> tint: Theme.text;
+    in property <length> size: 24px;
+    // Épaisseur du trait pour une icône de 24 points (icônes au trait seulement).
+    in property <float> weight: 1.8;
+    width: root.size;
+    height: root.size;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.glyph.path;
+        fill: root.glyph.line ? transparent : root.tint;
+        fill-rule: root.glyph.holes ? evenodd : nonzero;
+        stroke: root.glyph.line ? root.tint : transparent;
+        stroke-width: root.glyph.line ? root.size / 24 * root.weight : 0px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}

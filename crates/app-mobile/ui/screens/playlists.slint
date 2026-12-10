@@ -1,0 +1,36 @@
+// Onglet Playlists : les playlists (celles du PC, reçues par la synchro) et les favoris.
+// Version provisoire du socle « Glace » (écran sans maquette : cartes « Vos playlists » de la
+// maquette Accueil).
+import { Theme } from "../theme.slint";
+import { NavState, LibraryState } from "../state.slint";
+import { Screen, ScreenHeader, ScrollPage } from "../components/screen.slint";
+import { CollectionGrid } from "../components/cards.slint";
+
+export component PlaylistsScreen inherits Screen {
+    VerticalLayout {
+        padding-top: root.safe-top;
+        ScreenHeader {
+            title: "Playlists";
+            subtitle: NavState.list-subtitle;
+        }
+        ScrollPage {
+            vertical-stretch: 1;
+            bottom-inset: root.bottom-inset;
+            spacing: Theme.space-l;
+            Rectangle { height: 2px; }
+            CollectionGrid {
+                playlists: LibraryState.playlists;
+                favorites-count: LibraryState.favorites-count;
+                open-favorites => { LibraryState.open-favorites(); }
+                open-playlist(id) => { LibraryState.open-playlist(id); }
+            }
+            if LibraryState.playlists.length == 0: Text {
+                text: "Pas encore de playlist. Celles de ton PC arrivent ici à la prochaine synchronisation.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-label;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

@@ -60,6 +60,7 @@ Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de
 
 | Crate | Version | Cible | Pourquoi | Pur Rust ? |
 |---|---|---|---|---|
+| `slint` (`unstable-winit-030`) | 1.19.0 | iOS | Accès à la fenêtre winit pour la couleur du texte de la barre d'état (`src/platform.rs`). Une feature, aucune crate en plus (winit est déjà là) | Oui |
 | `slint` (`renderer-skia`) | 1.19.0 | iOS | Rendu Metal par Skia : **dépendance C++ acceptée par l'utilisateur pour iOS seulement** (2026-11-22) | Non (Skia) |
 | `slint` (`renderer-software`) | 1.19.0 | PC | Fenêtre de test au format téléphone | Oui |
 | `objc2` | 0.6.5 | iOS | Appels aux API Objective-C d'Apple | Bindings |

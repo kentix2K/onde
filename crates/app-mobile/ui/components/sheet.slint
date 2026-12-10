@@ -1,0 +1,91 @@
+// Menu d'actions posé par-dessus l'écran (ouvert par le « ··· » d'une ligne de morceau) :
+// un voile sombre que l'on touche pour refermer, et une carte en bas avec un titre et des
+// actions.
+//   - `ActionSheet` : le voile et la carte (les actions sont ses enfants) ;
+//   - `SheetAction` : une action (icône, libellé).
+import { Theme, Motion } from "../theme.slint";
+import { Glyph } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { Hairline } from "glass.slint";
+
+export component SheetAction inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> text;
+    // Icône en couleur d'accent (état actif : favori...).
+    in property <bool> active;
+    callback clicked;
+    height: 52px;
+    border-radius: Theme.radius-m;
+    background: ta.pressed ? Theme.pressed : transparent;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+        Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 22px; weight: 2; tint: root.active ? Theme.accent : Theme.text-soft; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-body;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ActionSheet inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    // Hauteur à laisser libre sous la carte (barres flottantes).
+    in property <length> bottom-margin;
+    // Voile touché : à l'appelant de retirer le menu.
+    callback dismissed();
+    // Voile, en fondu.
+    Rectangle {
+        background: Theme.scrim;
+        opacity: 0;
+        animate opacity { duration: Motion.normal; easing: Motion.ease; }
+        init => { self.opacity = 1; }
+    }
+    TouchArea { clicked => { root.dismissed(); } }
+    // Carte : monte de quelques points en apparaissant.
+    Rectangle {
+        x: Theme.page-margin - 8px;
+        y: root.height - root.bottom-margin - self.height + 24px;
+        width: parent.width - 2 * self.x;
+        height: content.preferred-height;
+        border-radius: Theme.radius-l;
+        border-width: Theme.border;
+        border-color: Theme.glass-border;
+        background: Theme.sheet;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        opacity: 0;
+        animate y { duration: Motion.normal; easing: Motion.ease-out; }
+        animate opacity { duration: Motion.fast; }
+        init => {
+            self.opacity = 1;
+            self.y = root.height - root.bottom-margin - self.height;
+        }
+        // Les touchers sur la carte ne referment pas le menu.
+        TouchArea { }
+        content := VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 8px;
+                padding-bottom: 10px;
+                spacing: 2px;
+                Text { text: root.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
+                if root.subtitle != "": Text { text: root.subtitle; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
+            }
+            Hairline { }
+            @children
+        }
+    }
+}

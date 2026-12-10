@@ -7,7 +7,7 @@ use std::sync::Arc;
 use onde_library::{AlbumId, Library, TrackId};
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
 
-use crate::covers_ui::CoverUi;
+use crate::covers_ui::{CoverUi, SMALL};
 use crate::generated::{AlbumCell, AlbumRow, TrackRow};
 
 pub fn fmt_duration(ms: u32) -> SharedString {
@@ -27,24 +27,48 @@ pub fn or_unknown(s: &str, unknown: &str) -> SharedString {
     }
 }
 
-/// Liste de morceaux. `fav` : favori de chaque morceau (indexé par `TrackId`).
+/// Liste de morceaux. `fav` : favori de chaque morceau (indexé par `TrackId`). Les pochettes
+/// (petites miniatures) ne sont demandées que pour les lignes à l'écran.
 pub struct TracksModel {
     pub lib: RefCell<Arc<Library>>,
     pub ids: RefCell<Vec<TrackId>>,
     pub playing: Cell<Option<TrackId>>,
     pub fav: Rc<RefCell<Vec<bool>>>,
+    covers: Rc<RefCell<CoverUi>>,
     notify: ModelNotify,
 }
 
 impl TracksModel {
-    pub fn new(lib: Arc<Library>, fav: Rc<RefCell<Vec<bool>>>) -> Self {
+    pub fn new(
+        lib: Arc<Library>,
+        fav: Rc<RefCell<Vec<bool>>>,
+        covers: Rc<RefCell<CoverUi>>,
+    ) -> Self {
         TracksModel {
             lib: RefCell::new(lib),
             ids: RefCell::new(Vec::new()),
             playing: Cell::new(None),
             fav,
+            covers,
             notify: ModelNotify::default(),
         }
+    }
+
+    /// La pochette d'un album vient d'arriver : ses lignes sont à redessiner.
+    pub fn album_changed(&self, album: AlbumId) {
+        let ids = self.ids.borrow();
+        let lib = self.lib.borrow();
+        for (row, id) in ids.iter().enumerate() {
+            if lib.track(*id).is_some_and(|t| t.album == album) {
+                self.notify.row_changed(row);
+            }
+        }
+    }
+
+    /// De nouvelles pochettes existent (fin de la génération des miniatures) : les lignes à
+    /// l'écran les redemandent.
+    pub fn covers_changed(&self) {
+        self.notify.reset();
     }
 
     pub fn set(&self, lib: &Arc<Library>, ids: Vec<TrackId>) {
@@ -83,12 +107,15 @@ impl Model for TracksModel {
         let id = *self.ids.borrow().get(row)?;
         let lib = self.lib.borrow();
         let t = lib.track(id)?;
+        let cover = self.covers.borrow_mut().get(&lib, t.album, SMALL);
         Some(TrackRow {
             title: lib.str(t.title).into(),
             artist: or_unknown(lib.str(t.artist), "Artiste inconnu"),
             duration: fmt_duration(t.duration_ms),
             playing: self.playing.get() == Some(id),
             favorite: self.fav.borrow().get(id as usize).copied().unwrap_or(false),
+            has_cover: cover.is_some(),
+            cover: cover.unwrap_or_default(),
         })
     }
     fn model_tracker(&self) -> &dyn ModelTracker {

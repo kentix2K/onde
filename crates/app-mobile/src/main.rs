@@ -2,6 +2,8 @@
 //! système ; sur PC : fenêtre au format téléphone pour tester l'interface.
 
 mod app;
+mod appearance;
+mod art;
 mod covers_ui;
 mod diag;
 mod models;
@@ -26,7 +28,7 @@ use app::{App, post, with_app};
 mod generated {
     slint::include_modules!();
 }
-use generated::MobileWindow;
+use generated::{LibraryState, MobileWindow, NavState, PlayerState, SyncUi};
 
 /// En cas d'erreur interne (panique), on écrit sa cause dans `onde-crash.log`, dans le dossier
 /// de l'app visible depuis l'app Fichiers, avant que l'app ne se ferme : sans cela, un
@@ -57,8 +59,14 @@ fn main() -> Result<(), slint::PlatformError> {
     // met à jour ce qui a changé.
     let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());
 
+    // Apparence (thème, flou) : la barre d'état d'iOS se règle avant de créer la fenêtre.
+    let look = appearance::Prefs::load(&paths.data_dir);
+    platform::prepare_status_bar(look.dark_background());
     let ui = MobileWindow::new()?;
-    let cover_tx = covers_ui::spawn_loader(paths.covers(), |l| post(move |a| a.cover_loaded(l)));
+    let cover_tx = covers_ui::spawn_loader(paths.covers(), look.art_style(), |l| {
+        post(move |a| a.cover_loaded(l))
+    });
+    appearance::init(&ui, &paths.data_dir, look);
     let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(cover_tx)));
     let search_tx = workers::spawn_search(lib.clone(), |generation, ids| {
         post(move |a| a.search_done(generation, ids))
@@ -78,31 +86,36 @@ fn main() -> Result<(), slint::PlatformError> {
         a.start_scan();
     });
 
-    ui.on_select_tab(|t| with_app(|a| a.select_tab(t)));
-    ui.on_back(|| with_app(|a| a.back()));
-    ui.on_play_track(|r| with_app(|a| a.play_row(r.max(0) as usize)));
-    ui.on_toggle_favorite_row(|r| with_app(|a| a.toggle_favorite_row(r.max(0) as usize)));
-    ui.on_queue_track(|r| with_app(|a| a.queue_next_row(r.max(0) as usize)));
-    ui.on_open_album(|id| with_app(|a| a.open_album(id)));
-    ui.on_open_playlist(|id| with_app(|a| a.open_playlist(id)));
-    ui.on_search_changed(|t| with_app(|a| a.search_changed(t.to_string())));
-    ui.on_toggle_play(|| with_app(|a| a.toggle_play()));
-    ui.on_next(|| with_app(|a| a.next()));
-    ui.on_previous(|| with_app(|a| a.previous()));
-    ui.on_seek(|v| with_app(|a| a.seek(v)));
-    ui.on_toggle_shuffle(|| with_app(|a| a.toggle_shuffle()));
-    ui.on_cycle_repeat(|| with_app(|a| a.cycle_repeat()));
-    ui.on_toggle_now_favorite(|| with_app(|a| a.toggle_now_favorite()));
-    ui.on_play_all(|| with_app(|a| a.play_all()));
+    // Actions de l'interface : rappels des globaux d'état (`ui/state.slint`).
+    let nav = ui.global::<NavState>();
+    let library = ui.global::<LibraryState>();
+    let player = ui.global::<PlayerState>();
+    let sync = ui.global::<SyncUi>();
+    nav.on_select_tab(|t| with_app(|a| a.select_tab(t)));
+    nav.on_back(|| with_app(|a| a.back()));
+    library.on_play_track(|r| with_app(|a| a.play_row(r.max(0) as usize)));
+    library.on_toggle_favorite_row(|r| with_app(|a| a.toggle_favorite_row(r.max(0) as usize)));
+    library.on_queue_track(|r| with_app(|a| a.queue_next_row(r.max(0) as usize)));
+    library.on_open_album(|id| with_app(|a| a.open_album(id)));
+    library.on_open_playlist(|id| with_app(|a| a.open_playlist(id)));
+    library.on_search_changed(|t| with_app(|a| a.search_changed(t.to_string())));
+    player.on_toggle_play(|| with_app(|a| a.toggle_play()));
+    player.on_next(|| with_app(|a| a.next()));
+    player.on_previous(|| with_app(|a| a.previous()));
+    player.on_seek(|v| with_app(|a| a.seek(v)));
+    player.on_toggle_shuffle(|| with_app(|a| a.toggle_shuffle()));
+    player.on_cycle_repeat(|| with_app(|a| a.cycle_repeat()));
+    player.on_toggle_favorite(|| with_app(|a| a.toggle_now_favorite()));
+    library.on_play_all(|| with_app(|a| a.play_all()));
     ui.on_player_opened(|open| with_app(|a| a.player_opened(open)));
     ui.on_lyrics_opened(|open| with_app(|a| a.lyrics_opened(open)));
     ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
-    ui.on_speed_toggle(|| with_app(|a| a.speed_toggle()));
-    ui.on_speed_set(|v| with_app(|a| a.speed_set(v)));
-    ui.on_sync_now(|| with_app(|a| a.start_sync()));
-    ui.on_sync_search(|manual| with_app(|a| a.sync_search(manual.to_string())));
-    ui.on_sync_pair(|i, code| with_app(|a| a.sync_pair(i, code.to_string())));
-    ui.on_sync_forget(|| with_app(|a| a.sync_forget()));
+    player.on_speed_toggle(|| with_app(|a| a.speed_toggle()));
+    player.on_speed_set(|v| with_app(|a| a.speed_set(v)));
+    sync.on_sync_now(|| with_app(|a| a.start_sync()));
+    sync.on_search(|manual| with_app(|a| a.sync_search(manual.to_string())));
+    sync.on_pair(|i, code| with_app(|a| a.sync_pair(i, code.to_string())));
+    sync.on_forget(|| with_app(|a| a.sync_forget()));
     // Gestes des listes : retour haptique (les actions de l'écran File d'attente sont
     // branchées par `app/queue_view.rs`).
     platform::wire_gestures(&ui);

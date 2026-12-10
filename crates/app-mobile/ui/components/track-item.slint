@@ -1,0 +1,99 @@
+// Ligne de morceau (maquette Bibliothèque) : pochette, titre, artiste, durée, bouton « ··· ».
+// Toucher = lire ; balayage vers la droite = « lire ensuite » (voir `SwipeRow`) ; « ··· » ouvre
+// le menu du morceau. Le morceau en cours est surligné et porte les trois barres.
+//
+// Dans une liste qui passe sous les barres flottantes, donner `last` (dernière ligne ?) et
+// `bottom-inset` : la dernière ligne s'allonge d'autant, pour remonter au-dessus des barres.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { TrackRow } from "../types.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "buttons.slint";
+import { Cover } from "cover.slint";
+import { SwipeRow } from "lists.slint";
+
+export component TrackItem inherits Rectangle {
+    in property <TrackRow> track;
+    // Position dans la liste (rendue par `queue-next`).
+    in property <int> index;
+    in property <bool> last;
+    in property <length> bottom-inset;
+    // Bouton « ··· » à droite (faux : la place est libre pour les enfants du composant).
+    in property <bool> show-more: true;
+    callback play();
+    callback queue-next(int);
+    // « ··· » touché : à l'appelant d'ouvrir le menu du morceau.
+    callback more();
+    height: Theme.row-height + (root.last ? root.bottom-inset : 0px);
+
+    SwipeRow {
+        y: 0px;
+        height: Theme.row-height;
+        inset: Theme.page-margin;
+        glyph: Icons.queue-add;
+        label: "Lire ensuite";
+        key: root.index;
+        committed(index) => { root.queue-next(index); }
+        tapped => { root.play(); }
+
+        // Surlignage du morceau en cours.
+        if root.track.playing: Rectangle {
+            x: Theme.page-margin;
+            y: 0.5px;
+            width: parent.width - 2 * Theme.page-margin;
+            height: parent.height - 1px;
+            border-radius: 18px * Theme.palette.rounding;
+            background: Theme.accent-tint;
+        }
+        HorizontalLayout {
+            padding-left: Theme.page-margin + 3px;
+            padding-right: Theme.page-margin + 8px;
+            spacing: 0px;
+            Cover {
+                y: (parent.height - self.height) / 2;
+                source: root.track.cover;
+                loaded: root.track.has-cover;
+            }
+            Rectangle { width: 16px; }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 1px;
+                padding-bottom: 1px;
+                Text {
+                    text: root.track.title;
+                    color: Theme.text;
+                    font-size: Theme.font-row;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.track.artist;
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
+            }
+            if root.track.playing: Rectangle {
+                width: 33px;
+                Icon { x: -5px; glyph: Icons.bars; size: 26px; tint: Theme.accent; }
+            }
+            if !root.track.playing: Rectangle { width: 8px; }
+            Text {
+                text: root.track.duration;
+                color: Theme.text-soft;
+                font-size: Theme.font-label;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            if root.show-more: IconButton {
+                y: (parent.height - self.height) / 2;
+                glyph: Icons.more;
+                tint: Theme.text-soft;
+                icon-size: 20px;
+                clicked => { root.more(); }
+            }
+            @children
+        }
+    }
+}

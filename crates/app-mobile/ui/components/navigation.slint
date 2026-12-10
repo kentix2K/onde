@@ -1,0 +1,151 @@
+// Barres flottantes du bas de l'écran : barre d'onglets et mini-lecteur, en verre dépoli
+// (`GlassBar` : flou d'arrière-plan sur iPhone, aplat presque opaque sinon). Positions et
+// tailles relevées sur la maquette (`docs/design/glace-accueil-bibliotheque-reglages.png`).
+import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Glyph, Icons } from "../icons.slint";
+import { Tabs, PlayerState } from "../state.slint";
+import { Icon } from "icon.slint";
+import { GlassBar } from "glass.slint";
+import { RoundButton } from "buttons.slint";
+import { Cover } from "cover.slint";
+
+component TabItem inherits Rectangle {
+    in property <Glyph> glyph;
+    // Icône pleine de l'onglet actif (sinon : la même au trait, plus épaisse).
+    in property <Glyph> glyph-active;
+    in property <bool> has-active-glyph: true;
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    property <color> ink: root.active ? Theme.accent : Theme.tab-inactive;
+    animate ink { duration: Motion.normal; easing: Motion.ease; }
+    // Boîte de 30 points : le dessin lui-même en fait 21 à 22, comme sur la maquette.
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: 7px;
+        size: 30px;
+        glyph: root.active && root.has-active-glyph ? root.glyph-active : root.glyph;
+        tint: root.ink;
+        weight: root.active ? 2.1 : 1.6;
+    }
+    Text {
+        x: 0px;
+        y: 38px;
+        width: parent.width;
+        height: 15px;
+        text: root.text;
+        font-size: Theme.font-caption;
+        font-weight: root.active ? Theme.weight-bold : Theme.weight-medium;
+        color: root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component TabBar inherits GlassBar {
+    in property <int> current;
+    // Hauteur de la zone système du bas (barre d'accueil), ajoutée sous les onglets.
+    in property <length> safe-bottom;
+    // Onglet touché (y compris l'onglet déjà actif : il referme ce qui est ouvert par-dessus).
+    callback selected(int);
+    function choose(tab: int) {
+        if (tab != root.current) {
+            Gesture.haptic();
+        }
+        root.selected(tab);
+    }
+    height: Theme.tab-bar-height + root.safe-bottom;
+    border-width: 0px;
+    background: Theme.tab-bar;
+    // Liseré clair en haut seulement.
+    Rectangle { y: 0px; height: Theme.border; background: Theme.glass-border; }
+    HorizontalLayout {
+        y: 0px;
+        height: Theme.tab-bar-height;
+        // Onglets légèrement décalés vers la droite, comme sur la maquette.
+        padding-left: 13px;
+        padding-right: 5px;
+        TabItem { glyph: Icons.home; glyph-active: Icons.home-fill; text: "Accueil"; active: root.current == Tabs.home; clicked => { root.choose(Tabs.home); } }
+        TabItem { glyph: Icons.library; glyph-active: Icons.library-fill; text: "Bibliothèque"; active: root.current == Tabs.library; clicked => { root.choose(Tabs.library); } }
+        TabItem { glyph: Icons.notes; glyph-active: Icons.notes-fill; text: "Playlists"; active: root.current == Tabs.playlists; clicked => { root.choose(Tabs.playlists); } }
+        TabItem { glyph: Icons.search; has-active-glyph: false; text: "Recherche"; active: root.current == Tabs.search; clicked => { root.choose(Tabs.search); } }
+        TabItem { glyph: Icons.settings; glyph-active: Icons.settings-fill; text: "Réglages"; active: root.current == Tabs.settings; clicked => { root.choose(Tabs.settings); } }
+    }
+}
+
+// Mini-lecteur flottant : pochette, titre, artiste, rond lecture / pause, chevron, et une fine
+// barre de progression en bas. Le toucher (hors du rond) ouvre « Lecture en cours ».
+export component MiniPlayer inherits GlassBar {
+    height: Theme.mini-height;
+    border-radius: 24px * Theme.palette.rounding;
+    elevated: true;
+    // Toute la carte ouvre le lecteur plein cadre (le rond lecture / pause passe devant).
+    TouchArea { clicked => { PlayerState.open = true; } }
+    Cover {
+        x: 12px;
+        y: 12px;
+        size: 44px;
+        radius: 10px * Theme.palette.rounding;
+        source: PlayerState.cover;
+        loaded: PlayerState.has-cover;
+    }
+    Text {
+        x: 68px;
+        y: 15px;
+        width: parent.width - 68px - 72px;
+        height: 22px;
+        text: PlayerState.title;
+        color: Theme.text;
+        font-size: 16.5px;
+        font-weight: Theme.weight-bold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 68px;
+        y: 34px;
+        width: parent.width - 68px - 72px;
+        height: 18px;
+        text: PlayerState.artist;
+        color: Theme.text-secondary;
+        font-size: 13.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    RoundButton {
+        x: parent.width - 25px - self.width;
+        y: 19px;
+        size: 29px;
+        icon-size: 19px;
+        tint: Theme.contrast;
+        pressed-tint: Theme.text-soft;
+        ink: Theme.on-contrast;
+        glyph: PlayerState.playing ? Icons.pause : Icons.play;
+        clicked => { PlayerState.toggle-play(); }
+    }
+    Icon {
+        x: parent.width - 13px - self.width / 2;
+        y: 34px - self.height / 2;
+        size: 20px;
+        weight: 2.5;
+        glyph: Icons.forward;
+        tint: Theme.text-soft;
+    }
+    // Progression : part de la gauche (sous la pochette, comme sur la maquette).
+    Rectangle {
+        x: 47px;
+        y: 58px;
+        width: parent.width - 47px - 5px;
+        height: 3.5px;
+        border-radius: self.height / 2;
+        background: Theme.rail-soft;
+        Rectangle {
+            x: 0px;
+            width: PlayerState.duration > 0 ? parent.width * clamp(PlayerState.position / PlayerState.duration, 0, 1) : 0px;
+            border-radius: parent.border-radius;
+            background: Theme.accent;
+        }
+    }
+}

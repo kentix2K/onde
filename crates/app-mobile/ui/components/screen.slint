@@ -1,0 +1,178 @@
+// Ossature commune des écrans (positions relevées sur les maquettes).
+//   - `Screen`        : base de tout écran d'onglet (marges du système, fondu d'apparition) ;
+//   - `Overlay`       : écran plein cadre qui monte du bas (Lecture en cours, File d'attente) ;
+//   - `ScreenHeader`  : grand titre, sous-titre, bouton retour, actions à droite ;
+//   - `ScrollPage`    : contenu défilant (non virtualisé) qui passe sous les barres flottantes ;
+//   - `SectionHeader` : titre de section, avec action facultative à droite (« Tout voir ») ;
+//   - `EmptyState`    : message centré quand il n'y a rien à montrer.
+import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "buttons.slint";
+
+export component Screen inherits Rectangle {
+    // Hauteur réservée en haut par le système (encoche, Dynamic Island).
+    in property <length> safe-top;
+    // Hauteur couverte en bas par les barres flottantes (onglets, mini-lecteur, zone système).
+    // Le contenu passe dessous ; le dernier élément d'une liste doit laisser cette marge.
+    in property <length> bottom-inset;
+    // Fondu d'apparition au changement d'onglet.
+    opacity: 0;
+    animate opacity { duration: Motion.normal; easing: Motion.ease; }
+    init => { self.opacity = 1; }
+}
+
+// Écran plein cadre posé par-dessus les onglets. Il monte du bas à sa création ; `dismiss()`
+// le fait redescendre, puis `closed` est émis : c'est là que l'appelant le retire
+// (`if ...: MonEcran { closed => { ... } }`). Pendant qu'il redescend, il ne capte plus les
+// touchers : ce qui est dessous répond tout de suite.
+export component Overlay inherits Rectangle {
+    in property <length> safe-top;
+    in property <length> safe-bottom;
+    out property <bool> closing;
+    callback closed();
+    public function dismiss() {
+        if (!root.closing) {
+            root.closing = true;
+            self.y = self.height;
+        }
+    }
+    y: self.height;
+    background: Theme.background;
+    animate y { duration: Motion.slow; easing: Motion.ease-out; }
+    init => { self.y = 0px; }
+    // Absorbe les touchers (les écrans dessous ne doivent pas réagir).
+    TouchArea { enabled: !root.closing; }
+    // Un seul coup, à la fin de la descente.
+    Timer {
+        interval: Motion.slow;
+        running: root.closing;
+        triggered => {
+            root.closing = false;
+            root.closed();
+        }
+    }
+    @children
+}
+
+export component ScreenHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    // Vue détail : bouton retour et titre plus petit.
+    in property <bool> back;
+    callback back-clicked();
+    // Titre centré 30 points sous la zone système, sous-titre 30 points plus bas.
+    height: root.subtitle != "" ? 80px : 59px;
+    if root.back: IconButton {
+        x: Theme.page-margin - 16px;
+        y: 9px;
+        glyph: Icons.back;
+        weight: 2.2;
+        clicked => { root.back-clicked(); }
+    }
+    Text {
+        x: root.back ? Theme.page-margin + 30px : Theme.page-margin;
+        y: 11px;
+        width: parent.width - self.x - Theme.page-margin - actions.width;
+        height: 36px;
+        text: root.title;
+        color: Theme.text;
+        font-size: root.back ? Theme.font-title : Theme.font-display;
+        font-weight: Theme.weight-bold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.subtitle != "": Text {
+        x: root.back ? Theme.page-margin + 30px : Theme.page-margin;
+        y: 50px;
+        width: parent.width - self.x - Theme.page-margin;
+        height: 20px;
+        text: root.subtitle;
+        color: Theme.text-secondary;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // Actions à droite, dans une bande de 44 points centrée sur le titre (pour les y centrer :
+    // `y: (Theme.touch - self.height) / 2`).
+    actions := HorizontalLayout {
+        x: parent.width - self.width - Theme.page-margin;
+        y: 9px;
+        width: self.preferred-width;
+        height: 44px;
+        spacing: Theme.space-s;
+        @children
+    }
+}
+
+export component ScrollPage inherits Flickable {
+    in property <length> bottom-inset;
+    in property <length> spacing: Theme.space-l;
+    in property <length> margin: Theme.page-margin;
+    interactive: !Gesture.busy;
+    mouse-drag-pan-enabled: Gesture.pan-with-mouse;
+    content-width: self.width;
+    VerticalLayout {
+        padding-left: root.margin;
+        padding-right: root.margin;
+        padding-top: Theme.space-xs;
+        padding-bottom: root.bottom-inset + Theme.space-l;
+        spacing: root.spacing;
+        alignment: start;
+        @children
+    }
+}
+
+export component SectionHeader inherits Rectangle {
+    in property <string> text;
+    // Action à droite (« Tout voir ») : texte vide = pas d'action.
+    in property <string> action;
+    callback action-clicked();
+    height: 24px;
+    Text {
+        x: 0px;
+        width: parent.width - (root.action != "" ? link.width : 0px);
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-heading;
+        font-weight: Theme.weight-bold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    link := Rectangle {
+        visible: root.action != "";
+        x: parent.width - self.width;
+        width: link-row.preferred-width;
+        link-row := HorizontalLayout {
+            spacing: 3px;
+            Text {
+                text: root.action;
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            Icon { y: (parent.height - self.height) / 2; glyph: Icons.forward; size: 17px; weight: 2.5; tint: Theme.text-faint; }
+        }
+        TouchArea {
+            y: -10px;
+            height: parent.height + 20px;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
+export component EmptyState inherits Rectangle {
+    in property <string> text;
+    y: 0px;
+    Text {
+        x: Theme.space-xl + 8px;
+        width: parent.width - 2 * self.x;
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: Theme.font-body;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

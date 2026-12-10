@@ -1,0 +1,38 @@
+// Pochette arrondie. Tant que l'image n'est pas chargée (`loaded` faux), un aplat de verre
+// tient la place : les albums sans pochette reçoivent de Rust une pochette générée
+// (`src/art.rs`), il n'y a donc pas d'icône de remplacement à dessiner.
+import { Theme } from "../theme.slint";
+
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <bool> loaded;
+    in property <length> size: Theme.cover-row;
+    // Épaisseur du liseré clair (plus marqué sur les grandes pochettes).
+    in property <length> rim: Theme.border;
+    in property <length> radius: Theme.radius-s;
+    // Ombre portée (grandes pochettes seulement).
+    in property <bool> elevated;
+    width: root.size;
+    height: root.size;
+    border-radius: root.radius;
+    background: Theme.chip;
+    drop-shadow-blur: root.elevated ? Theme.shadow-blur : 0px;
+    drop-shadow-offset-y: root.elevated ? Theme.shadow-y : 0px;
+    drop-shadow-color: root.elevated ? Theme.shadow : transparent;
+    Rectangle {
+        border-radius: root.radius;
+        clip: true;
+        if root.loaded: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.source;
+            image-fit: cover;
+        }
+    }
+    // Liseré clair par-dessus l'image, comme sur les surfaces de verre.
+    Rectangle {
+        border-radius: root.radius;
+        border-width: root.rim;
+        border-color: Theme.glass-border;
+    }
+}
