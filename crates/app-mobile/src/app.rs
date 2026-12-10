@@ -26,6 +26,7 @@ use crate::phone_sync::{
     SyncMsg, SyncState, spawn_discover, spawn_pair, spawn_sync, spawn_usb_sync,
 };
 use crate::playback::{NowPlaying, Playback, PlaybackEvent, Remote};
+use crate::toast::Toast;
 use crate::workers::{LibEvent, SearchMsg, spawn_scan};
 use onde_sync::manifest::Manifest;
 use onde_sync::userdata::PhoneChanges;
@@ -106,6 +107,8 @@ pub struct App {
     /// Mode nightcore / daycore : activé ?, et vitesse choisie (0,70 à 1,40).
     speed_enabled: bool,
     speed: f32,
+    /// Confirmation discrète en bas de l'écran (`show_toast`).
+    toast: Toast,
 }
 
 thread_local! {
@@ -223,6 +226,16 @@ impl App {
             resume_at: None,
             speed_enabled: false,
             speed: 1.0,
+            toast: Toast::default(),
+        }
+    }
+
+    /// Affiche une confirmation discrète (fondu, ~1,8 s, ne bloque aucun toucher).
+    /// Pas encore appelée : l'intégration branchera `show_toast("Ajouté à la file d'attente")`.
+    #[allow(dead_code)]
+    pub fn show_toast(&self, text: &str) {
+        if let Some(ui) = self.ui() {
+            self.toast.show(&ui, text);
         }
     }
 
