@@ -13,27 +13,34 @@ export component CoverCarousel inherits Rectangle {
     in property <[AlbumCell]> items;
     in property <length> margin: Theme.page-margin;
     in-out property <length> scroll <=> fl.content-x;
+    // Première carte mise en avant (« Écoutés récemment ») : largeur, liseré et lueur du
+    // thème (`Theme.lead-*`) ; tout le carrousel prend alors la hauteur `Theme.lead-height`.
+    in property <bool> featured;
     callback clicked(int);
+    property <length> card-height: root.featured ? Theme.lead-height : Theme.carousel-height;
+    // Ce que la première carte a de plus large que les autres.
+    property <length> lead-extra: root.featured ? Theme.lead-width - Theme.carousel-width : 0px;
     // Place laissée autour des cartes dans la zone défilante, pour que leur ombre ne soit pas
     // coupée par le bord du `Flickable`.
     property <length> pad: 22px;
     property <length> step: Theme.carousel-width + Theme.carousel-gap;
-    height: Theme.carousel-height;
+    height: root.card-height;
 
     fl := Flickable {
         x: 0px;
         y: -root.pad;
         width: root.width;
         height: root.height + 2 * root.pad;
-        content-width: max(self.width, 2 * root.margin + root.items.length * root.step - Theme.carousel-gap);
+        content-width: max(self.width, 2 * root.margin + root.lead-extra + root.items.length * root.step - Theme.carousel-gap);
         content-height: self.height;
         interactive: !Gesture.busy;
         mouse-drag-pan-enabled: Gesture.pan-with-mouse;
         for cell[i] in root.items: Rectangle {
-            x: root.margin + i * root.step;
+            property <bool> lead: root.featured && i == 0;
+            x: root.margin + i * root.step + (i > 0 ? root.lead-extra : 0px);
             y: root.pad;
-            width: Theme.carousel-width;
-            height: Theme.carousel-height;
+            width: Theme.carousel-width + (i == 0 ? root.lead-extra : 0px);
+            height: root.card-height;
             opacity: ta.pressed ? 0.75 : 1;
             Cover {
                 width: parent.width;
@@ -41,14 +48,15 @@ export component CoverCarousel inherits Rectangle {
                 radius: Theme.carousel-radius;
                 rim: 0px;
                 elevated: true;
+                shadow-tint: parent.lead ? Theme.lead-glow : Theme.shadow;
                 source: cell.cover;
                 loaded: cell.has-cover;
             }
-            // Liseré clair, plus franc que celui des autres pochettes (maquette).
+            // Liseré plus franc que celui des autres pochettes (maquette).
             Rectangle {
                 border-radius: Theme.carousel-radius;
-                border-width: 2px;
-                border-color: Theme.rim-strong;
+                border-width: Theme.rim-width;
+                border-color: parent.lead ? Theme.lead-rim : Theme.card-rim;
             }
             ta := TouchArea { clicked => { root.clicked(cell.id); } }
         }

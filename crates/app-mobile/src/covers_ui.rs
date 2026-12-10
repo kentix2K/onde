@@ -39,6 +39,8 @@ pub struct Request {
     pub lib: Arc<Library>,
     pub album: AlbumId,
     pub size: u32,
+    /// Ambiances des pochettes calculées (celles du thème au moment de la demande).
+    pub style: ArtStyle,
 }
 
 pub struct Loaded {
@@ -47,13 +49,13 @@ pub struct Loaded {
     pub rgb: onde_library::covers::Rgb,
     /// Pochette calculée (l'album n'a pas d'image, ou sa miniature n'existe pas encore).
     pub generated: bool,
+    /// Ambiances avec lesquelles elle a été calculée.
+    pub style: ArtStyle,
 }
 
 /// Démarre le thread de décodage. Chaque miniature décodée est passée à `deliver`.
-/// `style` : ambiances des pochettes calculées (celles du thème).
 pub fn spawn_loader(
     cover_dir: PathBuf,
-    style: ArtStyle,
     deliver: impl Fn(Loaded) + Send + 'static,
 ) -> Sender<Request> {
     let (tx, rx): (Sender<Request>, Receiver<Request>) = crossbeam_channel::unbounded();
@@ -87,13 +89,14 @@ pub fn spawn_loader(
                 let generated = decoded.is_none();
                 let rgb = decoded.unwrap_or_else(|| {
                     let side = if req.size <= SMALL { SMALL } else { ART_LARGE };
-                    art::render(art::seed_for(&req.lib, req.album), side, &style)
+                    art::render(art::seed_for(&req.lib, req.album), side, &req.style)
                 });
                 deliver(Loaded {
                     album: req.album,
                     size: req.size,
                     rgb,
                     generated,
+                    style: req.style,
                 });
             }
         });
@@ -117,10 +120,12 @@ pub struct CoverUi {
     used: usize,
     used_small: usize,
     tick: u64,
+    /// Ambiances des pochettes calculées (thème courant).
+    style: ArtStyle,
 }
 
 impl CoverUi {
-    pub fn new(tx: Sender<Request>) -> Self {
+    pub fn new(tx: Sender<Request>, style: ArtStyle) -> Self {
         CoverUi {
             tx,
             entries: HashMap::new(),
@@ -128,7 +133,23 @@ impl CoverUi {
             used: 0,
             used_small: 0,
             tick: 0,
+            style,
         }
+    }
+
+    /// Changement de thème : les pochettes calculées avec les anciennes ambiances sont
+    /// oubliées (elles seront redessinées à la prochaine demande). Renvoie `false` si les
+    /// ambiances n'ont pas changé.
+    pub fn set_style(&mut self, style: ArtStyle) -> bool {
+        if style == self.style {
+            return false;
+        }
+        self.style = style;
+        self.forget_missing();
+        // Les demandes en cours seront refaites : celles d'une pochette calculée reviendront
+        // aux anciennes couleurs et seront écartées par `deliver`.
+        self.pending.clear();
+        true
     }
 
     /// Image si elle est en cache ; sinon, demande son chargement et renvoie `None`.
@@ -144,6 +165,7 @@ impl CoverUi {
                 lib: lib.clone(),
                 album,
                 size,
+                style: self.style,
             });
         }
         None
@@ -153,6 +175,10 @@ impl CoverUi {
     /// ajoutée.
     pub fn deliver(&mut self, l: Loaded) -> bool {
         let key = (l.album, l.size);
+        if l.generated && l.style != self.style {
+            // Calculée pour le thème précédent : la nouvelle a déjà été redemandée.
+            return false;
+        }
         self.pending.remove(&key);
         let rgb = l.rgb;
         let buf =
@@ -239,5 +265,44 @@ impl CoverUi {
         self.pending.clear();
         self.used = 0;
         self.used_small = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn computed(style: ArtStyle) -> Loaded {
+        Loaded {
+            album: 3,
+            size: SMALL,
+            rgb: art::render(1, 8, &style),
+            generated: true,
+            style,
+        }
+    }
+
+    #[test]
+    fn theme_change_forgets_computed_covers() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut covers = CoverUi::new(tx, ArtStyle::GLACE);
+        let lib = Arc::new(Library::default());
+        assert!(covers.get(&lib, 3, SMALL).is_none());
+        assert!(covers.deliver(computed(ArtStyle::GLACE)));
+        assert!(covers.get(&lib, 3, SMALL).is_some());
+
+        // Même thème : rien ne change. Autre thème : la pochette calculée est oubliée, puis
+        // redemandée avec les nouvelles ambiances.
+        assert!(!covers.set_style(ArtStyle::GLACE));
+        assert!(covers.set_style(ArtStyle::MINUIT));
+        assert!(covers.get(&lib, 3, SMALL).is_none());
+        let asked: Vec<Request> = rx.try_iter().collect();
+        assert_eq!(asked.len(), 2);
+        assert!(asked.last().is_some_and(|r| r.style == ArtStyle::MINUIT));
+
+        // Une pochette calculée pour l'ancien thème arrive en retard : écartée.
+        assert!(!covers.deliver(computed(ArtStyle::GLACE)));
+        assert!(covers.deliver(computed(ArtStyle::MINUIT)));
+        assert!(covers.get(&lib, 3, SMALL).is_some());
     }
 }

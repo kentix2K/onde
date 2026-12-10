@@ -65,22 +65,27 @@ impl Prefs {
         onde_appdata::persist::save(Self::file(data_dir), self.to_text().into_bytes());
     }
 
-    /// Le thème a-t-il un fond sombre ? (barre d'état d'iOS en texte clair.) À connaître avant
-    /// la création de la fenêtre, donc sans lire la palette de l'interface. Glace, le seul
-    /// thème pour l'instant, est clair ; les thèmes sombres de la planche sont déjà nommés.
+    /// Le thème a-t-il un fond sombre ? (barre d'état d'iOS en texte clair, clavier sombre.) À
+    /// connaître avant la création de la fenêtre, donc sans lire la palette de l'interface.
+    /// Minuit est sombre, Glace clair ; les autres thèmes sombres de la planche sont déjà
+    /// nommés.
     pub fn dark_background(&self) -> bool {
         matches!(self.theme.as_str(), "Minuit" | "Synthwave" | "Forêt")
     }
 
-    /// Ambiances des pochettes calculées pour ce thème (une seule série pour l'instant).
+    /// Ambiances des pochettes calculées pour ce thème (thème inconnu : celles de Glace).
     pub fn art_style(&self) -> ArtStyle {
-        ArtStyle::GLACE
+        match self.theme.as_str() {
+            "Minuit" => ArtStyle::MINUIT,
+            _ => ArtStyle::GLACE,
+        }
     }
 }
 
 /// Applique les choix à l'interface et branche les réglages d'apparence (`Appearance`).
 pub fn init(ui: &MobileWindow, data_dir: &Path, prefs: Prefs) {
     apply(ui, &prefs);
+    platform::follow_theme(ui, prefs.dark_background());
     let state = Rc::new(RefCell::new(prefs));
     let appearance = ui.global::<Appearance>();
 
@@ -103,6 +108,10 @@ pub fn init(ui: &MobileWindow, data_dir: &Path, prefs: Prefs) {
             apply(&ui, &prefs);
             platform::set_status_bar(&ui, prefs.dark_background());
         }
+        // Pochettes calculées : aux couleurs du nouveau thème.
+        let style = prefs.art_style();
+        drop(prefs);
+        crate::app::with_app(|a| a.art_style_changed(style));
     });
 }
 
@@ -130,6 +139,7 @@ mod tests {
         };
         assert_eq!(Prefs::parse(&p.to_text()), p);
         assert!(p.dark_background());
+        assert_eq!(p.art_style(), ArtStyle::MINUIT);
     }
 
     #[test]
@@ -140,5 +150,6 @@ mod tests {
             Prefs::default()
         );
         assert!(!Prefs::default().dark_background());
+        assert_eq!(Prefs::default().art_style(), ArtStyle::GLACE);
     }
 }

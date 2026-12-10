@@ -1,8 +1,9 @@
-// Onglet Réglages, d'après la troisième maquette de `docs/design/glace-accueil-bibliotheque-reglages.png`.
+// Onglet Réglages, d'après la troisième maquette de `docs/design/glace-accueil-bibliotheque-reglages.png`
+// (et de `minuit-accueil-bibliotheque-reglages.png`).
 // Ne figure ici que ce qui existe dans onde : les rangées de la maquette qui correspondent à des
 // fonctions absentes (importer depuis Fichiers, lecture sans interruption, fondu enchaîné,
 // normalisation du volume, égaliseur) et les pastilles des thèmes qui n'existent pas encore
-// (Minuit, Papier, Synthwave, Forêt, Brutal) sont retirées, pas grisées.
+// (Papier, Synthwave, Forêt, Brutal) sont retirées, pas grisées.
 //
 // Les données propres à cet écran vont dans `SettingsState` (exporté par `mobile.slint`, rempli
 // côté Rust par `src/app/settings.rs`). La synchronisation avec le PC est une sous-page
@@ -10,6 +11,7 @@
 // sont posées par `mobile.slint`, par-dessus les barres flottantes.
 import { Theme, Appearance } from "../theme.slint";
 import { NavState, PlayerState, SyncUi } from "../state.slint";
+import { Gesture } from "../gesture.slint";
 import { Screen, ScreenHeader, ScrollPage, SectionHeader } from "../components/screen.slint";
 import { GlassCard } from "../components/glass.slint";
 import { ProgressBar } from "../components/inputs.slint";
@@ -122,18 +124,57 @@ export component SettingsScreen inherits Screen {
                 }
             }
 
-            // ---- Apparence : le thème Glace seul (les autres n'existent pas encore). Le flou
-            // n'existe qu'avec le rendu Skia (iPhone) : « Verre dépoli » n'est proposé que là.
+            // ---- Apparence : les thèmes qui existent, dans l'ordre de la maquette (Minuit, puis
+            // Glace ; 61 points d'une pastille à la suivante). Toucher une pastille change le
+            // thème tout de suite. Le flou n'existe qu'avec le rendu Skia (iPhone) : « Verre
+            // dépoli » n'est proposé que là.
             Rectangle { height: 0px; }
             SectionHeader { text: "Apparence"; }
             Rectangle {
                 height: 70.5px;
                 ThemeChoice {
                     x: 0px;
+                    name: "Minuit";
+                    selected: Theme.palette.name == self.name;
+                    swatch: Swatches.minuit;
+                    clicked => {
+                        if (!self.selected) {
+                            Gesture.haptic();
+                            Appearance.set-theme(self.name);
+                        }
+                    }
+                    Path {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 34px;
+                        height: 34px;
+                        viewbox-width: 34;
+                        viewbox-height: 34;
+                        commands: "M0 20 C6 14 11 15 17 19 C23 23 29 20 34 15 V34 H0 Z";
+                        fill: Swatches.minuit-wave;
+                    }
+                    Path {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 34px;
+                        height: 34px;
+                        viewbox-width: 34;
+                        viewbox-height: 34;
+                        commands: "M0 27 C7 21 13 22 19 25 C25 28 30 27 34 24 V34 H0 Z";
+                        fill: Swatches.minuit-glint;
+                    }
+                }
+                ThemeChoice {
+                    x: 61px;
                     name: "Glace";
-                    selected: true;
+                    selected: Theme.palette.name == self.name;
                     swatch: Swatches.glace;
-                    clicked => { Appearance.set-theme("Glace"); }
+                    clicked => {
+                        if (!self.selected) {
+                            Gesture.haptic();
+                            Appearance.set-theme(self.name);
+                        }
+                    }
                     Path {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
@@ -171,6 +212,7 @@ export component SettingsScreen inherits Screen {
             Rectangle { height: 0px; }
             GlassCard {
                 height: 55px;
+                well: true;
                 Text {
                     x: 11px;
                     y: 8px;

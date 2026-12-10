@@ -10,7 +10,7 @@ export component CollectionCard inherits GlassCard {
     in property <Glyph> glyph;
     in property <string> title;
     in property <string> subtitle;
-    // Icône à l'encre foncée (favoris) plutôt qu'en couleur d'accent.
+    // Icône à l'encre du texte (favoris) plutôt qu'à la couleur des emblèmes.
     in property <bool> dark-icon;
     callback clicked;
     height: 98px;
@@ -22,7 +22,7 @@ export component CollectionCard inherits GlassCard {
         size: 30px;
         weight: 1.6;
         glyph: root.glyph;
-        tint: root.dark-icon ? Theme.text : Theme.accent;
+        tint: root.dark-icon ? Theme.text : Theme.emblem;
     }
     Text {
         x: 22px;

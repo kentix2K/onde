@@ -18,8 +18,9 @@ component TabItem inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked;
-    property <color> ink: root.active ? Theme.accent : Theme.tab-inactive;
-    animate ink { duration: Motion.normal; easing: Motion.ease; }
+    property <color> ink: root.active ? Theme.accent-ink : Theme.tab-inactive;
+    property <color> label-ink: root.active ? Theme.accent-text : Theme.tab-inactive;
+    animate ink, label-ink { duration: Motion.normal; easing: Motion.ease; }
     // Boîte de 30 points : le dessin lui-même en fait 21 à 22, comme sur la maquette.
     Icon {
         x: (parent.width - self.width) / 2;
@@ -37,7 +38,7 @@ component TabItem inherits Rectangle {
         text: root.text;
         font-size: Theme.font-caption;
         font-weight: root.active ? Theme.weight-bold : Theme.weight-medium;
-        color: root.ink;
+        color: root.label-ink;
         horizontal-alignment: center;
         vertical-alignment: center;
     }

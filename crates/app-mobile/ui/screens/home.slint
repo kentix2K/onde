@@ -71,7 +71,7 @@ export component HomeScreen inherits Screen {
             content-y <=> HomeState.scroll;
 
             if HomeState.played.length > 0: Rectangle {
-                height: 188px;
+                height: 38px + Theme.lead-height + Theme.lead-below;
                 SectionHeader {
                     x: Theme.page-margin;
                     y: 0px;
@@ -85,6 +85,7 @@ export component HomeScreen inherits Screen {
                     y: 38px;
                     width: parent.width;
                     items: HomeState.played;
+                    featured: true;
                     scroll <=> HomeState.played-scroll;
                     clicked(id) => { LibraryState.open-album(id); }
                 }

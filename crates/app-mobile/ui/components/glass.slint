@@ -5,12 +5,26 @@
 //     à la barre d'onglets et au mini-lecteur : le flou relit les pixels dessous à chaque
 //     redessin de sa zone. Sans flou (jeton à 0, ou rendu logiciel sur PC), repli en aplat
 //     presque opaque.
+//   - `EdgeLight` : reflet sur la tranche d'une surface de verre (thèmes sombres) ;
 //   - `Hairline`  : filet de séparation.
 import { Theme, Motion } from "../theme.slint";
+
+// Reflet sur la tranche d'une surface de verre : franc à gauche, plus faible à droite, fondu
+// sur `Theme.edge-width`. À poser en premier enfant, par `if Theme.edge-lit` : un thème sans
+// reflet (`glass-edge` transparent) ne crée aucun élément.
+export component EdgeLight inherits Rectangle {
+    in property <length> radius;
+    // Part de la largeur que couvre le fondu (au plus la moitié).
+    property <float> span: min(0.5, Theme.edge-width / max(self.width, 1px));
+    border-radius: root.radius;
+    background: @linear-gradient(90deg, Theme.glass-edge 0%, Theme.glass-edge.with-alpha(0) root.span, Theme.glass-edge.with-alpha(0) 1 - 0.6 * root.span, Theme.glass-edge.with-alpha(Theme.glass-edge.alpha / 255 * 0.35) 100%);
+}
 
 export component GlassCard inherits Rectangle {
     // Version plus couvrante (champ de saisie, élément posé sur une autre carte).
     in property <bool> strong;
+    // Carte « en creux », à peine plus claire que le fond (Stockage).
+    in property <bool> well;
     // Carte mise en avant (sélection) : teinte d'accent.
     in property <bool> tinted;
     // Voile quand la carte est pressée (pour une carte cliquable : `pressed: ta.pressed`).
@@ -20,10 +34,11 @@ export component GlassCard inherits Rectangle {
     border-radius: Theme.radius-l;
     border-width: Theme.border;
     border-color: Theme.glass-border;
-    background: root.tinted ? Theme.accent-tint : (root.strong ? Theme.glass-strong : Theme.glass);
+    background: root.tinted ? Theme.accent-tint : (root.well ? Theme.well : (root.strong ? Theme.glass-strong : Theme.glass));
     drop-shadow-blur: root.elevated ? Theme.shadow-blur : 0px;
     drop-shadow-offset-y: root.elevated ? Theme.shadow-y : 0px;
     drop-shadow-color: root.elevated ? Theme.shadow : transparent;
+    if Theme.edge-lit && !root.well && !root.tinted: EdgeLight { radius: root.border-radius; }
     if root.pressed: Rectangle {
         border-radius: root.border-radius;
         background: Theme.pressed;
@@ -43,6 +58,8 @@ export component GlassBar inherits Rectangle {
     drop-shadow-blur: root.elevated && Theme.glass-blur == 0 ? Theme.shadow-blur : 0px;
     drop-shadow-offset-y: root.elevated && Theme.glass-blur == 0 ? Theme.shadow-y : 0px;
     drop-shadow-color: root.elevated && Theme.glass-blur == 0 ? Theme.shadow : transparent;
+    // Reflet de tranche : seulement sur une barre aux angles arrondis (mini-lecteur).
+    if Theme.edge-lit && root.border-radius > 0: EdgeLight { radius: root.border-radius; }
     @children
 }
 

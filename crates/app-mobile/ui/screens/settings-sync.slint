@@ -46,7 +46,7 @@ export component SyncScreen inherits Overlay {
                             height: 44px;
                             border-radius: Theme.radius-s;
                             background: Theme.accent-tint;
-                            Icon { glyph: Icons.computer; size: 24px; tint: Theme.accent; }
+                            Icon { glyph: Icons.computer; size: 24px; tint: Theme.accent-ink; }
                         }
                         VerticalLayout {
                             alignment: center;
@@ -56,7 +56,7 @@ export component SyncScreen inherits Overlay {
                             Text { text: "Associé · même Wi-Fi requis"; color: Theme.text-secondary; font-size: Theme.font-small; }
                         }
                     }
-                    if SyncUi.usb != "": Text { text: SyncUi.usb; color: Theme.accent; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
+                    if SyncUi.usb != "": Text { text: SyncUi.usb; color: Theme.accent-text; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
                     if SyncUi.status != "": Text { text: SyncUi.status; color: Theme.text-secondary; font-size: Theme.font-label; wrap: word-wrap; }
                     if SyncUi.busy: ProgressBar { value: SyncUi.progress; }
                     if SyncUi.paired && !SyncUi.busy: PrimaryButton {
@@ -101,7 +101,7 @@ export component SyncScreen inherits Overlay {
                                 padding-left: 14px;
                                 padding-right: 14px;
                                 spacing: 10px;
-                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.computer; tint: SyncUi.chosen == i ? Theme.accent : Theme.text-secondary; }
+                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.computer; tint: SyncUi.chosen == i ? Theme.accent-ink : Theme.text-secondary; }
                                 Text { text: pc; color: Theme.text; font-size: Theme.font-body; vertical-alignment: center; overflow: elide; }
                             }
                             TouchArea { clicked => { SyncUi.chosen = i; } }

@@ -66,11 +66,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let look = appearance::Prefs::load(&paths.data_dir);
     platform::prepare_status_bar(look.dark_background());
     let ui = MobileWindow::new()?;
-    let cover_tx = covers_ui::spawn_loader(paths.covers(), look.art_style(), |l| {
-        post(move |a| a.cover_loaded(l))
-    });
+    let cover_tx = covers_ui::spawn_loader(paths.covers(), |l| post(move |a| a.cover_loaded(l)));
+    let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(
+        cover_tx,
+        look.art_style(),
+    )));
     appearance::init(&ui, &paths.data_dir, look);
-    let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(cover_tx)));
     let search_tx = workers::spawn_search(lib.clone(), |generation, lib, found| {
         post(move |a| a.search_done(generation, lib, found))
     });

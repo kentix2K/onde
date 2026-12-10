@@ -14,7 +14,8 @@ export component Chip inherits Rectangle {
     background: Theme.chip;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 3px;
-    drop-shadow-color: Theme.shadow;
+    // Sous la pastille sélectionnée : une lueur de la couleur d'accent, si le thème en a une.
+    drop-shadow-color: root.selected ? Theme.accent-glow : Theme.shadow;
     // Fond plein de la pastille sélectionnée, en fondu.
     Rectangle {
         border-radius: root.border-radius;
@@ -28,7 +29,7 @@ export component Chip inherits Rectangle {
     }
     label := Text {
         text: root.text;
-        color: root.selected ? Theme.on-accent : Theme.text;
+        color: root.selected ? Theme.on-accent : Theme.chip-text;
         font-size: Theme.font-label;
         // Même graisse dans les deux états : la pastille ne change pas de largeur.
         font-weight: Theme.weight-semibold;

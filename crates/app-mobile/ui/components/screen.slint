@@ -148,11 +148,11 @@ export component SectionHeader inherits Rectangle {
             spacing: 3px;
             Text {
                 text: root.action;
-                color: Theme.text-faint;
+                color: Theme.link;
                 font-size: Theme.font-small;
                 vertical-alignment: center;
             }
-            Icon { y: (parent.height - self.height) / 2; glyph: Icons.forward; size: 17px; weight: 2.5; tint: Theme.text-faint; }
+            Icon { y: (parent.height - self.height) / 2; glyph: Icons.forward; size: 17px; weight: 2.5; tint: Theme.link; }
         }
         TouchArea {
             y: -10px;

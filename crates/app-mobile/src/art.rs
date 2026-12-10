@@ -1,5 +1,5 @@
-//! Pochettes par défaut, calculées : un ciel en dégradé, une petite lune et quelques vagues
-//! (thème « Glace »). Pour les albums sans image.
+//! Pochettes par défaut, calculées : un ciel en dégradé, une petite lune et quelques vagues,
+//! aux couleurs du thème ([`ArtStyle`]). Pour les albums sans image.
 //!
 //! - **Déterministe** : le dessin ne dépend que d'une graine tirée du titre et de l'artiste
 //!   de l'album ([`seed_for`]) ; le même album a toujours la même pochette, d'un lancement à
@@ -15,7 +15,7 @@ type Color = [f32; 3];
 
 /// Une ambiance : couleurs du ciel (haut, bas), des vagues (lointaine, proche), de leur
 /// crête et de la lune.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mood {
     pub sky_top: [u8; 3],
     pub sky_bottom: [u8; 3],
@@ -26,12 +26,69 @@ pub struct Mood {
 }
 
 /// Les ambiances d'un thème ; la graine en choisit une.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArtStyle {
     pub moods: [Mood; 3],
+    /// Hauteur du centre de la lune : entre ces deux valeurs (0 en haut, 1 en bas).
+    pub moon_y: (f32, f32),
+    /// Opacité du disque de la lune en son centre, et ce qui s'y ajoute au bord.
+    pub moon_core: f32,
+    pub moon_edge: f32,
+    /// Force de la lueur du ciel, et du halo autour de la lune.
+    pub glow: f32,
+    pub halo: f32,
+    /// Opacité de la nappe la plus lointaine, et ce qui s'y ajoute pour la plus proche.
+    pub wave_opacity: (f32, f32),
+    /// Part de la couleur de crête sur le trait de crête, puis dans le reflet qui descend de
+    /// la crête et s'éteint sur la hauteur `sheen_depth`.
+    pub crest_line: f32,
+    pub sheen: f32,
+    pub sheen_depth: f32,
 }
 
 impl ArtStyle {
+    /// Minuit : nuit presque noire, collines sombres dont seule la crête s'allume en violet,
+    /// lune pâle et pleine (couleurs relevées sur les maquettes Minuit de `docs/design/`) :
+    /// nuit profonde, indigo, violet. La lune est tenue dans la bande centrale de l'image :
+    /// elle reste entière sur la carte large de l'Accueil, qui ne montre que cette bande.
+    pub const MINUIT: ArtStyle = ArtStyle {
+        moods: [
+            Mood {
+                sky_top: [0x08, 0x09, 0x1a],
+                sky_bottom: [0x16, 0x12, 0x38],
+                wave_far: [0x2e, 0x1c, 0x86],
+                wave_near: [0x0e, 0x0b, 0x30],
+                crest: [0x8e, 0x4e, 0xf2],
+                moon: [0xd8, 0xd2, 0xf2],
+            },
+            Mood {
+                sky_top: [0x0c, 0x0c, 0x2c],
+                sky_bottom: [0x20, 0x1a, 0x5a],
+                wave_far: [0x38, 0x28, 0x9c],
+                wave_near: [0x12, 0x10, 0x48],
+                crest: [0x86, 0x62, 0xe6],
+                moon: [0xde, 0xda, 0xf6],
+            },
+            Mood {
+                sky_top: [0x22, 0x18, 0x5c],
+                sky_bottom: [0x44, 0x2c, 0x94],
+                wave_far: [0x46, 0x2a, 0xa6],
+                wave_near: [0x12, 0x0e, 0x42],
+                crest: [0xb4, 0x7c, 0xf6],
+                moon: [0xe4, 0xde, 0xf8],
+            },
+        ],
+        moon_y: (0.33, 0.38),
+        moon_core: 0.78,
+        moon_edge: 0.2,
+        glow: 0.14,
+        halo: 0.12,
+        wave_opacity: (0.8, 0.18),
+        crest_line: 0.5,
+        sheen: 0.75,
+        sheen_depth: 0.26,
+    };
+
     /// Glace : les trois ambiances des illustrations des maquettes (couleurs relevées sur
     /// `docs/design/`) : ciel pâle, bleu vif, bleu nuit.
     pub const GLACE: ArtStyle = ArtStyle {
@@ -61,6 +118,15 @@ impl ArtStyle {
                 moon: [0xc9, 0xdc, 0xff],
             },
         ],
+        moon_y: (0.22, 0.36),
+        moon_core: 0.52,
+        moon_edge: 0.30,
+        glow: 0.30,
+        halo: 0.20,
+        wave_opacity: (0.58, 0.34),
+        crest_line: 0.55,
+        sheen: 0.28,
+        sheen_depth: 0.22,
     };
 }
 
@@ -164,7 +230,7 @@ pub fn render(seed: u64, size: u32, style: &ArtStyle) -> Rgb {
     } else {
         rng.range(0.62, 0.76)
     };
-    let moon_y = rng.range(0.22, 0.36);
+    let moon_y = rng.range(style.moon_y.0, style.moon_y.1);
     let moon_r = rng.range(0.085, 0.115);
     // Lueur du ciel, du côté opposé à la lune.
     let glow_x = 1.0 - moon_x + rng.range(-0.1, 0.1);
@@ -183,7 +249,7 @@ pub fn render(seed: u64, size: u32, style: &ArtStyle) -> Rgb {
                 freq2: rng.range(1.1, 1.9),
                 phase2: rng.range(0.0, 1.0),
                 body: mix(color(mood.wave_far), color(mood.wave_near), depth),
-                opacity: 0.58 + 0.34 * depth,
+                opacity: style.wave_opacity.0 + style.wave_opacity.1 * depth,
             }
         })
         .collect();
@@ -207,22 +273,22 @@ pub fn render(seed: u64, size: u32, style: &ArtStyle) -> Rgb {
             // Ciel : dégradé vertical et lueur claire en haut.
             let mut c = mix(sky_top, sky_bottom, v);
             let lit = (-(((u - glow_x) / 0.55).powi(2) + (v / 0.45).powi(2))).exp();
-            c = mix(c, crest, 0.30 * lit);
+            c = mix(c, crest, style.glow * lit);
             // Lune : halo, puis disque pâle et translucide au bord plus clair.
             let d = ((u - moon_x).powi(2) + (v - moon_y).powi(2)).sqrt();
             let halo = (-(d / (2.4 * moon_r)).powi(2)).exp();
-            c = mix(c, moon, 0.20 * halo);
+            c = mix(c, moon, style.halo * halo);
             let disc = smoothstep(moon_r + soft, moon_r - soft, d);
             let rim = smoothstep(0.55 * moon_r, moon_r, d);
-            c = mix(c, moon, disc * (0.52 + 0.30 * rim));
+            c = mix(c, moon, disc * (style.moon_core + style.moon_edge * rim));
             // Nappes : crête claire, fine, qui se fond dans la couleur de la nappe.
             for (i, w) in waves.iter().enumerate() {
                 let below = v - crests.get(x * count + i).copied().unwrap_or(1.0);
                 if below > -soft {
                     let cover = smoothstep(-soft, soft, below) * w.opacity;
                     let line = (-(below / 0.012).powi(2)).exp();
-                    let sheen = 1.0 - smoothstep(0.0, 0.22, below);
-                    let shade = mix(w.body, crest, 0.55 * line + 0.28 * sheen);
+                    let sheen = 1.0 - smoothstep(0.0, style.sheen_depth, below);
+                    let shade = mix(w.body, crest, style.crest_line * line + style.sheen * sheen);
                     c = mix(c, shade, cover);
                 }
             }
@@ -254,6 +320,15 @@ mod tests {
         let a = render(1, 32, &ArtStyle::GLACE);
         let b = render(2, 32, &ArtStyle::GLACE);
         assert_ne!(a.pixels, b.pixels);
+    }
+
+    #[test]
+    fn themes_differ() {
+        let a = render(42, 32, &ArtStyle::GLACE);
+        let b = render(42, 32, &ArtStyle::MINUIT);
+        assert_ne!(a.pixels, b.pixels);
+        // Minuit est sombre : le coin haut du ciel est presque noir.
+        assert!(b.pixels.iter().take(3).all(|&v| v < 0x70));
     }
 
     #[test]

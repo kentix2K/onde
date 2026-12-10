@@ -1,7 +1,8 @@
 //! Petits services du système qui n'existent que sur le téléphone : le retour haptique
 //! (léger coup du moteur de vibration quand un balayage franchit son seuil, quand on saisit
 //! un morceau dans la file d'attente, ou sur une action importante : lecture / pause,
-//! changement d'onglet, favori, interrupteur) et la couleur du texte de la barre d'état.
+//! changement d'onglet, favori, interrupteur), la couleur du texte de la barre d'état et
+//! l'apparence claire ou sombre de ce que dessine le système (clavier), accordées au thème.
 //!
 //! - **iPhone** : `UIImpactFeedbackGenerator` d'UIKit, style léger. Le système ignore l'appel
 //!   si le téléphone n'a pas de moteur haptique ou si l'utilisateur a coupé les vibrations.
@@ -43,9 +44,17 @@ pub fn prepare_status_bar(dark_background: bool) {
     imp::prepare_status_bar(dark_background);
 }
 
-/// Même réglage une fois la fenêtre créée (changement de thème).
+/// Même réglage une fois la fenêtre créée (changement de thème, sans redémarrage), et
+/// apparence claire ou sombre de ce que dessine le système (clavier).
 pub fn set_status_bar(ui: &MobileWindow, dark_background: bool) {
     imp::set_status_bar(ui, dark_background);
+}
+
+/// Au démarrage : dès que le système a créé la fenêtre, lui donne l'apparence claire ou sombre
+/// du thème (clavier). La barre d'état, elle, est déjà réglée par [`prepare_status_bar`]. Rien
+/// à faire sur PC.
+pub fn follow_theme(ui: &MobileWindow, dark_background: bool) {
+    imp::follow_theme(ui, dark_background);
 }
 
 #[cfg(target_os = "ios")]
@@ -53,13 +62,16 @@ mod imp {
     use std::cell::RefCell;
 
     use objc2::rc::Retained;
-    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2::runtime::AnyObject;
+    use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
     use objc2_ui_kit::{UIImpactFeedbackGenerator, UIImpactFeedbackStyle};
     use slint::ComponentHandle;
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::platform::ios::{
         StatusBarStyle, WindowAttributesExtIOS, WindowExtIOS,
     };
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use slint::winit_030::winit::window::Window;
 
     fn status_bar_style(dark_background: bool) -> StatusBarStyle {
         if dark_background {
@@ -82,10 +94,56 @@ mod imp {
         }
     }
 
+    /// winit met le style de côté puis demande à UIKit de relire `preferredStatusBarStyle`
+    /// (`setNeedsStatusBarAppearanceUpdate`) : le texte de la barre d'état change tout de suite.
     pub fn set_status_bar(ui: &crate::generated::MobileWindow, dark_background: bool) {
         ui.window().with_winit_window(|window| {
             window.set_preferred_status_bar_style(status_bar_style(dark_background));
+            set_interface_style(window, dark_background);
         });
+    }
+
+    pub fn follow_theme(ui: &crate::generated::MobileWindow, dark_background: bool) {
+        let weak = ui.as_weak();
+        // La fenêtre du système n'existe qu'une fois la boucle d'événements lancée : la tâche
+        // attend sa création (sans timer ni polling), puis se termine.
+        let spawned = slint::spawn_local(async move {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Ok(window) = ui.window().winit_window().await {
+                set_interface_style(&window, dark_background);
+            }
+        });
+        if let Err(e) = spawned {
+            crate::diag::log(format!("apparence du système : réglage impossible ({e})"));
+        }
+    }
+
+    /// Apparence claire ou sombre imposée à la fenêtre (`overrideUserInterfaceStyle`) : le
+    /// clavier du système suit le thème de l'appli, et non le mode clair / sombre du téléphone.
+    /// winit n'a pas ce réglage sur iOS (`Window::set_theme` y est sans effet) : on passe par
+    /// la vue UIKit de la fenêtre.
+    fn set_interface_style(window: &Window, dark_background: bool) {
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::UiKit(handle) = handle.as_raw() else {
+            return;
+        };
+        let view = handle.ui_view.as_ptr().cast::<AnyObject>();
+        // `UIUserInterfaceStyle` (un `NSInteger`) : 1 = clair, 2 = sombre.
+        let style: isize = if dark_background { 2 } else { 1 };
+        // SAFETY: `ui_view` est la `UIView` de la fenêtre winit, vivante tant que `window`
+        // existe ; on est sur le thread principal (celui de l'interface), le seul où UIKit
+        // s'utilise. `-[UIView window]` rend la `UIWindow` qui la contient (ou nil), et
+        // `-[UIView setOverrideUserInterfaceStyle:]` (iOS 13+, hérité par `UIWindow`) prend un
+        // `NSInteger` et ne rend rien.
+        unsafe {
+            let host: *mut AnyObject = msg_send![view, window];
+            let target = if host.is_null() { view } else { host };
+            let _: () = msg_send![target, setOverrideUserInterfaceStyle: style];
+        }
     }
 
     thread_local! {
@@ -132,6 +190,8 @@ mod imp {
     pub fn prepare_status_bar(_dark_background: bool) {}
 
     pub fn set_status_bar(_ui: &crate::generated::MobileWindow, _dark_background: bool) {}
+
+    pub fn follow_theme(_ui: &crate::generated::MobileWindow, _dark_background: bool) {}
 
     pub fn haptic_prepare() {}
 

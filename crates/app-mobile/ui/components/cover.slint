@@ -10,15 +10,16 @@ export component Cover inherits Rectangle {
     // Épaisseur du liseré clair (plus marqué sur les grandes pochettes).
     in property <length> rim: Theme.border;
     in property <length> radius: Theme.radius-s;
-    // Ombre portée (grandes pochettes seulement).
+    // Ombre portée (grandes pochettes seulement), et sa couleur (lueur d'une carte mise en avant).
     in property <bool> elevated;
+    in property <color> shadow-tint: Theme.shadow;
     width: root.size;
     height: root.size;
     border-radius: root.radius;
     background: Theme.chip;
     drop-shadow-blur: root.elevated ? Theme.shadow-blur : 0px;
     drop-shadow-offset-y: root.elevated ? Theme.shadow-y : 0px;
-    drop-shadow-color: root.elevated ? Theme.shadow : transparent;
+    drop-shadow-color: root.elevated ? root.shadow-tint : transparent;
     Rectangle {
         border-radius: root.radius;
         clip: true;

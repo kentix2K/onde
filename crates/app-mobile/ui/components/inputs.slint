@@ -7,6 +7,7 @@ import { Theme, Motion } from "../theme.slint";
 import { Gesture } from "../gesture.slint";
 import { Glyph, Icons } from "../icons.slint";
 import { Icon } from "icon.slint";
+import { EdgeLight } from "glass.slint";
 
 export component Switch inherits Rectangle {
     in property <bool> checked;
@@ -49,6 +50,7 @@ export component Slider inherits Rectangle {
     // épaisseur du rail.
     in property <color> tint: Theme.accent;
     in property <color> knob-tint: Theme.knob;
+    in property <color> rail-tint: Theme.rail;
     in property <length> knob-size: 19px;
     in property <length> thickness: 4px;
     // Ombre sous le bouton (bouton clair). À couper pour un bouton de la couleur du rail : une
@@ -64,7 +66,7 @@ export component Slider inherits Rectangle {
         return clamp(x / max(root.width, 1px), 0, 1) * root.maximum;
     }
     height: 32px;
-    Rectangle { y: (parent.height - self.height) / 2; height: root.thickness; border-radius: self.height / 2; background: Theme.rail; }
+    Rectangle { y: (parent.height - self.height) / 2; height: root.thickness; border-radius: self.height / 2; background: root.rail-tint; }
     Rectangle { x: 0; y: (parent.height - self.height) / 2; width: parent.width * root.ratio; height: root.thickness; border-radius: self.height / 2; background: root.tint; }
     Rectangle {
         x: clamp(parent.width * root.ratio - self.width / 2, 0, parent.width - self.width);
@@ -134,6 +136,7 @@ export component TextField inherits Rectangle {
     drop-shadow-color: Theme.shadow;
     forward-focus: input;
     animate border-color { duration: Motion.fast; }
+    if Theme.edge-lit: EdgeLight { radius: root.border-radius; }
     HorizontalLayout {
         padding-left: 9px;
         padding-right: root.clearable ? 0px : 12px;

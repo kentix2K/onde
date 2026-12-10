@@ -1,5 +1,6 @@
-// Briques propres à l'écran Réglages (maquette `docs/design/glace-accueil-bibliotheque-reglages.png`,
-// troisième écran). Tailles relevées à la règle sur la maquette (1 point = 0,83 pixel de la planche).
+// Briques propres à l'écran Réglages (maquettes `docs/design/glace-accueil-bibliotheque-reglages.png`
+// et `minuit-accueil-bibliotheque-reglages.png`, troisième écran). Tailles relevées à la règle sur
+// la maquette Glace (1 point = 0,83 pixel de la planche).
 //   - `SettingsIcons`    : icônes au trait de cet écran (dossier, flèches circulaires, écran, chevron) ;
 //   - `Swatches`         : couleurs des pastilles de thème (l'identité d'un thème, pas un jeton) ;
 //   - `SettingsLinkRow`  : rangée à icône, libellé et chevron (carte « Bibliothèque ») ;
@@ -23,6 +24,10 @@ export global SettingsIcons {
 }
 
 export global Swatches {
+    // Minuit : nuit indigo, plus claire et violette vers le bas, nappe de vague à peine visible.
+    out property <brush> minuit: @linear-gradient(170deg, #10112f 0%, #181540 50%, #2a1b60 100%);
+    out property <color> minuit-wave: #5b3fc23d;
+    out property <color> minuit-glint: #8f78e633;
     // Glace : ciel bleu clair, nappe de vague plus soutenue en bas, reflet blanc.
     out property <brush> glace: @linear-gradient(170deg, #c6e0fb 0%, #94c8f9 45%, #6eb0f7 100%);
     out property <color> glace-wave: #bfe3ffb8;
@@ -67,7 +72,7 @@ export component SettingsLinkRow inherits Rectangle {
             font-size: Theme.font-small;
             vertical-alignment: center;
         }
-        if root.detail == "": Icon { y: (parent.height - self.height) / 2; glyph: SettingsIcons.chevron; size: 24px; weight: 1.8; tint: Theme.tab-inactive; }
+        if root.detail == "": Icon { y: (parent.height - self.height) / 2; glyph: SettingsIcons.chevron; size: 24px; weight: 1.8; tint: Theme.chevron; }
     }
     if !root.last: Hairline { x: 57px; y: parent.height - 1px; width: parent.width - 57px - 16px; opacity: 0.3; }
     ta := TouchArea { clicked => { root.clicked(); } }
@@ -124,19 +129,20 @@ export component ThemeChoice inherits Rectangle {
     border-radius: 14px * Theme.palette.rounding;
     border-width: root.selected ? Theme.border : 0px;
     border-color: Theme.glass-border;
-    background: root.selected ? Theme.glass-strong : transparent;
-    // Anneau d'accent autour de la pastille choisie.
+    background: root.selected ? Theme.choice : transparent;
+    // Anneau d'accent autour de la pastille choisie (centré comme le disque ; son épaisseur
+    // et l'écart avec le disque dépendent du thème).
     if root.selected: Rectangle {
         x: (parent.width - self.width) / 2;
-        y: 5px;
-        width: 44.5px;
-        height: 44.5px;
+        y: 27.25px - self.height / 2;
+        width: Theme.ring-size;
+        height: Theme.ring-size;
         border-radius: Theme.pill(self.height);
-        border-width: 2px;
+        border-width: Theme.ring-width;
         border-color: Theme.accent;
     }
     disc := Rectangle {
-        width: root.selected ? 32.6px : 34.5px;
+        width: root.selected ? Theme.ring-disc : 34.5px;
         height: self.width;
         x: (parent.width - self.width) / 2;
         y: 27.25px - self.height / 2;
@@ -150,7 +156,7 @@ export component ThemeChoice inherits Rectangle {
         width: parent.width;
         height: 14px;
         text: root.name;
-        color: root.selected ? Theme.accent : Theme.text;
+        color: root.selected ? Theme.accent-text : Theme.text;
         font-size: Theme.font-caption - 1px;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;

@@ -1468,6 +1468,17 @@ impl App {
         self.refresh_now_playing();
     }
 
+    /// Changement de thème : les pochettes calculées prennent les ambiances du nouveau thème
+    /// (le thread des pochettes les redessine, ce qui est à l'écran les redemande).
+    pub fn art_style_changed(&mut self, style: crate::art::ArtStyle) {
+        if self.covers.borrow_mut().set_style(style) {
+            self.albums.reset();
+            self.tracks.covers_changed();
+            self.screens_covers_changed();
+            self.refresh_now_playing();
+        }
+    }
+
     pub fn cover_loaded(&mut self, l: Loaded) {
         let (album, size) = (l.album, l.size);
         if self.covers.borrow_mut().deliver(l) {

@@ -28,7 +28,7 @@ component QueueItem inherits Rectangle {
             Text { text: root.item.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
             Text { text: root.item.artist + "  ·  " + root.item.duration; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
         }
-        Icon { y: (parent.height - self.height) / 2; glyph: Icons.drag-handle; tint: root.lifted ? Theme.accent : Theme.text-faint; }
+        Icon { y: (parent.height - self.height) / 2; glyph: Icons.drag-handle; tint: root.lifted ? Theme.accent-ink : Theme.text-faint; }
     }
     if !root.lifted: Hairline { x: Theme.page-margin; y: parent.height - 1px; width: parent.width - 2 * Theme.page-margin; }
 }
@@ -96,7 +96,7 @@ export component QueueScreen inherits Overlay {
                         Text { text: PlayerState.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
                         Text { text: PlayerState.artist; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
                     }
-                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.bars; size: 20px; tint: Theme.accent; }
+                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.bars; size: 20px; tint: Theme.accent-ink; }
                 }
             }
         }

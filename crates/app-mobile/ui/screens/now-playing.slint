@@ -29,7 +29,7 @@ component ToggleIcon inherits Rectangle {
         glyph: root.glyph;
         icon-size: 35px;
         weight: 1.7;
-        tint: Theme.primary;
+        tint: Theme.transport-soft;
         haptic: true;
         clicked => { root.clicked(); }
     }
@@ -39,7 +39,7 @@ component ToggleIcon inherits Rectangle {
         width: 5px;
         height: 5px;
         border-radius: 2.5px;
-        background: Theme.primary;
+        background: Theme.transport-soft;
         opacity: root.active ? 1 : 0;
         animate opacity { duration: Motion.fast; }
     }
@@ -79,7 +79,7 @@ export component NowPlayingScreen inherits Overlay {
                     Icon { x: root.margin + 11px - self.width / 2; glyph: Icons.offline; size: 39px; weight: 1.5; tint: Theme.text; }
                     Text {
                         text: "Lecture en cours";
-                        color: Theme.text;
+                        color: Theme.np-heading;
                         font-size: 17px;
                         font-weight: Theme.weight-bold;
                         horizontal-alignment: center;
@@ -151,14 +151,14 @@ export component NowPlayingScreen inherits Overlay {
             }
         }
 
-        // ---- Titre et artiste, sur un panneau teinté
+        // ---- Titre et artiste, sur un panneau teinté (transparent dans certains thèmes)
         Rectangle {
             height: 80px;
             Rectangle {
                 x: root.margin;
                 width: parent.width - 2 * root.margin;
                 border-radius: 14px * Theme.palette.rounding;
-                background: Theme.accent-tint;
+                background: Theme.title-panel;
                 Text {
                     x: 10px;
                     y: 9px;
@@ -180,7 +180,7 @@ export component NowPlayingScreen inherits Overlay {
                     width: parent.width - 20px;
                     height: 26px;
                     text: PlayerState.artist;
-                    color: Theme.text-soft;
+                    color: Theme.np-artist;
                     font-size: 20px;
                     font-weight: Theme.weight-medium;
                     horizontal-alignment: center;
@@ -202,15 +202,16 @@ export component NowPlayingScreen inherits Overlay {
                 thickness: 6px;
                 knob-size: 16px;
                 knob-shadow: false;
-                tint: Theme.primary;
-                knob-tint: Theme.primary;
+                tint: Theme.progress;
+                knob-tint: Theme.progress-knob;
+                rail-tint: Theme.progress-rail;
                 released(v) => { PlayerState.seek(v); }
             }
         }
         Rectangle {
             height: 18px;
-            Text { x: root.margin; text: root.padded(PlayerState.position-text); color: Theme.text-soft; font-size: 15px; font-weight: Theme.weight-bold; vertical-alignment: center; }
-            Text { x: parent.width - root.margin - self.width; width: self.preferred-width; text: root.padded(PlayerState.duration-text); color: Theme.text-soft; font-size: 15px; font-weight: Theme.weight-bold; vertical-alignment: center; }
+            Text { x: root.margin; text: root.padded(PlayerState.position-text); color: Theme.np-elapsed; font-size: 15px; font-weight: Theme.weight-bold; vertical-alignment: center; }
+            Text { x: parent.width - root.margin - self.width; width: self.preferred-width; text: root.padded(PlayerState.duration-text); color: Theme.np-total; font-size: 15px; font-weight: Theme.weight-bold; vertical-alignment: center; }
         }
 
         // ---- Vitesse (mode nightcore / daycore)
@@ -222,7 +223,7 @@ export component NowPlayingScreen inherits Overlay {
                 y: 6px;
                 height: 18px;
                 text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : PlayerState.speed);
-                color: Theme.accent;
+                color: Theme.accent-text;
                 font-size: 13px;
                 font-weight: Theme.weight-bold;
                 horizontal-alignment: center;
@@ -250,9 +251,9 @@ export component NowPlayingScreen inherits Overlay {
         Rectangle {
             height: 62px;
             ToggleIcon { x: root.margin + 15px - self.width / 2; glyph: Icons.shuffle; active: PlayerState.shuffle; clicked => { PlayerState.toggle-shuffle(); } }
-            IconButton { x: parent.width / 2 - 83px - self.width / 2; glyph: Icons.previous; size: 56px; icon-size: 52px; tint: Theme.primary; haptic: true; clicked => { PlayerState.previous(); } }
+            IconButton { x: parent.width / 2 - 83px - self.width / 2; glyph: Icons.previous; size: 56px; icon-size: 52px; tint: Theme.transport; haptic: true; clicked => { PlayerState.previous(); } }
             RoundButton { x: (parent.width - self.width) / 2; size: 62px; icon-size: 38px; glyph: PlayerState.playing ? Icons.pause : Icons.play; clicked => { PlayerState.toggle-play(); } }
-            IconButton { x: parent.width / 2 + 83px - self.width / 2; glyph: Icons.next; size: 56px; icon-size: 52px; tint: Theme.primary; haptic: true; clicked => { PlayerState.next(); } }
+            IconButton { x: parent.width / 2 + 83px - self.width / 2; glyph: Icons.next; size: 56px; icon-size: 52px; tint: Theme.transport; haptic: true; clicked => { PlayerState.next(); } }
             ToggleIcon { x: parent.width - root.margin - 15px - self.width / 2; glyph: PlayerState.repeat == 2 ? Icons.repeat-one : Icons.repeat; active: PlayerState.repeat != 0; clicked => { PlayerState.cycle-repeat(); } }
         }
         Rectangle { height: 12px; }
@@ -260,11 +261,11 @@ export component NowPlayingScreen inherits Overlay {
         // ---- Hors ligne (l'appli ne va jamais sur Internet), favori, file d'attente
         Rectangle {
             height: Theme.touch;
-            Icon { x: root.margin + 14px - self.width / 2; glyph: Icons.offline; size: 34px; weight: 1.6; tint: Theme.text-secondary; }
+            Icon { x: root.margin + 14px - self.width / 2; glyph: Icons.offline; size: 34px; weight: 1.6; tint: Theme.note; }
             Text {
                 x: root.margin + 35px;
                 text: "Hors ligne";
-                color: Theme.text-secondary;
+                color: Theme.note;
                 font-size: 17px;
                 font-weight: Theme.weight-medium;
                 vertical-alignment: center;
@@ -273,7 +274,7 @@ export component NowPlayingScreen inherits Overlay {
                 x: parent.width - root.margin - 15px - 48px - self.width / 2;
                 glyph: PlayerState.favorite ? Icons.heart-fill : Icons.heart;
                 active: PlayerState.favorite;
-                tint: Theme.primary;
+                tint: Theme.transport-soft;
                 icon-size: 30px;
                 weight: 1.7;
                 haptic: true;
@@ -284,7 +285,7 @@ export component NowPlayingScreen inherits Overlay {
                 glyph: Icons.list;
                 icon-size: 34px;
                 weight: 1.7;
-                tint: Theme.primary;
+                tint: Theme.transport-soft;
                 clicked => { QueueState.show(true); }
             }
         }
