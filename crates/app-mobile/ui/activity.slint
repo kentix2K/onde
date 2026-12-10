@@ -1,0 +1,7 @@
+// Activité de l'appli, posée par Rust (`src/app/home.rs`, `screens_foreground`).
+// Sert à couper ce qui bouge tout seul (animation d'égaliseur du morceau en cours) quand
+// l'appli n'est pas à l'écran : en arrière-plan la lecture continue, et la boucle
+// d'événements avec elle, donc un `Timer` de l'interface continuerait de sonner.
+export global Activity {
+    in property <bool> foreground: true;
+}

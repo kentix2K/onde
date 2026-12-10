@@ -18,10 +18,12 @@ import { TabBar, MiniPlayer } from "components/navigation.slint";
 import { Toast } from "components/toast.slint";
 import { ActionSheet, SheetAction } from "components/sheet.slint";
 import { Icons } from "icons.slint";
+import { Activity } from "activity.slint";
+import { GroupRow } from "components/group-item.slint";
 import { HomeScreen, HomeState } from "screens/home.slint";
-import { LibraryScreen } from "screens/library.slint";
+import { LibraryScreen, LibraryUi, SortSheet } from "screens/library.slint";
 import { PlaylistsScreen } from "screens/playlists.slint";
-import { SearchScreen } from "screens/search.slint";
+import { SearchScreen, SearchState } from "screens/search.slint";
 import { SettingsScreen } from "screens/settings.slint";
 import { TrackListScreen } from "screens/track-list.slint";
 import { NowPlayingScreen } from "screens/now-playing.slint";
@@ -31,6 +33,7 @@ import { QueueScreen } from "screens/queue.slint";
 export { Theme, Themes, Appearance, Palette, Gesture }
 export { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState, HomeState }
 export { TrackRow, AlbumCell, AlbumRow, PlaylistItem, QueueRow }
+export { Activity, GroupRow, LibraryUi, SearchState }
 
 export component MobileWindow inherits Window {
     title: "onde";
@@ -196,6 +199,9 @@ export component MobileWindow inherits Window {
             }
         }
     }
+
+    // ---- Menu du bouton de tri de l'onglet Bibliothèque
+    if LibraryUi.sort-menu: SortSheet { bottom-margin: root.bottom-inset + Theme.space-s; }
 
     // ---- File d'attente (plein cadre, par-dessus tout)
     if QueueState.open: QueueScreen {

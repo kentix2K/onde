@@ -18,11 +18,11 @@ pub mod search;
 pub mod store;
 pub mod tags;
 
-pub use index::{Library, LibraryBuilder, TrackMeta, TrackSort};
+pub use index::{Library, LibraryBuilder, TrackMeta, TrackSort, collation_key};
 pub use model::{AlbumId, AlbumRec, ArtistRec, Format, TrackId, TrackRec};
 pub use overlay::{ExternalMeta, Overlay};
 pub use scan::{ScanOptions, ScanProgress, ScanStats, scan};
-pub use search::{SearchResult, Searcher};
+pub use search::{GroupResult, SearchResult, Searcher, WordFilter};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {

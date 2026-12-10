@@ -120,8 +120,9 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
   (jetons), `state.slint` (globaux d'état), `components/`, `screens/`. Onglets Accueil / Bibliothèque /
   Playlists / Recherche / Réglages, mini-lecteur flottant, « Lecture en cours », file d'attente, zones
   de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro). Gestes : voir 9 quater.
-- `src/app/nav.rs` : navigation. `src/app/queue_view.rs` : écran File d'attente. `src/appearance.rs` :
-  thème et flou. `src/art.rs` : pochettes calculées. `src/platform.rs` : haptique, barre d'état.
+- `src/app/nav.rs` : navigation. `src/app/queue_view.rs` : écran File d'attente. `src/app/home.rs`,
+  `library_view.rs`, `search_view.rs`, `src/browse.rs` : écrans Accueil, Bibliothèque, Recherche et leur
+  thread de calcul (voir **9 sexies**). `src/appearance.rs` : thème et flou. `src/art.rs` : pochettes calculées. `src/platform.rs` : haptique, barre d'état.
 - `src/playback/` : même interface sur deux plateformes.
   - `ios.rs` : `AVQueuePlayer` (le système décode, l'app ne se réveille qu'en fin de morceau),
     `AVAudioSession` « playback » (lecture écran verrouillé, activée à la première lecture),
@@ -157,7 +158,8 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
 Même chose (`library.bin`, `covers/`, `playlists/`, `favorites.m3u8`) + `music/` (fichiers reçus,
 `<clé>.<ext>`, `covers/<clé>.jpg`, `lyrics/<clé>.lrc`, `manifest.tsv` = dernière liste reçue, qui donne
 titres et artistes au scan), `sync.txt` (adresse, jeton, nom du PC, dernière synchro), `sync-pending.txt` (favoris et
-écoutes à envoyer au PC).
+écoutes à envoyer au PC), `plays.tsv` (écoutes faites sur le téléphone : carrousel « Écoutés récemment »),
+`library-view.txt` (vue et tris de l'onglet Bibliothèque).
 
 ---
 
@@ -499,6 +501,85 @@ plusieurs sans toucher les mêmes fichiers) :
   correction, à la même échelle : `docs/design/verif-socle-glace/`. Méthode : écran de la maquette
   recadré et ramené à 2 pixels par point, positions lues à la règle, couleurs échantillonnées. Écarts qui ne se voient que sur iPhone : flou, police
   (SF Pro ; Segoe UI dans la fenêtre de test, plus large), barre d'état, haptique, 120 Hz.
+
+## 9 sexies. Écrans Accueil, Bibliothèque, Playlists, Recherche (thème Glace, décembre 2026)
+
+Les quatre écrans laissés provisoires par le socle (9 quinquies) sont terminés. Maquette :
+`docs/design/glace-accueil-bibliotheque-reglages.png` (Accueil, Bibliothèque) ; Playlists et
+Recherche n'en ont pas et reprennent le même langage. Planches de comparaison maquette / capture
+à la même échelle : `docs/design/verif-ecrans-glace/`.
+
+**Où est le code** (chaque écran a son fichier `.slint`, son global d'état et son module Rust) :
+
+| Écran | Interface (`ui/`) | Global | Rust (`src/`) |
+|---|---|---|---|
+| Accueil | `screens/home.slint`, `components/carousel.slint` | `HomeState` | `app/home.rs`, `clock.rs` |
+| Bibliothèque | `screens/library.slint` (+ `SortSheet`), `components/alpha-index.slint`, `album-grid.slint`, `group-item.slint`, `eq-bars.slint` | `LibraryUi` | `app/library_view.rs`, `browse.rs` |
+| Playlists | `screens/playlists.slint` | — | `app/nav.rs` |
+| Recherche | `screens/search.slint` | `SearchState` | `app/search_view.rs`, `workers.rs` |
+| Vue détail | `screens/track-list.slint` | `NavState` | `app/nav.rs` (`Detail` : album, artiste, dossier, playlist, favoris, écoutes récentes) |
+
+- **Thread `onde-browse`** (`src/browse.rs`) : tout ce qui parcourt la bibliothèque entière se
+  fait là, sur demande (il dort sur son canal, ne garde que la dernière demande) : liste filtrée
+  et triée d'une vue, regroupement par artiste ou par dossier, découpage par initiale pour
+  l'index A–Z, taille totale, albums arrivés récemment. Rien n'y lit le disque (tailles et dates
+  sont dans l'index). Le thread UI garde la dernière liste reçue (4 octets par morceau) pour la
+  remettre sans passer par une liste vide au retour d'une vue détail.
+- **Accueil** : « Bonjour » de 5 h à 17 h 59, « Bonsoir » sinon, d'après l'**heure locale**
+  (`clock.rs` : `NSTimeZone.localTimeZone` sur iPhone, `GetLocalTime` sur Windows, UTC ailleurs) ;
+  recalculé à l'arrivée sur l'écran et au retour au premier plan, sans timer. « Écoutés
+  récemment » : albums des dernières écoutes. **L'iPhone n'écrivait pas `plays.tsv`** (il notait
+  seulement les écoutes à envoyer au PC) : `App::note_play` le fait maintenant à chaque écoute
+  comptée. « Ajoutés récemment » : date d'arrivée = date de modification du fichier pour la
+  musique synchronisée (la synchro ne recopie pas la date du PC ; elle survit à une
+  reconstruction de l'index), date d'ajout à l'index pour les fichiers copiés à la main. Une
+  section vide n'est pas affichée. « Tout voir » : derniers morceaux écoutés (vue détail),
+  onglet Playlists, Bibliothèque triée par ajout récent. Pochettes des carrousels en 160 px
+  (`covers_ui::MEDIUM`, réduites de la miniature de 256 px), rendues quand on quitte l'onglet.
+- **Bibliothèque** : sous-titre « X titres · X,X Go sur l'appareil » ; champ qui **filtre** la
+  liste (chaque mot doit figurer, sans casse ni accents, dans le titre, l'artiste ou l'album :
+  `onde_library::WordFilter` ; l'ordre de la liste est gardé, contrairement à la recherche
+  floue de l'onglet Recherche) ; bouton de tri (menu par vue : titres = titre, artiste, album,
+  durée, ajout récent ; albums = titre, artiste, ajout récent ; artistes et dossiers = nom,
+  nombre de titres) ; vue et tris gardés dans `library-view.txt`.
+- **Index A–Z** : affiché seulement sur une liste alphabétique d'au moins 20 éléments ; il
+  remplace alors le repère de défilement (`ListView.thumb` / `scrubber`). Les frontières des
+  lettres viennent de la même clé que les tris de l'index (`onde_library::collation_key`,
+  articles ignorés pour les artistes). Une lettre sans élément mène à la section suivante ; ce
+  qui commence par un chiffre ou un signe est avant « A ». C'est une bande tactile devant la
+  liste (réponse dès l'appui).
+- **Segment « Dossiers »** : affiché seulement si la musique est rangée dans **au moins deux
+  dossiers**. La synchro range tout à plat dans `music/<clé>.<ext>` et la liste du PC
+  (`manifest.rs`) ne contient pas le dossier d'origine : avec de la musique synchronisée
+  seulement (le cas de l'utilisateur), il n'y a rien à regrouper et le segment n'apparaît pas.
+  Il apparaît avec des fichiers copiés à la main dans des sous-dossiers (app Fichiers). Pour
+  l'avoir avec la synchro, il faudrait ajouter le dossier du PC à la liste (changement du
+  protocole, non fait).
+- **Égaliseur du morceau en cours** (`eq-bars.slint`) : trois barres qui changent de hauteur
+  toutes les 300 ms (`Motion.eq-step`), par un `Timer` et sans interpolation, donc 3 redessins
+  par seconde d'un carré de 26 points et non une animation à chaque image (à 250 ms le coût
+  frôlait 0,2 % d'un cœur ; à 300 ms : 0,10 %). Il ne tourne que si
+  la ligne est à l'écran, la lecture en cours, l'appli au premier plan (`Activity.foreground`)
+  et la liste non recouverte par « Lecture en cours » ou la file d'attente. Coût : PERF.md.
+- **Recherche** : le thread de recherche renvoie morceaux, albums et artistes
+  (`Searcher::search_groups` : même correspondance floue sur les noms, sans la passe « fautes
+  de frappe », qui reste propre aux morceaux) ; segments Titres / Albums / Artistes.
+- **Retour d'une vue détail** : l'écran d'où l'on vient retrouve sa position (les positions
+  des listes vivent dans les globaux ; celle de la liste de morceaux, partagée avec la vue
+  détail, est notée à l'ouverture et remise par `App::back`).
+- **Retiré faute de fonction** : l'icône réglettes en haut à droite des maquettes Accueil et
+  Bibliothèque ; le segment « Dossiers » quand il n'y a qu'un dossier ; l'index A–Z sur une
+  liste non alphabétique ; une section d'accueil vide.
+- **Lire les planches** : dans la fenêtre de test, un texte est dessiné environ 0,06 em plus
+  bas que sur iPhone (Segoe UI n'a pas les mêmes ascendantes que SF Pro) : 1,7 point pour un
+  titre de 28, 1 point pour un titre de section. Les largeurs de texte diffèrent aussi.
+  Outils de mesure utilisés (non gardés) : recadrage de la maquette à une échelle donnée,
+  profil des bandes d'encre d'une zone dans la maquette et dans la capture.
+- **Pièges** : `row` est un nom de propriété réservé en Slint (grille) ; les propriétés
+  `viewport-*` d'un `Flickable` s'appellent `content-*` en 1.19 ; la carte d'`ActionSheet`
+  calcule sa position une fois, à sa création : ses lignes doivent être déclarées une à une,
+  pas par un `for` (sinon elle déborde en bas) ; `cargo fmt` peut convertir en LF un fichier
+  CRLF auquel on a ajouté des lignes LF (diff de tout le fichier : le remettre en CRLF).
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

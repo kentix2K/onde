@@ -1,0 +1,56 @@
+// Carrousel horizontal de pochettes (maquette Accueil : « Écoutés récemment », « Ajoutés
+// récemment »). Les cartes défilent d'un bord à l'autre de l'écran ; la première s'aligne sur
+// la marge de la page. Toucher une carte appelle `clicked` avec le numéro de l'album.
+//
+// Peu de cartes (une dizaine) : elles ne sont pas virtualisées. Leurs pochettes ne sont
+// demandées à Rust que pendant que le carrousel existe (écran affiché).
+import { Theme } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { AlbumCell } from "../types.slint";
+import { Cover } from "cover.slint";
+
+export component CoverCarousel inherits Rectangle {
+    in property <[AlbumCell]> items;
+    in property <length> margin: Theme.page-margin;
+    in-out property <length> scroll <=> fl.content-x;
+    callback clicked(int);
+    // Place laissée autour des cartes dans la zone défilante, pour que leur ombre ne soit pas
+    // coupée par le bord du `Flickable`.
+    property <length> pad: 22px;
+    property <length> step: Theme.carousel-width + Theme.carousel-gap;
+    height: Theme.carousel-height;
+
+    fl := Flickable {
+        x: 0px;
+        y: -root.pad;
+        width: root.width;
+        height: root.height + 2 * root.pad;
+        content-width: max(self.width, 2 * root.margin + root.items.length * root.step - Theme.carousel-gap);
+        content-height: self.height;
+        interactive: !Gesture.busy;
+        mouse-drag-pan-enabled: Gesture.pan-with-mouse;
+        for cell[i] in root.items: Rectangle {
+            x: root.margin + i * root.step;
+            y: root.pad;
+            width: Theme.carousel-width;
+            height: Theme.carousel-height;
+            opacity: ta.pressed ? 0.75 : 1;
+            Cover {
+                width: parent.width;
+                height: parent.height;
+                radius: Theme.carousel-radius;
+                rim: 0px;
+                elevated: true;
+                source: cell.cover;
+                loaded: cell.has-cover;
+            }
+            // Liseré clair, plus franc que celui des autres pochettes (maquette).
+            Rectangle {
+                border-radius: Theme.carousel-radius;
+                border-width: 2px;
+                border-color: Theme.rim-strong;
+            }
+            ta := TouchArea { clicked => { root.clicked(cell.id); } }
+        }
+    }
+}

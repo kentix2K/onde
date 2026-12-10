@@ -1,6 +1,7 @@
-// Vue détail : les morceaux d'un album, d'une playlist ou les favoris, ouverte par-dessus un
-// onglet (`NavState.detail`). Bouton retour, bouton « Lire ». (Écran sans maquette : il
-// reprend les composants de la maquette Bibliothèque.)
+// Vue détail : les morceaux d'un album, d'un artiste, d'un dossier, d'une playlist, les
+// favoris ou les dernières écoutes, ouverte par-dessus un onglet (`NavState.detail`). Bouton
+// retour (l'écran d'où l'on vient retrouve sa position), bouton « Lire ». (Écran sans
+// maquette : il reprend les composants de la maquette Bibliothèque.)
 import { Theme } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { NavState, LibraryState } from "../state.slint";
@@ -17,14 +18,19 @@ export component TrackListScreen inherits Screen {
             title: NavState.list-title;
             subtitle: NavState.list-subtitle;
             back-clicked => { NavState.back(); }
-            if LibraryState.tracks.length > 0: PillButton {
-                y: (Theme.touch - self.height) / 2;
-                text: "Lire";
-                glyph: Icons.play;
-                has-icon: true;
-                checked: true;
-                haptic: true;
-                clicked => { LibraryState.play-all(); }
+            // Le bouton est centré dans la bande d'actions ; la marge à gauche tient le titre
+            // (coupé s'il est long) à distance du bouton.
+            if LibraryState.tracks.length > 0: VerticalLayout {
+                alignment: center;
+                padding-left: Theme.space-m;
+                PillButton {
+                    text: "Lire";
+                    glyph: Icons.play;
+                    has-icon: true;
+                    checked: true;
+                    haptic: true;
+                    clicked => { LibraryState.play-all(); }
+                }
             }
         }
         Rectangle {

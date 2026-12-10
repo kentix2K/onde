@@ -7,7 +7,9 @@
 import { Theme } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { TrackRow } from "../types.slint";
-import { Icon } from "icon.slint";
+import { PlayerState, QueueState } from "../state.slint";
+import { Activity } from "../activity.slint";
+import { EqBars } from "eq-bars.slint";
 import { IconButton } from "buttons.slint";
 import { Cover } from "cover.slint";
 import { SwipeRow } from "lists.slint";
@@ -20,6 +22,12 @@ export component TrackItem inherits Rectangle {
     in property <length> bottom-inset;
     // Bouton « ··· » à droite (faux : la place est libre pour les enfants du composant).
     in property <bool> show-more: true;
+    // Place prise à droite de la liste par un index alphabétique : le surlignage du morceau
+    // en cours s'arrête avant lui (maquette Bibliothèque).
+    in property <length> index-gutter;
+    // Les trois barres du morceau en cours bougent : seulement pendant la lecture, appli au
+    // premier plan, et quand rien ne recouvre la liste.
+    in property <bool> animated: Activity.foreground && PlayerState.playing && !PlayerState.open && !QueueState.open;
     callback play();
     callback queue-next(int);
     // « ··· » touché : à l'appelant d'ouvrir le menu du morceau.
@@ -40,7 +48,7 @@ export component TrackItem inherits Rectangle {
         if root.track.playing: Rectangle {
             x: Theme.page-margin;
             y: 0.5px;
-            width: parent.width - 2 * Theme.page-margin;
+            width: parent.width - 2 * Theme.page-margin - root.index-gutter;
             height: parent.height - 1px;
             border-radius: 18px * Theme.palette.rounding;
             background: Theme.accent-tint;
@@ -76,7 +84,7 @@ export component TrackItem inherits Rectangle {
             }
             if root.track.playing: Rectangle {
                 width: 33px;
-                Icon { x: -5px; glyph: Icons.bars; size: 26px; tint: Theme.accent; }
+                EqBars { x: -5px; running: root.animated; }
             }
             if !root.track.playing: Rectangle { width: 8px; }
             Text {

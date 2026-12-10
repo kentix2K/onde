@@ -65,13 +65,14 @@ Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de
 | `slint` (`renderer-software`) | 1.19.0 | PC | Fenêtre de test au format téléphone | Oui |
 | `objc2` | 0.6.5 | iOS | Appels aux API Objective-C d'Apple | Bindings |
 | `block2` | 0.6.2 | iOS | Blocs (rappels) des API d'Apple | Bindings |
-| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications | Bindings |
+| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications ; fuseau horaire du téléphone pour « Bonjour » / « Bonsoir » (`NSTimeZone.localTimeZone`, `secondsFromGMT` : feature `NSTimeZone`, aucune crate en plus ; vérifié dans les sources de la 0.3.2) | Bindings |
 | `objc2-av-foundation` | 0.3.2 | iOS | `AVQueuePlayer` (lecture par le système, décodage matériel) | Bindings |
 | `objc2-avf-audio` | 0.3.2 | iOS | `AVAudioSession` (lecture en arrière-plan, interruptions) | Bindings |
 | `objc2-media-player` | 0.3.2 | iOS | Écran verrouillé, Centre de contrôle, boutons du casque | Bindings |
 | `objc2-ui-kit` | 0.3.2 | iOS | Notifications premier plan / arrière-plan ; retour haptique des gestes (`UIImpactFeedbackGenerator` : features `UIFeedbackGenerator` et `UIImpactFeedbackGenerator`, aucune crate en plus) | Bindings |
 | `objc2-core-media` | 0.3.2 | iOS | `CMTime` (position, seek) | Bindings |
 | `onde-audio` | — | PC | Lecture dans la fenêtre de test | Oui |
+| `windows-sys` | 0.61.2 | Windows | Heure locale de la fenêtre de test (`GetLocalTime`, `src/clock.rs`) : la bibliothèque standard ne donne que l'heure UTC. Features `Win32_Foundation`, `Win32_System_SystemInformation`. Crate déjà dans l'arbre (winit, cpal, `app-desktop`) : rien de plus à télécharger ni à compiler | Bindings |
 
 ### CLI (`crates/cli`)
 

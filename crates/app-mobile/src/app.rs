@@ -33,10 +33,13 @@ use onde_sync::userdata::PhoneChanges;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+mod home;
+mod library_view;
 mod nav;
 mod queue_view;
+mod search_view;
 
-use nav::{Detail, LibraryView, Tab};
+use nav::{Detail, Tab};
 
 pub struct App {
     ui: slint::Weak<MobileWindow>,
@@ -47,9 +50,11 @@ pub struct App {
     now: Option<TrackId>,
     playing: bool,
     tab: Tab,
-    /// Onglet Bibliothèque : morceaux ou albums.
-    library_view: LibraryView,
     detail: Option<Detail>,
+    /// Position de la liste de l'écran quitté pour une vue détail, et demande de la remettre
+    /// (retour de la vue détail) : voir `app/nav.rs`.
+    scroll_saved: f32,
+    scroll_restore: bool,
     query: String,
     tracks: Rc<TracksModel>,
     albums: Rc<AlbumGridModel>,
@@ -106,6 +111,11 @@ pub struct App {
     toast: Toast,
     /// Écran « File d'attente » (voir `app/queue_view.rs`).
     queue_view: queue_view::QueueView,
+    /// Accueil, onglet Bibliothèque, onglet Recherche (voir `app/home.rs`,
+    /// `app/library_view.rs`, `app/search_view.rs`).
+    home: home::HomeView,
+    library: library_view::LibraryPane,
+    search: search_view::SearchView,
 }
 
 thread_local! {
@@ -174,6 +184,19 @@ impl App {
         ui.set_sync_found(ModelRc::from(sync_found_model.clone()));
         let queue_view = queue_view::QueueView::new(ui, lib.clone());
         nav::wire(ui);
+        let places = crate::browse::Places {
+            music_dir: paths.music_dir.clone(),
+            sync_dir: paths.sync_dir(),
+        };
+        let home = home::HomeView::new(ui, lib.clone(), covers.clone());
+        let library = library_view::LibraryPane::new(
+            ui,
+            lib.clone(),
+            covers.clone(),
+            places.clone(),
+            &paths.data_dir,
+        );
+        let search = search_view::SearchView::new(ui, lib.clone(), covers.clone(), places);
         App {
             ui: ui.as_weak(),
             lib,
@@ -183,8 +206,9 @@ impl App {
             now: None,
             playing: false,
             tab: Tab::Home,
-            library_view: LibraryView::Tracks,
             detail: None,
+            scroll_saved: 0.0,
+            scroll_restore: false,
             query: String::new(),
             tracks,
             albums,
@@ -225,6 +249,9 @@ impl App {
             speed: 1.0,
             toast: Toast::default(),
             queue_view,
+            home,
+            library,
+            search,
         }
     }
 
@@ -268,6 +295,8 @@ impl App {
         *self.fav.borrow_mut() = fav;
         let _ = self.search_tx.send(SearchMsg::SetLibrary(lib.clone()));
         self.covers.borrow_mut().clear();
+        self.library_changed();
+        self.search_library_changed();
         self.refresh_playlists_model();
         self.refresh_list();
         self.refresh_now_playing();
@@ -320,6 +349,7 @@ impl App {
                 self.covers.borrow_mut().forget_missing();
                 self.albums.reset();
                 self.tracks.covers_changed();
+                self.screens_covers_changed();
                 self.refresh_now_playing();
             }
         }
@@ -505,6 +535,7 @@ impl App {
             PlaybackEvent::Foreground(fg) => {
                 crate::diag::log(if fg { "premier plan" } else { "arrière-plan" });
                 self.foreground = fg;
+                self.screens_foreground(fg);
                 if !fg {
                     // En arrière-plan : plus de paroles en mémoire, plus de timer.
                     self.refresh_lyrics();
@@ -1178,6 +1209,7 @@ impl App {
         let Some((id, _, _)) = self.counting.take() else {
             return;
         };
+        self.note_play(id);
         if let Some(key) = self.sync_key(id) {
             self.pending.play(&key, now_secs());
             self.save_pending();
@@ -1442,9 +1474,10 @@ impl App {
             }
             if size == 256 {
                 self.albums.album_changed(album);
-            } else {
+            } else if size == crate::covers_ui::SMALL {
                 self.tracks.album_changed(album);
             }
+            self.screens_album_changed(album, size);
         }
     }
 
