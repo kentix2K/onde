@@ -28,6 +28,10 @@ impl Playback {
                     }
                 }
             });
+        // Mesures et tests automatiques : son coupé (`ONDE_MOBILE_MUTE=1`).
+        if std::env::var_os("ONDE_MOBILE_MUTE").is_some() {
+            let _ = player.send(Command::SetVolume(0.0));
+        }
         Some(Playback { player })
     }
 
