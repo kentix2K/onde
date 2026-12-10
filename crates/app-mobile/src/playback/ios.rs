@@ -15,16 +15,19 @@ use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AllocAnyThread, MainThreadMarker, msg_send};
 use objc2_av_foundation::{
     AVAudioTimePitchAlgorithmVarispeed, AVPlayerItem, AVPlayerItemDidPlayToEndTimeNotification,
-    AVPlayerItemFailedToPlayToEndTimeNotification, AVPlayerItemStatus, AVPlayerStatus,
-    AVQueuePlayer,
+    AVPlayerItemFailedToPlayToEndTimeErrorKey, AVPlayerItemFailedToPlayToEndTimeNotification,
+    AVPlayerItemPlaybackStalledNotification, AVPlayerItemStatus, AVPlayerStatus, AVQueuePlayer,
 };
 use objc2_avf_audio::{
     AVAudioSession, AVAudioSessionCategoryPlayback, AVAudioSessionInterruptionNotification,
+    AVAudioSessionInterruptionOptionKey, AVAudioSessionInterruptionOptions,
+    AVAudioSessionInterruptionType, AVAudioSessionInterruptionTypeKey,
     AVAudioSessionMediaServicesWereResetNotification, AVAudioSessionRouteChangeNotification,
+    AVAudioSessionRouteChangeReason, AVAudioSessionRouteChangeReasonKey,
 };
 use objc2_core_media::{CMTime, kCMTimeInvalid};
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
+    NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber,
     NSObjectProtocol, NSOperationQueue, NSString, NSURL,
 };
 use objc2_media_player::{
@@ -40,11 +43,17 @@ use objc2_ui_kit::{
 };
 
 use super::{Entry, EventSink, NowPlaying, PlaybackEvent, Remote, RemoteSink};
+use crate::diag;
 
 pub struct Playback {
     player: Retained<AVQueuePlayer>,
     current: Option<Retained<AVPlayerItem>>,
+    /// Morceau suivant **effectivement** placé dans la file du lecteur système.
     next: Option<Retained<AVPlayerItem>>,
+    next_path: Option<PathBuf>,
+    /// Morceau suivant voulu par l'appli. Il peut attendre que le lecteur système et l'appli
+    /// soient d'accord sur le morceau en cours (voir [`Playback::apply_next`]).
+    wanted_next: Option<(PathBuf, f64)>,
     /// Durées (secondes, d'après la bibliothèque) du morceau en cours et du suivant.
     current_secs: f64,
     next_secs: f64,
@@ -151,8 +160,24 @@ impl Playback {
         }));
         observers.push(observe(failed, move |n| {
             let item = n.object().map_or(0, |o| Retained::as_ptr(&o) as usize);
+            // SAFETY : clé statique d'AVFoundation.
+            let key: &NSString = unsafe { AVPlayerItemFailedToPlayToEndTimeErrorKey };
+            let why = n
+                .userInfo()
+                .and_then(|i| i.objectForKey(key.as_ref()))
+                .and_then(|o| o.downcast_ref::<NSError>().map(error_text));
+            diag::log(format!(
+                "élément en erreur pendant la lecture : {}",
+                why.as_deref().unwrap_or("?")
+            ));
             on_event(PlaybackEvent::ItemEnded { item, failed: true });
         }));
+        // Lecture bloquée (données pas prêtes) : rare pour des fichiers locaux, à surveiller.
+        // SAFETY : constante globale d'AVFoundation.
+        observers.push(observe(
+            unsafe { AVPlayerItemPlaybackStalledNotification },
+            |_| diag::log("lecture bloquée (stalled)"),
+        ));
         // Premier plan / arrière-plan : l'appli arrête tout timer en arrière-plan.
         // SAFETY : constantes globales de UIKit.
         let (bg, fg) = unsafe {
@@ -167,17 +192,48 @@ impl Playback {
         observers.push(observe(fg, move |_| {
             on_event(PlaybackEvent::Foreground(true))
         }));
-        // Interruptions (appel, alarme) et casque débranché : le système met en pause.
+        // Interruptions (appel, alarme, Siri) : le système met en pause et coupe notre session ;
+        // à la fin, il indique s'il faut reprendre.
         // SAFETY : constantes globales d'AVFAudio.
         if let Some(n) = unsafe { AVAudioSessionInterruptionNotification } {
-            observers.push(observe(n, move |_| on_event(PlaybackEvent::Interrupted)));
+            observers.push(observe(n, move |note| {
+                // SAFETY : clés statiques d'AVFAudio.
+                let (tk, ok) = unsafe {
+                    (
+                        AVAudioSessionInterruptionTypeKey,
+                        AVAudioSessionInterruptionOptionKey,
+                    )
+                };
+                let kind = uint_in(note, tk);
+                let opts = uint_in(note, ok).unwrap_or(0);
+                if kind == Some(AVAudioSessionInterruptionType::Ended.0) {
+                    let resume = opts & AVAudioSessionInterruptionOptions::ShouldResume.bits() != 0;
+                    diag::log(format!("fin d'interruption (reprendre : {resume})"));
+                    on_event(PlaybackEvent::InterruptionEnded { resume });
+                } else {
+                    diag::log("interruption (appel, alarme, Siri...)");
+                    on_event(PlaybackEvent::Interrupted);
+                }
+            }));
         }
+        // Changement de sortie audio : seul « l'ancienne sortie a disparu » (casque débranché)
+        // met la lecture en pause ; les autres (nouveau casque, réveil...) ne changent rien.
         if let Some(n) = unsafe { AVAudioSessionRouteChangeNotification } {
-            observers.push(observe(n, move |_| on_event(PlaybackEvent::Interrupted)));
+            observers.push(observe(n, move |note| {
+                // SAFETY : clé statique d'AVFAudio.
+                let reason = uint_in(note, unsafe { AVAudioSessionRouteChangeReasonKey });
+                diag::log(format!("changement de sortie audio (raison {reason:?})"));
+                if reason == Some(AVAudioSessionRouteChangeReason::OldDeviceUnavailable.0) {
+                    on_event(PlaybackEvent::RouteLost);
+                }
+            }));
         }
         // Redémarrage du service audio du système (rare) : tous les lecteurs sont morts.
         if let Some(n) = unsafe { AVAudioSessionMediaServicesWereResetNotification } {
-            observers.push(observe(n, move |_| on_event(PlaybackEvent::ServiceReset)));
+            observers.push(observe(n, move |_| {
+                diag::log("service audio du système redémarré");
+                on_event(PlaybackEvent::ServiceReset)
+            }));
         }
 
         // Commandes externes (écran verrouillé, Centre de contrôle, casque, CarPlay).
@@ -217,6 +273,8 @@ impl Playback {
             player,
             current: None,
             next: None,
+            next_path: None,
+            wanted_next: None,
             current_secs: 0.0,
             next_secs: 0.0,
             category_set: false,
@@ -240,9 +298,14 @@ impl Playback {
             if !self.category_set
                 && let Some(cat) = AVAudioSessionCategoryPlayback
             {
-                self.category_set = session.setCategory_error(cat).is_ok();
+                match session.setCategory_error(cat) {
+                    Ok(()) => self.category_set = true,
+                    Err(e) => diag::log(format!("catégorie audio refusée : {}", error_text(&e))),
+                }
             }
-            let _ = session.setActive_error(true);
+            if let Err(e) = session.setActive_error(true) {
+                diag::log(format!("session audio refusée : {}", error_text(&e)));
+            }
         }
     }
 
@@ -252,15 +315,46 @@ impl Playback {
         // SAFETY : lectures simples sur le thread principal.
         unsafe {
             if self.player.status() == AVPlayerStatus::Failed {
+                diag::log(format!(
+                    "lecteur en erreur : {}",
+                    self.player.error().map_or("?".into(), |e| error_text(&e))
+                ));
                 return false;
             }
             match (self.player.currentItem(), &self.current) {
-                (Some(a), Some(b)) => {
-                    Retained::as_ptr(&a) == Retained::as_ptr(b)
-                        && a.status() != AVPlayerItemStatus::Failed
+                (Some(a), Some(b)) if Retained::as_ptr(&a) == Retained::as_ptr(b) => {
+                    if a.status() == AVPlayerItemStatus::Failed {
+                        diag::log(format!(
+                            "élément en erreur : {}",
+                            a.error().map_or("?".into(), |e| error_text(&e))
+                        ));
+                        return false;
+                    }
+                    true
                 }
-                _ => false,
+                (None, _) => {
+                    diag::log("le lecteur n'a plus de morceau");
+                    false
+                }
+                _ => {
+                    diag::log("le lecteur joue un autre élément que celui attendu");
+                    false
+                }
             }
+        }
+    }
+
+    /// Le morceau que l'appli croit en cours est-il bien dans la file du lecteur système, et
+    /// lisible ? (Un élément illisible est retiré de la file par le système, sans prévenir.)
+    pub fn current_alive(&self) -> bool {
+        let Some(cur) = &self.current else {
+            return false;
+        };
+        // SAFETY : lectures simples sur le thread principal.
+        unsafe {
+            self.player.status() != AVPlayerStatus::Failed
+                && cur.status() != AVPlayerItemStatus::Failed
+                && self.player.items().containsObject(cur)
         }
     }
 
@@ -276,7 +370,10 @@ impl Playback {
         }
         self.current = None;
         self.next = None;
+        self.next_path = None;
+        self.wanted_next = None;
         self.category_set = false;
+        diag::log("lecteur recréé");
     }
 
     /// Pochette prête pour l'écran verrouillé. Le fichier n'est lu et décodé qu'une fois
@@ -322,7 +419,13 @@ impl Playback {
         });
         self.current_secs = current.1;
         self.next_secs = next.map_or(0.0, |(_, s)| s);
-        // SAFETY : manipulation de la file du lecteur sur le thread principal.
+        diag::log(format!(
+            "chargement {} (suivant : {})",
+            diag::name(current.0),
+            next.map_or("aucun".into(), |(p, _)| diag::name(p))
+        ));
+        // SAFETY : manipulation de la file du lecteur sur le thread principal (la file vient
+        // d'être vidée : les deux insertions sont toujours acceptées).
         unsafe {
             self.player.removeAllItems();
             self.player.insertItem_afterItem(&cur, None);
@@ -333,34 +436,68 @@ impl Playback {
         }
         self.current = Some(cur);
         self.next = nxt;
+        self.next_path = next.map(|(p, _)| p.to_path_buf());
+        self.wanted_next = next.map(|(p, s)| (p.to_path_buf(), s));
     }
 
+    /// Morceau à lire après celui en cours. Retenu, puis placé dans la file du lecteur
+    /// système dès que c'est possible ([`Playback::apply_next`]).
     pub fn set_next(&mut self, next: Option<Entry<'_>>) {
-        // SAFETY : manipulation de la file du lecteur sur le thread principal.
+        self.wanted_next = next.map(|(p, s)| (p.to_path_buf(), s));
+        self.apply_next();
+    }
+
+    /// Met la file du lecteur système en accord avec le morceau suivant voulu.
+    ///
+    /// Le lecteur système et l'appli ne changent pas de morceau au même instant : la
+    /// notification de fin arrive avant ou après que le lecteur soit passé au suivant. La
+    /// seule question sûre est donc « notre morceau en cours est-il encore dans sa file ? ».
+    /// - oui (qu'il joue déjà ou qu'il attende encore son tour) : on place le suivant juste
+    ///   après lui ;
+    /// - non (le lecteur l'a déjà fini, la notification n'est pas encore traitée) : on attend ;
+    ///   [`Playback::item_ended`] rappelle cette fonction.
+    ///
+    /// Ancienne version (cause du bug « la lecture s'arrête à la fin d'un morceau ») : on
+    /// exigeait que le morceau en cours soit **celui qui joue**. Quand l'appli traitait la fin
+    /// avant que le lecteur ait changé de morceau, le suivant n'était jamais placé, et la
+    /// lecture s'arrêtait au morceau d'après.
+    fn apply_next(&mut self) {
+        let Some(cur) = self.current.clone() else {
+            return;
+        };
+        // SAFETY : manipulation de la file du lecteur sur le thread principal. Chaque
+        // insertion est vérifiée par `canInsertItem:afterItem:` (sinon exception Objective-C).
         unsafe {
-            // Le lecteur système a pu passer au morceau suivant sans que l'appli l'ait encore
-            // appris (notification de fin en attente). Dans ce cas on ne touche à rien :
-            // retirer « le suivant » couperait le morceau qui joue, et insérer « après » un
-            // élément sorti de la file lève une exception Objective-C qui ferme l'app.
-            // L'appli rappellera `set_next` dès qu'elle aura traité la notification.
-            let playing = self.player.currentItem();
-            let in_step = match (&playing, &self.current) {
-                (Some(a), Some(b)) => Retained::as_ptr(a) == Retained::as_ptr(b),
-                _ => false,
-            };
-            if !in_step {
+            let items = self.player.items();
+            if !items.containsObject(&cur) {
+                diag::log("suivant mis en attente (le lecteur a déjà fini le morceau en cours)");
                 return;
             }
-            if let Some(old) = self.next.take() {
+            let want = self.wanted_next.clone();
+            if let Some(n) = &self.next
+                && self.next_path.as_deref() == want.as_ref().map(|(p, _)| p.as_path())
+                && items.containsObject(n)
+            {
+                return; // déjà en place
+            }
+            if let Some(old) = self.next.take()
+                && items.containsObject(&old)
+            {
                 self.player.removeItem(&old);
             }
-            if let Some((p, secs)) = next {
-                let item = item_for(p, self.mtm);
-                set_end(&item, secs, self.speed);
-                self.next_secs = secs;
-                self.player
-                    .insertItem_afterItem(&item, self.current.as_deref());
+            self.next_path = None;
+            let Some((p, secs)) = want else {
+                return;
+            };
+            let item = item_for(&p, self.mtm);
+            set_end(&item, secs, self.speed);
+            if self.player.canInsertItem_afterItem(&item, Some(&cur)) {
+                self.player.insertItem_afterItem(&item, Some(&cur));
                 self.next = Some(item);
+                self.next_path = Some(p);
+                self.next_secs = secs;
+            } else {
+                diag::log(format!("insertion de {} refusée", diag::name(&p)));
             }
         }
     }
@@ -373,6 +510,14 @@ impl Playback {
         }
         self.current = self.next.take();
         self.current_secs = self.next_secs;
+        // Le « suivant voulu » était le morceau qui commence : l'appli va donner le nouveau.
+        self.next_path = None;
+        self.wanted_next = None;
+        diag::log(format!(
+            "fin d'élément{} ; suivant dans la file : {}",
+            if failed { " (en erreur)" } else { "" },
+            if self.current.is_some() { "oui" } else { "non" }
+        ));
         Some(match (&self.current, failed) {
             (Some(_), false) => PlaybackEvent::Advanced,
             (Some(_), true) => PlaybackEvent::Failed("lecture impossible".into()),
@@ -429,6 +574,19 @@ impl Playback {
         Some(unsafe { self.player.rate() } > 0.0)
     }
 
+    /// Diagnostic : état du lecteur système en une ligne.
+    pub fn describe(&self) -> String {
+        // SAFETY : lectures simples sur le thread principal.
+        unsafe {
+            format!(
+                "vitesse {:.2}, {} élément(s) dans la file, en cours attendu : {}",
+                self.player.rate(),
+                self.player.items().count(),
+                if self.current_alive() { "oui" } else { "non" }
+            )
+        }
+    }
+
     /// Écran verrouillé : titre, artiste, durée, position et vitesse. Le système extrapole la
     /// position tout seul : on ne met à jour qu'aux changements (morceau, pause, seek).
     pub fn now_playing(&self, info: Option<NowPlaying<'_>>) {
@@ -470,4 +628,16 @@ impl Playback {
             center.setNowPlayingInfo(Some(&dict));
         }
     }
+}
+
+/// Entier d'une notification (`userInfo[clé]`), s'il y est.
+fn uint_in(note: &NSNotification, key: Option<&NSString>) -> Option<usize> {
+    let info = note.userInfo()?;
+    let v = info.objectForKey(key?.as_ref())?;
+    Some(v.downcast_ref::<NSNumber>()?.unsignedIntegerValue())
+}
+
+/// Erreur d'Apple en texte (domaine, code, description) pour le journal.
+fn error_text(e: &NSError) -> String {
+    format!("{} {} ({})", e.domain(), e.code(), e.localizedDescription())
 }

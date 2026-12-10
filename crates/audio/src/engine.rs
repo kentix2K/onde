@@ -207,10 +207,15 @@ impl Engine {
             }
             Command::SetUpcoming(paths) => {
                 let heard = self.heard().map(|h| h.0);
+                // La fin de file programmée n'est annulée que si le décodage repart vraiment
+                // (nouvelle suite non vide). Avant, une suite vide l'annulait quand même : plus
+                // rien à jouer, mais plus de fin annoncée non plus, et le moteur restait « en
+                // lecture » dans le silence.
                 if let (Some(pipe), Some(i)) = (self.pipe.as_mut(), heard)
                     && pipe.decoding_index().is_none_or(|d| d == i)
                     && pipe.set_upcoming(i, paths)
                     && self.state == PlayState::Playing
+                    && !pipe.decoding_done()
                 {
                     self.end_at_frame = None;
                     self.shared.expect_data.store(true, Ordering::Relaxed);
@@ -357,6 +362,15 @@ impl Engine {
                     }
                 }
                 PipeEvent::TrackError { index, error } => {
+                    // Un morceau illisible dont on n'a encore rien entendu n'est jamais
+                    // annoncé : on retire son repère de début (sinon une UI l'afficherait,
+                    // et un repère jamais atteint bloquait l'annonce de la fin de file).
+                    let before = self.pending_marks.len();
+                    self.pending_marks.retain(|m| m.index != index);
+                    if self.pending_marks.len() != before {
+                        let mut tl = self.timeline.lock().unwrap_or_else(|p| p.into_inner());
+                        tl.marks.retain(|m| m.index != index);
+                    }
                     let path = queue.get(index).cloned().unwrap_or_default();
                     let _ = self.ev_tx.send(Event::TrackFailed { index, path, error });
                 }

@@ -37,8 +37,14 @@ pub enum PlaybackEvent {
     ItemEnded { item: usize, failed: bool },
     /// L'app passe au premier plan (`true`) ou en arrière-plan (`false`).
     Foreground(bool),
-    /// Le système a interrompu la lecture (appel, alarme, casque débranché...).
+    /// Le système a interrompu la lecture (appel, alarme, Siri...). Une fin d'interruption
+    /// ([`PlaybackEvent::InterruptionEnded`]) suivra peut-être.
     Interrupted,
+    /// Fin d'une interruption ; `resume` : le système invite à reprendre la lecture.
+    InterruptionEnded { resume: bool },
+    /// La sortie audio a disparu (casque débranché, Bluetooth déconnecté) : le système a mis
+    /// en pause, et on ne reprend pas tout seul.
+    RouteLost,
     /// iPhone : le service audio du système a redémarré ; le lecteur est à recréer.
     ServiceReset,
 }

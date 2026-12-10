@@ -103,6 +103,9 @@ pub struct App {
     last_pos: std::cell::Cell<f64>,
     /// Vérification, deux secondes après une reprise, que le son est vraiment reparti.
     resume_check: slint::Timer,
+    /// La lecture était en cours quand le système l'a interrompue (appel...) : on reprendra
+    /// si, à la fin de l'interruption, il nous y invite.
+    interrupted_playing: bool,
     /// Mode nightcore / daycore : activé ?, et vitesse choisie (0,70 à 1,40).
     speed_enabled: bool,
     speed: f32,
@@ -218,6 +221,7 @@ impl App {
             count_timer: slint::Timer::default(),
             last_pos: std::cell::Cell::new(0.0),
             resume_check: slint::Timer::default(),
+            interrupted_playing: false,
             usb_stream: None,
             usb_pc: None,
             resume_at: None,
@@ -608,16 +612,41 @@ impl App {
                     self.start_counting(id);
                 }
                 self.save_session();
+                crate::diag::log(format!(
+                    "enchaînement vers {}",
+                    self.now
+                        .and_then(|id| self.lib.path(id))
+                        .map_or("?".into(), |p| crate::diag::name(&p))
+                ));
+                // Le lecteur système doit avoir le nouveau morceau dans sa file. Sinon (élément
+                // illisible retiré sans prévenir, erreur), l'appli reprend la main et le charge :
+                // c'est sa file à elle qui fait foi, jamais celle du lecteur.
+                let alive = self.playback.as_ref().is_some_and(|p| p.current_alive());
+                if self.now.is_some() && !alive {
+                    crate::diag::log("morceau suivant absent du lecteur : chargement direct");
+                    self.start_current();
+                    return;
+                }
                 self.sync_next();
                 self.refresh_now_playing();
             }
             PlaybackEvent::Ended => {
-                // Fin de la file : « lecture » relancera le dernier morceau depuis le début.
+                // Le lecteur système n'a plus rien à jouer. Si la file de l'appli continue
+                // (le suivant ne lui avait pas été confié à temps), on enchaîne nous-mêmes.
+                if self.queue.peek_next().is_some() {
+                    crate::diag::log("fin du lecteur alors que la file continue : on enchaîne");
+                    self.queue.advance();
+                    self.start_current();
+                    return;
+                }
+                // Vraie fin de la file : « lecture » relancera le dernier morceau du début.
+                crate::diag::log("fin de la file");
                 self.last_pos.set(0.0);
                 self.playing = false;
                 self.refresh_play_state();
             }
             PlaybackEvent::Foreground(fg) => {
+                crate::diag::log(if fg { "premier plan" } else { "arrière-plan" });
                 self.foreground = fg;
                 if !fg {
                     // En arrière-plan : plus de paroles en mémoire, plus de timer.
@@ -638,7 +667,28 @@ impl App {
                     self.update_position_timer();
                 }
             }
-            PlaybackEvent::Interrupted => self.resync_playing(),
+            PlaybackEvent::Interrupted => {
+                self.interrupted_playing = self.playing;
+                self.remember_position();
+                self.resync_playing();
+            }
+            PlaybackEvent::InterruptionEnded { resume } => {
+                // Après un appel ou une alarme, iOS dit s'il faut reprendre (il ne le fait pas
+                // lui-même). On ne reprend que si on jouait avant l'interruption.
+                let was = std::mem::take(&mut self.interrupted_playing);
+                if resume && was && !self.playing && self.now.is_some() {
+                    self.playing = true;
+                    self.resume_playback();
+                    self.resume_counting();
+                    self.refresh_play_state();
+                }
+            }
+            PlaybackEvent::RouteLost => {
+                // Casque débranché : le système a mis en pause ; on ne reprendra pas tout seul.
+                self.interrupted_playing = false;
+                self.remember_position();
+                self.resync_playing();
+            }
             PlaybackEvent::ServiceReset => {
                 // Le lecteur du système est mort : on en recrée un, et le morceau sera
                 // rechargé à sa dernière position au prochain appui sur lecture.
@@ -687,6 +737,10 @@ impl App {
     fn resume_playback(&mut self) {
         let Some(id) = self.now else { return };
         if !self.playback.as_ref().is_some_and(|p| p.healthy()) {
+            crate::diag::log(format!(
+                "reprise : lecteur hors d'état, rechargement à {:.1} s",
+                self.last_pos.get()
+            ));
             self.reload_at(self.last_pos.get());
             return;
         }
@@ -710,6 +764,12 @@ impl App {
         }
         let pos = self.playback.as_ref().map_or(from, |p| p.position());
         if (pos - from).abs() < 0.2 {
+            crate::diag::log(format!(
+                "reprise figée ({}) : rechargement à {from:.1} s",
+                self.playback
+                    .as_ref()
+                    .map_or(String::new(), |p| p.describe())
+            ));
             self.reload_at(from);
         }
     }
@@ -726,6 +786,7 @@ impl App {
     }
 
     fn remote(&mut self, r: Remote) {
+        crate::diag::log(format!("commande externe {r:?}"));
         // L'état réel d'abord : le système a pu mettre en pause sans que l'appli l'ait su
         // (elle était suspendue), et « lecture » serait alors ignoré.
         self.resync_playing();
@@ -754,6 +815,7 @@ impl App {
         }
         // Morceau repris de la dernière session : on le charge et on saute à sa position.
         if let Some(pos) = self.resume_at.take() {
+            crate::diag::log(format!("reprise de la session précédente à {pos:.1} s"));
             self.start_current();
             if pos > 1.0 {
                 self.seek(pos as f32);
@@ -763,6 +825,13 @@ impl App {
         // L'état réel d'abord (pause décidée par le système pendant que l'appli dormait).
         self.resync_playing();
         self.playing = !self.playing;
+        crate::diag::log(format!(
+            "{} demandée ({})",
+            if self.playing { "lecture" } else { "pause" },
+            self.playback
+                .as_ref()
+                .map_or(String::new(), |p| p.describe())
+        ));
         if self.playing {
             self.resume_playback();
             self.resume_counting();

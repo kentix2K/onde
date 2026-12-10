@@ -3,6 +3,7 @@
 
 mod app;
 mod covers_ui;
+mod diag;
 mod models;
 mod paths;
 mod phone_sync;
@@ -48,6 +49,8 @@ fn install_crash_log(dir: std::path::PathBuf) {
 fn main() -> Result<(), slint::PlatformError> {
     let paths = paths::MobilePaths::resolve();
     install_crash_log(paths.music_dir.clone());
+    diag::init(paths.music_dir.join("onde-diagnostic.log"));
+    diag::log(format!("démarrage ({})", env!("CARGO_PKG_VERSION")));
     // Index sauvegardé : chargé en ~1 ms, l'écran s'affiche tout de suite. Le scan (en fond)
     // met à jour ce qui a changé.
     let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());

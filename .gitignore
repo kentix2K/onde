@@ -4,3 +4,6 @@
 /bench-results/raw/
 *.pdb
 /test-sources/
+
+# Copies de travail des agents (Claude Code)
+.claude/worktrees/

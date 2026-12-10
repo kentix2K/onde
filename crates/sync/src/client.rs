@@ -175,6 +175,12 @@ impl Conn {
         Ok(PcState::from_text(&String::from_utf8_lossy(&data)))
     }
 
+    /// Envoie le journal de diagnostic du téléphone au PC (qui le range dans ses données).
+    /// Un PC plus ancien ne connaît pas la commande : l'erreur est sans conséquence.
+    pub fn diag(&mut self, text: &str) -> Result<(), SyncError> {
+        self.request("DIAG", text.as_bytes()).map(|_| ())
+    }
+
     pub fn bye(&mut self) {
         let _ = self.request("BYE", b"");
     }

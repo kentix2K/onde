@@ -63,6 +63,9 @@ pub struct Pipeline {
     decoded: Vec<f32>,
     resampled: Vec<f32>,
     finished: bool,
+    /// Dernier morceau qui a réellement produit du son (un fichier qui s'ouvre puis échoue
+    /// au décodage ne compte pas).
+    last_played: Option<usize>,
     eq: Equalizer,
     /// Vitesse de lecture demandée (nightcore > 1, daycore < 1), appliquée à l'ouverture
     /// de chaque morceau.
@@ -94,6 +97,7 @@ impl Pipeline {
             decoded: Vec::with_capacity(16 * 1024),
             resampled: Vec::with_capacity(16 * 1024),
             finished: true,
+            last_played: None,
             eq: Equalizer::new(),
             speed: 1.0,
         }
@@ -123,6 +127,11 @@ impl Pipeline {
         self.current.as_ref().map(|c| c.index)
     }
 
+    /// Plus rien à décoder (il peut rester des échantillons prêts à envoyer).
+    pub fn decoding_done(&self) -> bool {
+        self.finished
+    }
+
     pub fn is_finished(&self) -> bool {
         self.finished && self.pending().is_empty()
     }
@@ -150,10 +159,18 @@ impl Pipeline {
     /// Remplace les morceaux qui suivent `after` (le morceau en cours) par `paths`, sans
     /// interrompre la lecture. Possible seulement si le suivant n'a pas encore été ouvert
     /// (c.-à-d. jusqu'à ~400 ms de la fin du morceau). Renvoie `false` sinon.
+    ///
+    /// Cas particulier : si les morceaux qui suivaient étaient tous illisibles (sautés, rien
+    /// n'est ouvert après `after`), la suite peut encore être remplacée.
     pub fn set_upcoming(&mut self, after: usize, paths: Vec<PathBuf>) -> bool {
-        if self.next_index != after + 1 || after >= self.queue.len() {
+        let only_failures = self.finished
+            && self.current.is_none()
+            && self.next_index > after
+            && self.last_played.is_none_or(|o| o <= after);
+        if (self.next_index != after + 1 && !only_failures) || after >= self.queue.len() {
             return false;
         }
+        self.next_index = after + 1;
         self.queue.truncate(after + 1);
         self.queue.extend(paths);
         if self.finished && self.current.is_none() && self.next_index < self.queue.len() {
@@ -173,6 +190,7 @@ impl Pipeline {
         self.eq.reset();
         self.next_index = index;
         self.finished = false;
+        self.last_played = None;
         self.open_next(secs, None, ev);
     }
 
@@ -223,6 +241,7 @@ impl Pipeline {
         self.decoded.clear();
         match cur.dec.decode_next(&mut self.decoded) {
             Ok(true) => {
+                self.last_played = Some(cur.index);
                 let src_ch = cur.dec.channels;
                 if src_ch > 2 {
                     // On travaille en stéréo : on garde les 2 premiers canaux.
@@ -270,8 +289,13 @@ impl Pipeline {
                     index: cur.index,
                     error: e.to_string(),
                 });
-                self.current = None;
-                self.open_next(0.0, None, ev);
+                // Le rééchantillonneur contient encore la fin du morceau précédent (il a été
+                // transmis pour l'enchaînement sans blanc) : on le passe au suivant, qui le
+                // réutilise ou le vide. Le jeter perdait cette fin, et le début annoncé du
+                // morceau suivant n'était jamais atteint : le moteur restait muet, « en
+                // lecture », sans plus jamais rien annoncer.
+                let carry = self.current.take().and_then(|c| c.rs);
+                self.open_next(0.0, carry, ev);
             }
         }
     }

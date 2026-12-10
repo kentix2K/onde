@@ -81,6 +81,17 @@ impl Provider for PcProvider {
         rx.recv_timeout(Duration::from_secs(20)).unwrap_or_default()
     }
 
+    /// Journal de diagnostic de l'iPhone : rangé à côté des autres données d'onde, pour
+    /// comprendre un problème de lecture survenu sur le téléphone.
+    fn diag(&self, _device: &str, text: &str) {
+        if let Some(dir) = self.devices_file.parent() {
+            onde_appdata::persist::save(
+                dir.join("iphone-diagnostic.log"),
+                text.as_bytes().to_vec(),
+            );
+        }
+    }
+
     fn devices_changed(&self, devices: &[Device]) {
         let text: String = devices
             .iter()

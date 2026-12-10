@@ -84,6 +84,15 @@ impl Playback {
     /// Prépare la pochette du morceau suivant pour l'écran verrouillé (sans effet sur PC).
     pub fn preload_artwork(&self, _path: Option<&Path>) {}
 
+    pub fn describe(&self) -> String {
+        "moteur d'onde (PC)".into()
+    }
+
+    /// Le moteur d'onde enchaîne lui-même : le morceau en cours est toujours le bon.
+    pub fn current_alive(&self) -> bool {
+        true
+    }
+
     pub fn item_ended(&mut self, _item: usize, _failed: bool) -> Option<PlaybackEvent> {
         None
     }

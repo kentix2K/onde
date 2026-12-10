@@ -30,6 +30,8 @@ pub trait Provider: Send + Sync + 'static {
     fn exchange(&self, device: &str, changes: PhoneChanges) -> PcState;
     /// La liste des téléphones appairés a changé (à enregistrer).
     fn devices_changed(&self, devices: &[Device]);
+    /// Journal de diagnostic envoyé par un téléphone (par défaut : ignoré).
+    fn diag(&self, _device: &str, _text: &str) {}
 }
 
 struct Pairing {
@@ -327,6 +329,12 @@ fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Res
                     Some(bytes) => ok(&mut w, &bytes)?,
                     None => err(&mut w, "paroles introuvables")?,
                 }
+            }
+            "DIAG" => {
+                shared
+                    .provider
+                    .diag(device.as_deref().unwrap_or_default(), &text);
+                ok(&mut w, b"")?;
             }
             "USERDATA" => {
                 let changes = PhoneChanges::from_text(&text);

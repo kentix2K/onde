@@ -308,6 +308,102 @@ fn broken_files_are_skipped_without_crash() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Régression : un fichier qui s'ouvre mais dont le décodage échoue en cours de route
+/// (fichier tronqué), au milieu d'une file avec rééchantillonnage. Le moteur doit jouer
+/// toute la fin du morceau précédent puis enchaîner : chaque début de morceau annoncé doit
+/// tomber dans ce qui a réellement été produit (sinon le moteur reste muet « en lecture »).
+#[test]
+fn decode_error_midway_keeps_the_queue_going() {
+    let fmt = OutputFormat {
+        rate: 48_000,
+        channels: 2,
+    };
+    // Fichier cassé en dernier : la fin du morceau précédent doit être jouée en entier, et
+    // rien ne doit être annoncé au-delà de ce qui a été produit.
+    let (out, ev) = play_offline(&["tone.flac", "broken_midway.m4a"], fmt);
+    let produced = (out.len() / 2) as u64;
+    for e in &ev {
+        match e {
+            PipeEvent::TrackStart {
+                index, at_frame, ..
+            } => assert!(
+                *at_frame <= produced,
+                "début du morceau {index} annoncé à la trame {at_frame}, jamais produite ({produced})"
+            ),
+            PipeEvent::EndOfQueue { at_frame } => assert_eq!(*at_frame, produced),
+            _ => {}
+        }
+    }
+    assert!(produced >= 48_000 - 64, "{produced} trames seulement");
+    // Fichier cassé au milieu : le suivant est joué.
+    let (out, ev) = play_offline(
+        &["tone.flac", "broken_midway.m4a", "tone.flac"],
+        OutputFormat {
+            rate: 48_000,
+            channels: 2,
+        },
+    );
+    let produced = (out.len() / 2) as u64;
+    let starts: Vec<(usize, u64)> = ev
+        .iter()
+        .filter_map(|e| match e {
+            PipeEvent::TrackStart {
+                index, at_frame, ..
+            } => Some((*index, *at_frame)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        starts.iter().any(|&(i, _)| i == 2),
+        "le morceau après le fichier cassé doit démarrer : {ev:?}"
+    );
+    for (i, at) in &starts {
+        assert!(
+            *at <= produced,
+            "début du morceau {i} annoncé à la trame {at}, jamais produite ({produced})"
+        );
+    }
+    // Deux morceaux d'une seconde à 48 kHz, plus ce qui a pu être lu du fichier cassé.
+    assert!(produced >= 2 * 48_000 - 64, "{produced} trames seulement");
+}
+
+/// Si tous les morceaux qui suivaient étaient illisibles, l'appli peut encore donner la suite.
+#[test]
+fn upcoming_can_be_replaced_after_skipped_failures() {
+    let dir = std::env::temp_dir().join(format!("onde-audio-up-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let garbage = dir.join("pas-audio.mp3");
+    std::fs::write(&garbage, b"rien").unwrap();
+    let mut p = Pipeline::new(OutputFormat {
+        rate: 44_100,
+        channels: 2,
+    });
+    let mut ev = Vec::new();
+    p.load(vec![fixture("tone.flac"), garbage], 0, 0.0, &mut ev);
+    let mut out = Vec::new();
+    while !p.is_finished() {
+        p.fill(4096, &mut ev);
+        let n = p.pending().len();
+        out.extend_from_slice(p.pending());
+        p.consume(n);
+    }
+    assert!(ev.iter().any(|e| matches!(e, PipeEvent::EndOfQueue { .. })));
+    // Le fichier illisible a été sauté : l'appli donne le morceau d'après.
+    assert!(p.set_upcoming(0, vec![fixture("tone.wav")]));
+    while !p.is_finished() {
+        p.fill(4096, &mut ev);
+        let n = p.pending().len();
+        out.extend_from_slice(p.pending());
+        p.consume(n);
+    }
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, PipeEvent::TrackStart { index: 1, .. }))
+    );
+    assert_eq!(out.len(), 2 * 44_100 * 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn channel_mapping_mono_and_surround_devices() {
     // Sortie mono : moyenne de G et D ; sortie 6 canaux : G, D puis 4 silences.

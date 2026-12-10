@@ -146,6 +146,7 @@ pub fn spawn_usb_sync(
             );
             match r {
                 Ok(o) => {
+                    let _ = conn.diag(&crate::diag::text());
                     deliver(SyncMsg::Done(Ok((o, None))));
                     if let Ok(s) = conn.stream() {
                         deliver(SyncMsg::UsbIdle(s));

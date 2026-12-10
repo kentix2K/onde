@@ -1100,9 +1100,27 @@ impl App {
                         .track(id)
                         .map_or(String::new(), |t| self.lib.str(t.title).to_string());
                     self.set_status(format!("Morceau illisible ignoré : {name} ({error})"));
+                    // C'était le morceau suivant : on le retire de la file et on donne au
+                    // moteur celui d'après (sinon la lecture s'arrêtait sur ce fichier).
+                    let next_pos = self.queue.current_index().map(|c| c + 1);
+                    if let Some(i) = next_pos
+                        && self.queue.items().get(i) == Some(&id)
+                        && self.now.is_some_and(|n| n != id)
+                    {
+                        self.queue.remove(i);
+                        self.sync_upcoming();
+                        self.refresh_queue();
+                    }
                 }
             }
             Event::EndOfQueue => {
+                // Le moteur n'a plus rien, mais la file continue (le suivant ne lui a pas été
+                // donné à temps, ex. après un fichier illisible) : on enchaîne nous-mêmes.
+                if self.playing && self.queue.peek_next().is_some() {
+                    self.queue.advance();
+                    self.start_current();
+                    return;
+                }
                 self.playing = false;
                 self.pause_counting();
                 self.refresh_play_state();
