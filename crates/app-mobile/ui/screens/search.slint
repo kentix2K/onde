@@ -1,0 +1,62 @@
+// Onglet Recherche : champ et résultats (recherche floue, faite par Rust hors du thread UI).
+// Version provisoire du socle « Glace » (écran sans maquette : champ et lignes de la maquette
+// Bibliothèque).
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { NavState, LibraryState } from "../state.slint";
+import { Screen, ScreenHeader, EmptyState } from "../components/screen.slint";
+import { TextField } from "../components/inputs.slint";
+import { ListView } from "../components/lists.slint";
+import { TrackItem } from "../components/track-item.slint";
+
+export component SearchScreen inherits Screen {
+    VerticalLayout {
+        padding-top: root.safe-top;
+        ScreenHeader {
+            title: "Recherche";
+            subtitle: NavState.list-subtitle;
+        }
+        Rectangle {
+            height: 8px + Theme.field-height + 18px;
+            field := TextField {
+                x: Theme.page-margin;
+                y: 8px;
+                width: parent.width - 2 * Theme.page-margin;
+                glyph: Icons.search;
+                has-icon: true;
+                clearable: true;
+                placeholder: "Titre, artiste ou album";
+                text <=> LibraryState.query;
+                edited(t) => { LibraryState.search-changed(t); }
+                // Touche « retour » du clavier : on le referme.
+                accepted => { self.clear-focus(); }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                bottom-inset: root.bottom-inset;
+                content-y <=> LibraryState.tracks-scroll;
+                for row[i] in LibraryState.tracks: TrackItem {
+                    track: row;
+                    index: i;
+                    last: i == LibraryState.tracks.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    play => {
+                        field.clear-focus();
+                        LibraryState.play-track(i);
+                    }
+                    queue-next(index) => { LibraryState.queue-track(index); }
+                    more => {
+                        field.clear-focus();
+                        LibraryState.menu-row = i;
+                    }
+                }
+            }
+            if LibraryState.query == "": EmptyState {
+                height: parent.height - root.bottom-inset;
+                text: NavState.empty-library ? "Ta bibliothèque est vide." : "Cherche un titre, un artiste ou un album.\nLes fautes de frappe sont tolérées.";
+            }
+        }
+    }
+}

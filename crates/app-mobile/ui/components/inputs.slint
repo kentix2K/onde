@@ -1,0 +1,219 @@
+// Commandes de saisie du thème (tailles relevées sur la maquette Réglages / Bibliothèque).
+//   - `Switch`      : interrupteur ;
+//   - `Slider`      : curseur tactile (suit le doigt, n'envoie la valeur qu'au relâchement) ;
+//   - `ProgressBar` : barre de progression (lecture seule) ;
+//   - `TextField`   : champ de texte sur verre (recherche, adresse, code).
+import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Glyph, Icons } from "../icons.slint";
+import { Icon } from "icon.slint";
+
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    // L'utilisateur a touché l'interrupteur (à l'appelant de changer `checked`).
+    callback toggled();
+    width: 46px;
+    height: 28px;
+    border-radius: Theme.pill(self.height);
+    background: root.checked ? Theme.accent : Theme.rail;
+    animate background { duration: Motion.normal; easing: Motion.ease; }
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 1.5px : 1.5px;
+        y: 1.5px;
+        width: 25px;
+        height: 25px;
+        border-radius: Theme.pill(self.height);
+        background: Theme.knob;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.shadow;
+        animate x { duration: Motion.normal; easing: Motion.ease-out; }
+    }
+    TouchArea {
+        // Zone tactile plus grande que le dessin.
+        x: -6px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width + 12px;
+        height: Theme.touch;
+        clicked => {
+            Gesture.haptic();
+            root.toggled();
+        }
+    }
+}
+
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> maximum: 1;
+    // Couleur de la partie remplie et du bouton (`knob-tint`), taille du bouton au repos,
+    // épaisseur du rail.
+    in property <color> tint: Theme.accent;
+    in property <color> knob-tint: Theme.knob;
+    in property <length> knob-size: 19px;
+    in property <length> thickness: 4px;
+    // Ombre sous le bouton (bouton clair). À couper pour un bouton de la couleur du rail : une
+    // ombre floue se redessine à chaque avancée du curseur.
+    in property <bool> knob-shadow: true;
+    out property <bool> dragging: ta.pressed;
+    // Valeur sous le doigt pendant le glisser.
+    out property <float> drag-value;
+    callback released(float);
+    property <float> shown: root.dragging ? root.drag-value : root.value;
+    property <float> ratio: clamp(root.shown / max(root.maximum, 0.0001), 0, 1);
+    function at(x: length) -> float {
+        return clamp(x / max(root.width, 1px), 0, 1) * root.maximum;
+    }
+    height: 32px;
+    Rectangle { y: (parent.height - self.height) / 2; height: root.thickness; border-radius: self.height / 2; background: Theme.rail; }
+    Rectangle { x: 0; y: (parent.height - self.height) / 2; width: parent.width * root.ratio; height: root.thickness; border-radius: self.height / 2; background: root.tint; }
+    Rectangle {
+        x: clamp(parent.width * root.ratio - self.width / 2, 0, parent.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: root.dragging ? root.knob-size + 6px : root.knob-size;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.knob-tint;
+        drop-shadow-blur: root.knob-shadow ? 5px : 0px;
+        drop-shadow-offset-y: root.knob-shadow ? 1px : 0px;
+        drop-shadow-color: root.knob-shadow ? Theme.shadow : transparent;
+        animate width { duration: Motion.fast; easing: Motion.ease; }
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.drag-value = root.at(self.mouse-x);
+            }
+            if (e.kind == PointerEventKind.up) {
+                root.released(root.drag-value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-value = root.at(self.mouse-x);
+            }
+        }
+    }
+}
+
+export component ProgressBar inherits Rectangle {
+    // De 0 à 1.
+    in property <float> value;
+    in property <color> tint: Theme.accent-bright;
+    height: 9px;
+    border-radius: self.height / 2;
+    background: Theme.rail;
+    Rectangle {
+        x: 0;
+        width: max(parent.height, parent.width * clamp(root.value, 0, 1));
+        visible: root.value > 0;
+        border-radius: parent.border-radius;
+        background: root.tint;
+    }
+}
+
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    // Icône facultative à gauche (loupe pour la recherche).
+    in property <Glyph> glyph;
+    in property <bool> has-icon;
+    // Croix pour vider le champ quand il contient du texte.
+    in property <bool> clearable;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    // Touche « retour » du clavier.
+    callback accepted(string);
+    // `focus()` et `clear-focus()` (clavier refermé) sont transmis au champ par `forward-focus`.
+    height: Theme.field-height;
+    border-radius: 14px * Theme.palette.rounding;
+    border-width: Theme.border;
+    border-color: input.has-focus ? Theme.accent : Theme.glass-border;
+    background: Theme.glass-strong;
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow;
+    forward-focus: input;
+    animate border-color { duration: Motion.fast; }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: root.clearable ? 0px : 12px;
+        spacing: 7px;
+        if root.has-icon: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 24px; weight: 1.9; tint: Theme.text-secondary; }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text: root.text == "" && input.preedit-text == "" ? root.placeholder : "";
+                color: Theme.text-secondary;
+                font-size: Theme.font-label;
+                overflow: elide;
+            }
+            // Menu « couper / copier / coller » (appui long sur iPhone, clic droit sur PC).
+            ContextMenuArea {
+                Menu {
+                    MenuItem {
+                        title: "Couper";
+                        enabled: input.has-selection;
+                        activated => { input.cut(); }
+                    }
+                    MenuItem {
+                        title: "Copier";
+                        enabled: input.has-selection;
+                        activated => { input.copy(); }
+                    }
+                    MenuItem {
+                        title: "Coller";
+                        activated => { input.paste(); }
+                    }
+                    MenuItem {
+                        title: "Tout sélectionner";
+                        enabled: root.text != "";
+                        activated => { input.select-all(); }
+                    }
+                }
+                input := TextInput {
+                    // Le texte plus long que le champ défile pour garder le curseur visible.
+                    property <length> shift;
+                    x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.shift));
+                    width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                    height: 100%;
+                    single-line: true;
+                    vertical-alignment: center;
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    selection-background-color: Theme.accent-tint;
+                    selection-foreground-color: Theme.text;
+                    cursor-position-changed(pos) => {
+                        if (pos.x + self.shift < 0px) {
+                            self.shift = -pos.x;
+                        } else if (pos.x + self.shift > parent.width - self.text-cursor-width) {
+                            self.shift = parent.width - pos.x - self.text-cursor-width;
+                        }
+                    }
+                    edited => { root.edited(self.text); }
+                    accepted => { root.accepted(self.text); }
+                }
+            }
+        }
+        if root.clearable && root.text != "": Rectangle {
+            width: Theme.touch - 4px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.rail;
+                Icon { glyph: Icons.close; size: 11px; weight: 2.6; tint: Theme.text-secondary; }
+            }
+            TouchArea {
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                }
+            }
+        }
+        if root.clearable && root.text == "": Rectangle { width: 12px; }
+    }
+}

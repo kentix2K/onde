@@ -1,0 +1,16 @@
+// Gestes et retour haptique : état partagé entre les lignes, les listes et Rust
+// (`src/platform.rs`).
+export global Gesture {
+    // Un balayage horizontal est en cours : les listes ne défilent plus (voir `ListView`).
+    in-out property <bool> busy;
+    // Doigt tout juste relâché après un balayage (voir `GestureShield`).
+    in-out property <bool> settling;
+    // Fenêtre de test sur PC : la souris fait défiler les listes comme un doigt
+    // (variable d'environnement ONDE_MOBILE_TOUCH), pour reproduire le comportement tactile.
+    in property <bool> pan-with-mouse;
+    // Retour haptique (iPhone) : `haptic-prepare` réveille le moteur de vibration au début
+    // d'un geste, `haptic` donne un léger coup (seuil d'un balayage franchi, action
+    // importante : lecture / pause, changement d'onglet, favori, interrupteur).
+    callback haptic-prepare();
+    callback haptic();
+}

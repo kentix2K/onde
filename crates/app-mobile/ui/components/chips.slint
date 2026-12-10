@@ -1,0 +1,66 @@
+// Pastilles et contrôle segmenté (maquette Bibliothèque : Titres / Albums / Artistes / Dossiers).
+//   - `Chip`             : pastille de verre, pleine (accent) quand elle est sélectionnée ;
+//   - `SegmentedControl` : rangée de pastilles de même largeur dont une seule est sélectionnée.
+import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    width: label.preferred-width + 40px;
+    height: Theme.chip-height;
+    border-radius: Theme.pill(self.height);
+    background: Theme.chip;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.shadow;
+    // Fond plein de la pastille sélectionnée, en fondu.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.accent;
+        opacity: root.selected ? 1 : 0;
+        animate opacity { duration: Motion.normal; easing: Motion.ease; }
+    }
+    if ta.pressed && !root.selected: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.pressed;
+    }
+    label := Text {
+        text: root.text;
+        color: root.selected ? Theme.on-accent : Theme.text;
+        font-size: Theme.font-label;
+        // Même graisse dans les deux états : la pastille ne change pas de largeur.
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate color { duration: Motion.normal; easing: Motion.ease; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component SegmentedControl inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> current;
+    // L'utilisateur a choisi le segment donné (différent du segment courant).
+    callback selected(int);
+    property <length> gap: 6px;
+    // Segments de même largeur ; jamais plus larges que s'ils étaient quatre (maquette).
+    property <length> segment: min(
+        (self.width - (root.labels.length - 1) * root.gap) / max(1, root.labels.length),
+        (self.width - 3 * root.gap) / 4);
+    height: Theme.chip-height;
+    for label[i] in root.labels: Chip {
+        x: i * (root.segment + root.gap);
+        y: 0px;
+        width: root.segment;
+        text: label;
+        selected: i == root.current;
+        clicked => {
+            if (i != root.current) {
+                Gesture.haptic();
+                root.selected(i);
+            }
+        }
+    }
+}

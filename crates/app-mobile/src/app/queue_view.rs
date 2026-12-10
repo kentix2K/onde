@@ -12,10 +12,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use onde_library::{Library, TrackId};
-use slint::{Model, ModelNotify, ModelRc, ModelTracker};
+use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker};
 
 use super::{App, with_app};
-use crate::generated::{MobileWindow, QueueRow};
+use crate::generated::{MobileWindow, QueueRow, QueueState};
 use crate::models::{fmt_duration, or_unknown};
 
 /// Au-delà de ce nombre de lignes modifiées d'un coup (aléatoire activé...), la liste est
@@ -37,15 +37,16 @@ impl QueueView {
             notify: ModelNotify::default(),
         });
         ui.set_queue_rows(ModelRc::from(model.clone()));
-        ui.on_queue_show(|open| with_app(|a| a.queue_show(open)));
-        ui.on_queue_play(|row| with_app(|a| a.queue_play(row.max(0) as usize)));
-        ui.on_queue_remove(|row, id| {
+        let queue = ui.global::<QueueState>();
+        queue.on_show(|open| with_app(|a| a.queue_show(open)));
+        queue.on_play(|row| with_app(|a| a.queue_play(row.max(0) as usize)));
+        queue.on_remove(|row, id| {
             with_app(|a| a.queue_remove(row.max(0) as usize, id.max(0) as TrackId))
         });
-        ui.on_queue_move(|from, to| {
+        queue.on_move(|from, to| {
             with_app(|a| a.queue_move(from.max(0) as usize, to.max(0) as usize))
         });
-        ui.on_queue_clear(|| with_app(|a| a.queue_clear()));
+        queue.on_clear(|| with_app(|a| a.queue_clear()));
         QueueView { open: false, model }
     }
 }

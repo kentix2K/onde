@@ -1,0 +1,184 @@
+// Onglet Réglages. Version provisoire du socle « Glace » : le contenu de l'ancien onglet
+// Synchro (association et synchronisation avec le PC, mode nightcore / daycore, version),
+// restylé, plus le réglage du flou des barres.
+import { Theme, Appearance } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { NavState, PlayerState, SyncUi } from "../state.slint";
+import { Screen, ScreenHeader, ScrollPage, SectionHeader } from "../components/screen.slint";
+import { GlassCard, Hairline } from "../components/glass.slint";
+import { PrimaryButton, TextButton } from "../components/buttons.slint";
+import { Switch, ProgressBar, TextField } from "../components/inputs.slint";
+import { Icon } from "../components/icon.slint";
+
+// Ligne de réglage : libellé, explication, et une commande à droite (enfant du composant).
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> description;
+    spacing: Theme.space-m;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 3px;
+        Text { text: root.label; color: Theme.text; font-size: Theme.font-body; font-weight: Theme.weight-medium; wrap: word-wrap; }
+        if root.description != "": Text { text: root.description; color: Theme.text-secondary; font-size: Theme.font-small; wrap: word-wrap; }
+    }
+    @children
+}
+
+export component SettingsScreen inherits Screen {
+    VerticalLayout {
+        padding-top: root.safe-top;
+        ScreenHeader { title: "Réglages"; }
+        ScrollPage {
+            vertical-stretch: 1;
+            bottom-inset: root.bottom-inset;
+            // 10 + 10 points entre une carte et le titre de la section suivante (maquette).
+            spacing: 10px;
+
+            // ---- Synchronisation avec le PC
+            SectionHeader { text: "Synchronisation"; }
+            GlassCard {
+                VerticalLayout {
+                    padding: Theme.space-l;
+                    spacing: Theme.space-m + 2px;
+                    if SyncUi.paired: HorizontalLayout {
+                        spacing: Theme.space-m;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 44px;
+                            height: 44px;
+                            border-radius: Theme.radius-s;
+                            background: Theme.accent-tint;
+                            Icon { glyph: Icons.computer; size: 24px; tint: Theme.accent; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text { text: SyncUi.pc; color: Theme.text; font-size: Theme.font-body; font-weight: Theme.weight-semibold; overflow: elide; }
+                            Text { text: "Associé · même Wi-Fi requis"; color: Theme.text-secondary; font-size: Theme.font-small; }
+                        }
+                    }
+                    if SyncUi.usb != "": Text { text: SyncUi.usb; color: Theme.accent; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
+                    if SyncUi.status != "": Text { text: SyncUi.status; color: Theme.text-secondary; font-size: Theme.font-label; wrap: word-wrap; }
+                    if SyncUi.busy: ProgressBar { value: SyncUi.progress; }
+                    if SyncUi.paired && !SyncUi.busy: PrimaryButton {
+                        text: "Synchroniser maintenant";
+                        glyph: Icons.sync;
+                        has-icon: true;
+                        clicked => { SyncUi.sync-now(); }
+                    }
+                    // Association : recherche du PC puis code affiché par onde PC.
+                    if !SyncUi.paired: Text {
+                        text: "Par câble : branche l'iPhone au PC, avec onde ouvert des deux côtés. Rien à configurer.";
+                        color: Theme.text;
+                        font-size: Theme.font-label;
+                        wrap: word-wrap;
+                    }
+                    if !SyncUi.paired: Text {
+                        text: "Par le Wi-Fi de la maison : sur ton PC, onde → iPhone → « Associer un iPhone ». Puis ici : recherche ton PC (ou tape son adresse) et entre le code affiché.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-label;
+                        wrap: word-wrap;
+                    }
+                    if !SyncUi.paired: TextField {
+                        placeholder: "Adresse du PC (facultatif)";
+                        text <=> SyncUi.manual;
+                        accepted => { self.clear-focus(); }
+                    }
+                    if !SyncUi.paired && !SyncUi.searching: PrimaryButton {
+                        text: "Rechercher mon PC";
+                        glyph: Icons.search;
+                        has-icon: true;
+                        clicked => { SyncUi.search(SyncUi.manual); }
+                    }
+                    if !SyncUi.paired && SyncUi.found.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        for pc[i] in SyncUi.found: GlassCard {
+                            height: 52px;
+                            border-radius: Theme.radius-m;
+                            strong: true;
+                            tinted: SyncUi.chosen == i;
+                            border-color: SyncUi.chosen == i ? Theme.accent : Theme.glass-border;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 10px;
+                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.computer; tint: SyncUi.chosen == i ? Theme.accent : Theme.text-secondary; }
+                                Text { text: pc; color: Theme.text; font-size: Theme.font-body; vertical-alignment: center; overflow: elide; }
+                            }
+                            TouchArea { clicked => { SyncUi.chosen = i; } }
+                        }
+                    }
+                    if !SyncUi.paired && SyncUi.chosen >= 0: HorizontalLayout {
+                        spacing: 10px;
+                        TextField {
+                            horizontal-stretch: 1;
+                            height: 48px;
+                            placeholder: "Code à 6 chiffres";
+                            text <=> SyncUi.code;
+                            accepted => { self.clear-focus(); }
+                        }
+                        PrimaryButton {
+                            width: 116px;
+                            text: "Associer";
+                            clicked => { SyncUi.pair(SyncUi.chosen, SyncUi.code); }
+                        }
+                    }
+                    if SyncUi.paired && !SyncUi.busy: HorizontalLayout {
+                        alignment: center;
+                        TextButton {
+                            text: "Oublier ce PC";
+                            tint: Theme.text-secondary;
+                            clicked => { SyncUi.forget(); }
+                        }
+                    }
+                }
+            }
+
+            // ---- Lecture
+            Rectangle { height: 0px; }
+            SectionHeader { text: "Lecture"; }
+            GlassCard {
+                VerticalLayout {
+                    padding: Theme.space-l;
+                    SettingRow {
+                        label: "Mode nightcore / daycore";
+                        description: "Ajoute un curseur de vitesse dans le lecteur (plus vite et plus aigu, ou plus lent et plus grave).";
+                        Switch {
+                            y: (parent.height - self.height) / 2;
+                            checked: PlayerState.speed-enabled;
+                            toggled => { PlayerState.speed-toggle(); }
+                        }
+                    }
+                }
+            }
+
+            // ---- Apparence (le flou n'existe qu'avec le rendu Skia : iPhone)
+            if Theme.blur-supported: Rectangle { height: 0px; }
+            if Theme.blur-supported: SectionHeader { text: "Apparence"; }
+            if Theme.blur-supported: GlassCard {
+                VerticalLayout {
+                    padding: Theme.space-l;
+                    SettingRow {
+                        label: "Verre dépoli";
+                        description: "Floute ce qui passe derrière la barre d'onglets et le mini-lecteur. Coupé : barres presque opaques, un peu moins de travail pour le téléphone.";
+                        Switch {
+                            y: (parent.height - self.height) / 2;
+                            checked: Theme.blur-enabled;
+                            toggled => { Appearance.set-blur(!Theme.blur-enabled); }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "onde · version " + SyncUi.build + " · 100 % hors ligne" + (NavState.status-text != "" ? "\n" + NavState.status-text : "");
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

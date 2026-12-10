@@ -1,0 +1,96 @@
+// Onglet Accueil. EMPLACEMENT PROVISOIRE du socle « Glace » : l'en-tête et la section « Vos
+// playlists » de la maquette (`docs/design/glace-accueil-bibliotheque-reglages.png`), avec les
+// vraies playlists, puis un raccourci « Tout lire ». Restent à faire par l'écran définitif :
+// « Écoutés récemment » et « Ajoutés récemment ».
+//
+// Les données propres à cet écran vont dans `HomeState` (exporté par `mobile.slint`, rempli
+// côté Rust par `ui.global::<HomeState>()`), pas dans `MobileWindow`.
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { Tabs, NavState, LibraryState } from "../state.slint";
+import { Screen, ScrollPage, SectionHeader } from "../components/screen.slint";
+import { GlassCard } from "../components/glass.slint";
+import { CollectionGrid } from "../components/cards.slint";
+import { PrimaryButton } from "../components/buttons.slint";
+import { Icon } from "../components/icon.slint";
+
+export global HomeState {
+    // Salutation de l'en-tête (« Bonjour », « Bonsoir »...).
+    in property <string> greeting: "Bonjour";
+    // Nombre de morceaux de la bibliothèque.
+    in property <int> track-count;
+}
+
+export component HomeScreen inherits Screen {
+    pure function count(n: int, one: string, many: string) -> string {
+        return n + " " + (n > 1 ? many : one);
+    }
+
+    VerticalLayout {
+        padding-top: root.safe-top;
+        // En-tête : emblème « hors ligne » et salutation.
+        Rectangle {
+            height: 80px;
+            // Boîte de 42 points : le dessin en fait 32, comme sur la maquette.
+            Icon { x: Theme.page-margin - 2px; y: 11px; glyph: Icons.offline; size: 42px; tint: Theme.text; weight: 1.45; }
+            Text {
+                x: 79px;
+                y: 13px;
+                width: parent.width - self.x - Theme.page-margin;
+                height: 36px;
+                text: HomeState.greeting;
+                color: Theme.text;
+                font-size: Theme.font-display + 1px;
+                font-weight: Theme.weight-bold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        ScrollPage {
+            vertical-stretch: 1;
+            bottom-inset: root.bottom-inset;
+            spacing: 13px;
+
+            SectionHeader {
+                text: "Vos playlists";
+                action: "Tout voir";
+                action-clicked => { NavState.select-tab(Tabs.playlists); }
+            }
+            CollectionGrid {
+                playlists: LibraryState.playlists;
+                favorites-count: LibraryState.favorites-count;
+                limit: 4;
+                open-favorites => { LibraryState.open-favorites(); }
+                open-playlist(id) => { LibraryState.open-playlist(id); }
+            }
+
+            Rectangle { height: 6px; }
+            SectionHeader { text: NavState.empty-library ? "Ta bibliothèque est vide" : "Toute la bibliothèque"; }
+            GlassCard {
+                VerticalLayout {
+                    padding: Theme.space-l + 2px;
+                    spacing: Theme.space-m;
+                    Text {
+                        text: NavState.empty-library
+                            ? "Associe ce téléphone à onde sur ton PC (onglet Réglages) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde."
+                            : root.count(HomeState.track-count, "titre", "titres") + " sur ce téléphone, sans connexion.";
+                        color: Theme.text-secondary;
+                        font-size: Theme.font-label;
+                        wrap: word-wrap;
+                    }
+                    if !NavState.empty-library: PrimaryButton {
+                        text: "Tout lire";
+                        glyph: Icons.play;
+                        has-icon: true;
+                        haptic: true;
+                        clicked => { LibraryState.play-all(); }
+                    }
+                    if NavState.empty-library: PrimaryButton {
+                        text: "Ouvrir les réglages";
+                        clicked => { NavState.select-tab(Tabs.settings); }
+                    }
+                }
+            }
+        }
+    }
+}

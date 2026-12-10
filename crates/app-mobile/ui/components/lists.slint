@@ -1,0 +1,299 @@
+// Listes tactiles : `ListView` (liste virtualisée), `SwipeRow` (ligne balayable),
+// `GestureShield` (voir RESUME.md, section 9 quater : ne pas en changer la logique sans relire).
+import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Glyph } from "../icons.slint";
+import { Icon } from "icon.slint";
+
+// Liste virtualisée tactile. Remplace le `ListView` de la bibliothèque standard, qui ne permet
+// pas de suspendre le défilement : or le `Flickable` de Slint reprend la main sur le geste
+// d'une ligne dès que le doigt dévie de 10 points à la verticale dans les 500 ms qui suivent
+// l'appui (le balayage est alors annulé au lieu d'être validé au relâchement). Ici, le
+// défilement est suspendu tant qu'un balayage est en cours (`Gesture.busy`).
+// Le compilateur Slint virtualise le `for` placé dans un composant nommé `ListView` qui
+// expose `content-y`, `content-height`, `content-width`, `visible-height`, `visible-width`.
+//
+// Contenu sous les barres flottantes : la liste occupe tout l'écran et sa DERNIÈRE ligne doit
+// être plus haute de `bottom-inset` (voir `TrackItem`), pour pouvoir remonter au-dessus des
+// barres ; `bottom-inset` ne sert ici qu'à arrêter le repère de défilement au-dessus d'elles.
+export component ListView inherits Rectangle {
+    // Faux : la liste ne suit plus le doigt (la molette reste active).
+    in property <bool> interactive: true;
+    // Bande tactile du bord droit : y glisser le doigt parcourt vite une longue liste.
+    in property <bool> scrubber: true;
+    in property <length> bottom-inset;
+    out property <length> visible-width <=> fl.width;
+    out property <length> visible-height <=> fl.height;
+    in-out property <length> content-width <=> fl.content-width;
+    in-out property <length> content-height <=> fl.content-height;
+    in-out property <length> content-y <=> fl.content-y;
+    property <length> scroll-max: max(0px, root.content-height - root.visible-height);
+    // Hauteur utile du repère (au-dessus des barres flottantes).
+    property <length> track-height: max(1px, root.visible-height - root.bottom-inset);
+    property <length> thumb-height: max(28px, root.track-height * (root.track-height / max(1px, root.content-height)));
+
+    fl := Flickable {
+        interactive: root.interactive && !Gesture.busy;
+        mouse-drag-pan-enabled: Gesture.pan-with-mouse;
+        @children
+    }
+
+    // Repère de défilement.
+    Rectangle {
+        visible: root.scroll-max > 0;
+        x: parent.width - self.width - 3px;
+        y: (root.track-height - self.height) * clamp(-root.content-y / max(1px, root.scroll-max), 0, 1);
+        width: scrub.pressed ? 5px : 3px;
+        height: root.thumb-height;
+        border-radius: self.width / 2;
+        background: scrub.pressed ? Theme.accent : Theme.rail;
+    }
+
+    scrub := TouchArea {
+        property <length> start-y;
+        property <length> start-content;
+        x: parent.width - self.width;
+        y: 0px;
+        width: 14px;
+        height: root.track-height;
+        enabled: root.scrubber && root.scroll-max > 0;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.start-y = self.mouse-y;
+                self.start-content = root.content-y;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.content-y = -clamp(
+                    (self.mouse-y - self.start-y) * (root.scroll-max / max(1px, root.track-height - root.thumb-height)) - self.start-content,
+                    0px, root.scroll-max);
+            }
+        }
+    }
+}
+
+// À poser tout devant dans la fenêtre. Quand un balayage se termine, Slint envoie aussitôt
+// un événement de survol à la position du doigt. Le `Flickable` de la liste, qui n'a pas vu
+// le relâchement (son défilement était suspendu), le prendrait pour la suite de son appui
+// et ferait sauter la liste. Cet écran absorbe ce seul événement ; le `Flickable` reçoit à
+// la place une sortie du pointeur, qui lui fait oublier l'appui.
+export component GestureShield inherits TouchArea {
+    enabled: Gesture.settling;
+    pointer-event(e) => { Gesture.settling = false; }
+}
+
+// Ligne de liste que l'on balaie d'un côté pour déclencher une action : elle suit le doigt,
+// découvre une icône et un libellé, et l'action est validée au relâchement si la ligne a
+// parcouru environ un tiers de sa largeur ou si le doigt allait assez vite. Sinon elle
+// revient à sa place. Un toucher simple appelle `tapped`.
+export component SwipeRow inherits Rectangle {
+    in property <bool> enabled: true;
+    // Sens du geste : vers la gauche (vrai) ou vers la droite (faux).
+    in property <bool> to-left;
+    // Vrai : une fois le geste validé, la ligne sort de l'écran avant `committed` (retrait).
+    in property <bool> dismiss;
+    // Couleur du fond découvert quand le seuil est franchi, et de ce qui s'y pose.
+    in property <color> tint: Theme.accent;
+    in property <color> on-tint: Theme.on-accent;
+    in property <Glyph> glyph;
+    in property <string> label;
+    // Valeur rendue par `committed`, relevée au relâchement (la ligne peut changer de
+    // contenu pendant qu'elle sort de l'écran).
+    in property <int> key;
+    // Marge latérale et rayon du voile « pressé » et du fond découvert.
+    in property <length> inset: 8px;
+    out property <bool> swiping: handler.swiping;
+    out property <bool> pressed: ta.pressed;
+    callback committed(int);
+    callback tapped();
+
+    property <float> dir: root.to-left ? -1 : 1;
+    property <length> threshold: root.width * 0.32;
+    // Chemin parcouru par le doigt dans le sens du geste.
+    property <length> travel: handler.swiping ? root.distance() : 0px;
+    // Passé le seuil, la ligne résiste : elle ne suit plus le doigt qu'au tiers.
+    property <length> limit: root.threshold + 28px;
+    property <length> offset: root.travel <= root.limit ? root.travel : root.limit + (root.travel - root.limit) / 3;
+    property <bool> armed: root.travel >= root.threshold;
+    property <bool> was-armed;
+    property <bool> confirmed;
+    property <bool> leaving;
+    property <int> leaving-key;
+    // Deux relevés de position espacés d'au moins 30 ms, pour la vitesse au relâchement.
+    property <bool> tracking;
+    property <length> old-d;
+    property <duration> old-t;
+    property <length> new-d;
+    property <duration> new-t;
+
+    pure function distance() -> length {
+        return max(0px, root.dir * (handler.current-position.x - handler.pressed-position.x));
+    }
+
+    function validate() {
+        root.confirmed = true;
+        if (root.dismiss) {
+            root.leaving-key = root.key;
+            root.leaving = true;
+        } else {
+            root.committed(root.key);
+        }
+    }
+
+    // Fin du geste. `released` : le doigt a été levé (sinon le geste a été interrompu).
+    function finish(released: bool) {
+        let d = root.distance();
+        // Vitesse moyenne sur les 30 à 60 dernières millisecondes, en points par seconde.
+        let speed = (d - root.old-d) / 1px * 1000 / max(1, (animation-tick() - root.old-t) / 1ms);
+        root.tracking = false;
+        root.was-armed = false;
+        Gesture.busy = false;
+        if (released) {
+            Gesture.settling = true;
+            if (d >= root.threshold || (speed >= 500 && d >= 24px)) {
+                root.validate();
+            }
+        }
+    }
+
+    clip: true;
+
+    // Fond découvert par le balayage : une pastille qui occupe la place libérée par la ligne
+    // (le contenu de la ligne reste transparent, le dégradé de l'écran se voit au travers).
+    Rectangle {
+        property <length> gap: abs(content.x);
+        visible: content.x * root.dir > 0;
+        x: root.to-left ? root.width - self.width - root.inset : root.inset;
+        y: 4px;
+        width: max(0px, self.gap - root.inset - 6px);
+        height: root.height - 8px;
+        border-radius: Theme.radius-m;
+        background: root.armed || root.confirmed ? root.tint : Theme.glass-strong;
+        clip: true;
+        animate background { duration: Motion.fast; }
+        HorizontalLayout {
+            x: root.to-left ? parent.width - self.width : 0px;
+            width: self.preferred-width;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            if !root.to-left: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; tint: label.color; }
+            label := Text {
+                text: root.label;
+                color: root.armed || root.confirmed ? root.on-tint : Theme.text-secondary;
+                font-weight: Theme.weight-bold;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+                animate color { duration: Motion.fast; }
+            }
+            if root.to-left: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; tint: label.color; }
+        }
+    }
+
+    // Le geste n'est reconnu que s'il part à l'horizontale : le défilement vertical de la
+    // liste garde la priorité tant que le balayage n'a pas commencé.
+    handler := SwipeGestureHandler {
+        enabled: root.enabled && !root.leaving;
+        handle-swipe-left: root.to-left;
+        handle-swipe-right: !root.to-left;
+        moved => {
+            if (self.swiping) {
+                let d = root.distance();
+                let now = animation-tick();
+                if (!root.tracking && abs(self.current-position.y - self.pressed-position.y) * 1.5 > d) {
+                    // Départ trop en biais (plus de 34° environ) : c'est un défilement. Le
+                    // geste est abandonné, la liste peut encore le reprendre.
+                    self.cancel();
+                } else if (!root.tracking) {
+                    root.tracking = true;
+                    root.confirmed = false;
+                    root.old-d = d;
+                    root.old-t = now;
+                    root.new-d = d;
+                    root.new-t = now;
+                    Gesture.busy = true;
+                    Gesture.haptic-prepare();
+                } else if (now - root.new-t >= 30ms) {
+                    root.old-d = root.new-d;
+                    root.old-t = root.new-t;
+                    root.new-d = d;
+                    root.new-t = now;
+                }
+                if (self.swiping && root.armed != root.was-armed) {
+                    root.was-armed = root.armed;
+                    if (root.armed) {
+                        Gesture.haptic();
+                    }
+                }
+            }
+        }
+        swiped => { root.finish(true); }
+        cancelled => { root.finish(false); }
+
+        content := Rectangle {
+            x: 0px;
+            width: root.width;
+            height: root.height;
+            // Voile d'appui.
+            Rectangle {
+                x: root.inset;
+                width: parent.width - 2 * root.inset;
+                border-radius: Theme.radius-m;
+                background: ta.pressed && !handler.swiping ? Theme.pressed : transparent;
+            }
+            ta := TouchArea {
+                pointer-event(e) => {
+                    // Garde-fou : si la ligne balayée a disparu en plein geste (liste
+                    // rechargée), le défilement serait resté suspendu.
+                    if (e.kind == PointerEventKind.down && Gesture.busy) {
+                        Gesture.busy = false;
+                    }
+                }
+                clicked => {
+                    let dx = self.mouse-x - self.pressed-x;
+                    let dy = self.mouse-y - self.pressed-y;
+                    if (abs(dx) < 10px && abs(dy) < 10px) {
+                        root.tapped();
+                    } else if (handler.enabled && root.dir * dx >= 40px && root.dir * dx > 2 * abs(dy)) {
+                        // Balayage terminé avant même que la liste ait transmis l'appui
+                        // (elle le retient 100 ms) : un geste aussi vif vaut validation.
+                        Gesture.haptic();
+                        root.validate();
+                    }
+                }
+            }
+            @children
+        }
+    }
+
+    // La ligne validée sort de l'écran (160 ms), puis l'action est déclenchée.
+    Timer {
+        interval: 170ms;
+        running: root.leaving;
+        triggered => {
+            root.committed(root.leaving-key);
+            root.leaving = false;
+        }
+    }
+
+    states [
+        leaving when root.leaving: {
+            content.x: root.dir * root.width;
+            in {
+                animate content.x { duration: 160ms; easing: ease-in; }
+            }
+        }
+        dragging when handler.swiping: {
+            content.x: root.dir * root.offset;
+            // Rattrapage du doigt au début (la liste retient l'appui 100 ms), puis suivi exact.
+            in {
+                animate content.x { duration: 90ms; easing: ease-out; }
+            }
+            // Retour élastique, que le geste soit validé ou non.
+            out {
+                animate content.x { duration: 260ms; easing: cubic-bezier(0.3, 1.3, 0.6, 1); }
+            }
+        }
+    ]
+}

@@ -43,8 +43,16 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<!-- Thème clair (« Glace ») : barre d'état en texte sombre. Cette clé vaut pour l'écran
+	     de lancement ; ensuite c'est le contrôleur de vue qui décide (src/platform.rs lui
+	     donne le style d'après le thème). -->
 	<key>UIStatusBarStyle</key>
-	<string>UIStatusBarStyleLightContent</string>
+	<string>UIStatusBarStyleDarkContent</string>
+	<!-- Apparence claire imposée : écran de lancement et clavier clairs même si l'iPhone est
+	     en mode sombre, et barre d'état sombre par défaut. À retirer (ou à piloter par le
+	     code) le jour où un thème sombre existe. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Light</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<!-- Lecture en arrière-plan et écran verrouillé. -->

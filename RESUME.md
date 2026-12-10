@@ -116,10 +116,12 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
 - Icône de l'exe : `assets/onde.res` (généré par `tools/make-icon`) lié par `build.rs` (MSVC).
 
 ### 3.4 Appli iPhone (`crates/app-mobile`)
-- `ui/mobile.slint` : onglets Morceaux / Albums / Playlists / Favoris / Synchro, mini-lecteur, lecteur
-  plein écran, file d'attente, zones de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro).
-  Composants réutilisables : `ListView` maison, `SwipeRow`, `QueueScreen`, `PillButton` (voir 9 quater).
-- `src/app/queue_view.rs` : écran File d'attente. `src/platform.rs` : retour haptique.
+- `ui/` : thème « Glace » (voir **9 quinquies**) : `mobile.slint` (composition), `theme.slint`
+  (jetons), `state.slint` (globaux d'état), `components/`, `screens/`. Onglets Accueil / Bibliothèque /
+  Playlists / Recherche / Réglages, mini-lecteur flottant, « Lecture en cours », file d'attente, zones
+  de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro). Gestes : voir 9 quater.
+- `src/app/nav.rs` : navigation. `src/app/queue_view.rs` : écran File d'attente. `src/appearance.rs` :
+  thème et flou. `src/art.rs` : pochettes calculées. `src/platform.rs` : haptique, barre d'état.
 - `src/playback/` : même interface sur deux plateformes.
   - `ios.rs` : `AVQueuePlayer` (le système décode, l'app ne se réveille qu'en fin de morceau),
     `AVAudioSession` « playback » (lecture écran verrouillé, activée à la première lecture),
@@ -256,7 +258,8 @@ fenêtres de test s'ouvrent devant lui : faire vite et les fermer.
 Variables utiles : `ONDE_DATA_DIR`, `ONDE_BENCH=1`, `--bench-scroll S`, `ONDE_WINDOW_SIZE=LxH`,
 `ONDE_SYNC_BIND=127.0.0.1` (Wi-Fi sans pare-feu), `ONDE_USB_DIRECT=127.0.0.1:47381` (USB simulé),
 `ONDE_MOBILE_MUSIC`, `ONDE_MOBILE_DATA`, `ONDE_MOBILE_TOUCH=1` (fenêtre de test : la souris fait
-défiler les listes comme un doigt, voir 9 quater).
+défiler les listes comme un doigt, voir 9 quater), `ONDE_MOBILE_SAFE=59,34` (marges du système d'un
+iPhone dans la fenêtre de test), `ONDE_MOBILE_MUTE=1` (son coupé).
 
 **Tests** : 65 (`check.ps1`), dont un gapless au bit près, Opus contre libopus, le lecteur SQLite contre le vrai SQLite et contre 200 fichiers corrompus,
 et une synchro de bout en bout avec un vrai serveur TCP.
@@ -421,6 +424,81 @@ Phases (PROMPT.md §6) : 0 à 4 **terminées** + iPhone et synchro (hors plan d'
   bouton maintenu). Pour voir les animations sur ce PC, il a fallu les forcer le temps d'un essai
   (appel interne `set_motion_preference`, non gardé dans le code) ; `SLINT_SLOW_ANIMATIONS=8` les
   ralentit pour les captures.
+
+## 9 quinquies. Thème « Glace » : socle de l'interface iPhone (décembre 2026)
+
+Refonte visuelle d'après les maquettes `docs/design/` (`glace-accueil-bibliotheque-reglages.png` :
+Accueil, Bibliothèque, Réglages ; `explorations-6-themes.png` : « Lecture en cours », thème Glace
+tout à droite). Consigne de l'utilisateur : **reproduire les maquettes à l'identique** ; ce qui y
+figure sans exister dans onde est **retiré** (pas grisé, pas factice).
+
+**Organisation de `crates/app-mobile/ui/`** (un fichier = une responsabilité, pour travailler à
+plusieurs sans toucher les mêmes fichiers) :
+
+| Fichier | Contenu |
+|---|---|
+| `mobile.slint` | composition seulement : écrans des onglets, barres flottantes, écrans plein cadre, lien entre les propriétés historiques de `MobileWindow` et les globaux d'état ; exporte les globaux vers Rust |
+| `theme.slint` | jetons de design : `Palette` (structure, une valeur par thème), `Themes` (les palettes), `Theme` (thème courant + tous les jetons), `Motion` (durées, courbes), `Appearance` (réglages demandés à Rust) |
+| `state.slint` | état partagé, par domaine : `Tabs`, `NavState`, `LibraryState`, `PlayerState`, `QueueState`, `SyncUi`, `ToastState` |
+| `icons.slint` | `Icons` (tracés 24 × 24) et `Glyph` (`path`, `line` = au trait, `holes`) |
+| `types.slint` | lignes des modèles (`TrackRow`, `AlbumCell`...) ; `gesture.slint` : `Gesture` (gestes, haptique) |
+| `components/` | `icon` (`Icon`), `glass` (`GlassCard`, `GlassBar`, `Hairline`), `buttons` (`IconButton`, `RoundButton`, `PillButton`, `PrimaryButton`, `TextButton`), `chips` (`Chip`, `SegmentedControl`), `inputs` (`Switch`, `Slider`, `ProgressBar`, `TextField`), `cover` (`Cover`), `cards` (`CollectionCard`, `CollectionGrid`), `lists` (`ListView`, `SwipeRow`, `GestureShield`), `track-item` (`TrackItem`), `screen` (`Screen`, `Overlay`, `ScreenHeader`, `ScrollPage`, `SectionHeader`, `EmptyState`), `navigation` (`TabBar`, `MiniPlayer`), `sheet` (`ActionSheet`, `SheetAction`), `toast` |
+| `screens/` | un fichier par écran : `home`, `library`, `playlists`, `search`, `settings`, `track-list` (détail album / playlist / favoris), `now-playing`, `queue` |
+
+- **État** : les écrans lisent les globaux (`PlayerState.title`, `LibraryState.tracks`...) et
+  appellent leurs rappels (`PlayerState.toggle-play()`), sans rien faire descendre depuis
+  `mobile.slint`. Rust continue de poser les valeurs par les propriétés de `MobileWindow`
+  (`ui.set_playing(..)` : chacune est liée dans les deux sens au global) et branche les rappels
+  sur les globaux (`main.rs`, `app/queue_view.rs`, `app/nav.rs`). **Un nouvel écran qui a besoin
+  de nouvelles données déclare son propre global dans son fichier** (exemple : `HomeState` dans
+  `screens/home.slint`), l'exporte dans `mobile.slint` et le remplit par `ui.global::<...>()`
+  depuis son module Rust. (Les alias de rappels vers un global sont dépréciés par Slint 1.19 ;
+  un type `easing` ne peut pas être exporté vers Rust, d'où `Motion` à part.)
+- **Brancher un écran** : hériter de `Screen` (`safe-top`, `bottom-inset`), l'instancier par une
+  ligne `if ... : MonEcran { safe-top: ...; bottom-inset: ...; }` dans `mobile.slint`. Écran plein
+  cadre : hériter d'`Overlay` (monte du bas ; `dismiss()` le fait redescendre puis émet `closed`).
+- **Jetons** : aucune couleur ni taille en dur dans les écrans. Couleurs de Glace **relevées sur
+  les maquettes** (fond `#dbe8f9 → #d1dff3`, encre `#0a1128`, accent bleu roi `#0050b0`, bleu marine
+  des commandes de lecture `#234a75`, rond du mini-lecteur `#08132f`...). Les surfaces « verre »
+  (cartes, pastilles, champs) sont des dégradés **opaques** aux couleurs relevées : une ombre
+  portée sous une surface translucide se voit au travers et la grise. Seules les barres
+  flottantes sont translucides. Tailles relevées à la règle (1 point = 0,83 pixel de la planche) :
+  marge 22, ligne de morceau 67 (pochette 52), pastilles 36, mini-lecteur 70, barre d'onglets 61...
+- **Ajouter un thème** : (1) une palette dans `Themes` (`theme.slint`) et une ligne dans
+  `Themes.named` ; (2) si son fond est sombre, son nom dans `Prefs::dark_background`
+  (`src/appearance.rs`, barre d'état en texte clair) et retirer `UIUserInterfaceStyle` de
+  `ios/Info.plist` ; (3) une série d'ambiances dans `art.rs` (`ArtStyle`) pour les pochettes
+  calculées, rendue par `Prefs::art_style` ; (4) un sélecteur dans Réglages qui appelle
+  `Appearance.set-theme("Nom")`. Le choix est gardé dans `appearance.txt` (dossier de données).
+- **Flou** (`backdrop-blur` de Slint 1.19, **Skia seulement**) : uniquement `GlassBar` (barre
+  d'onglets, mini-lecteur), piloté par `Theme.glass-blur`. `Theme.blur-supported` est mis à faux
+  sur PC (rendu logiciel) ; `Theme.blur-enabled` est le réglage « Verre dépoli » (Réglages, visible
+  seulement si le flou est possible). Sans flou : barres opaques, avec ombre ; avec flou : voile
+  translucide, sans ombre.
+- **Contenu sous les barres** : les listes occupent tout l'écran ; la **dernière ligne** d'une
+  liste s'allonge de `bottom-inset` (`TrackItem.last`), pour remonter au-dessus des barres.
+- **Navigation** (`src/app/nav.rs`, sorti de `app.rs`) : onglets Accueil, Bibliothèque (contrôle
+  segmenté Titres / Albums), Playlists (playlists + favoris), Recherche, Réglages ; vue détail
+  (album, playlist, favoris) par-dessus n'importe quel onglet. Un seul modèle de morceaux, rempli
+  par `refresh_list` selon l'endroit.
+- **Lecture en cours** : comme sur la planche, la barre d'onglets reste visible ; toucher un
+  onglet ou glisser l'écran vers le bas le referme. Placés sans déplacer le reste : paroles
+  (icône en haut à droite), favori (cœur de la rangée du bas), vitesse (curseur sous les temps).
+- **Ligne de morceau** : le « ··· » de la maquette ouvre un menu (`ActionSheet`) : « Lire
+  ensuite », « Ajouter aux favoris ». Le balayage vers la droite reste « Lire ensuite ».
+- **Pochettes calculées** (`src/art.rs`) pour les albums sans image : ciel, lune pâle, nappes de
+  vagues, dans trois ambiances relevées sur les maquettes ; **déterministes** (graine = empreinte
+  du titre et de l'artiste de l'album), dessinées par le thread des pochettes (64 px pour une
+  ligne, 160 px sinon), rangées dans le cache plafonné de `covers_ui.rs` (6 Mo, dont 1 Mo pour les
+  petites). Les lignes de morceaux affichent maintenant la pochette de leur album.
+- **Barre d'état** : `platform::prepare_status_bar` donne à winit le style voulu avant la création
+  de la fenêtre (crochet d'attributs, feature `unstable-winit-030` sur iOS) ; `Info.plist` impose
+  en plus l'apparence claire. Sans cela, le texte suivait le mode clair / sombre du téléphone.
+- **Tests** : `ONDE_MOBILE_SAFE=59,34` donne à la fenêtre de test les marges d'un iPhone 15 Pro
+  (captures comparables aux maquettes). Planches de comparaison maquette / première passe / après
+  correction, à la même échelle : `docs/design/verif-socle-glace/`. Méthode : écran de la maquette
+  recadré et ramené à 2 pixels par point, positions lues à la règle, couleurs échantillonnées. Écarts qui ne se voient que sur iPhone : flou, police
+  (SF Pro ; Segoe UI dans la fenêtre de test, plus large), barre d'état, haptique, 120 Hz.
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

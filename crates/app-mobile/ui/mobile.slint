@@ -1,1305 +1,215 @@
-// onde pour téléphone : interface tactile, portrait. Même thème que l'appli de bureau.
+// onde pour téléphone : interface tactile, portrait, thème « Glace ».
 // Les valeurs de taille sont en points iOS (iPhone 15 Pro : 393 × 852).
-import { LineEdit, Palette } from "std-widgets.slint";
+//
+// Ce fichier ne fait que la COMPOSITION : les écrans des onglets, les barres flottantes, les
+// écrans plein cadre, et le lien entre les propriétés que Rust connaît et les globaux d'état.
+//   theme.slint        jetons de design (`Palette`, `Themes`, `Theme`)
+//   state.slint        état partagé (`NavState`, `LibraryState`, `PlayerState`, ...)
+//   icons.slint        icônes (`Icons`, `Glyph`)        types.slint   lignes des modèles
+//   gesture.slint      gestes et retour haptique (`Gesture`)
+//   components/        briques réutilisables            screens/      un fichier par écran
+// Voir RESUME.md, section 9 quinquies.
+import { Theme, Themes, Appearance, Palette, Motion } from "theme.slint";
+import { Gesture } from "gesture.slint";
+import { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState } from "state.slint";
+import { TrackRow, AlbumCell, AlbumRow, PlaylistItem, QueueRow } from "types.slint";
+import { GestureShield } from "components/lists.slint";
+import { TabBar, MiniPlayer } from "components/navigation.slint";
+import { Toast } from "components/toast.slint";
+import { ActionSheet, SheetAction } from "components/sheet.slint";
+import { Icons } from "icons.slint";
+import { HomeScreen, HomeState } from "screens/home.slint";
+import { LibraryScreen } from "screens/library.slint";
+import { PlaylistsScreen } from "screens/playlists.slint";
+import { SearchScreen } from "screens/search.slint";
+import { SettingsScreen } from "screens/settings.slint";
+import { TrackListScreen } from "screens/track-list.slint";
+import { NowPlayingScreen } from "screens/now-playing.slint";
+import { QueueScreen } from "screens/queue.slint";
 
-export struct TrackRow {
-    title: string,
-    artist: string,
-    duration: string,
-    playing: bool,
-    favorite: bool,
-}
-
-export struct AlbumCell {
-    id: int,
-    title: string,
-    artist: string,
-    cover: image,
-    has-cover: bool,
-}
-
-export struct AlbumRow {
-    cells: [AlbumCell],
-}
-
-export struct PlaylistItem {
-    id: int,
-    name: string,
-    count: int,
-}
-
-// Un morceau de la file d'attente (`id` : identifiant du morceau, vérifié au retrait).
-export struct QueueRow {
-    id: int,
-    title: string,
-    artist: string,
-    duration: string,
-}
-
-export global Theme {
-    out property <color> bg: #0c0c0e;
-    out property <color> panel: #141418;
-    out property <color> raised: #1e1e24;
-    out property <color> pressed: #2a2a32;
-    out property <color> accent: #ff5c9d;
-    out property <color> accent-soft: #ff5c9db0;
-    out property <color> accent-tint: #ff5c9d26;
-    out property <color> rail: #34343c;
-    out property <color> text: #f0f0f4;
-    out property <color> text-dim: #a8a8b3;
-    out property <color> text-faint: #75757f;
-    // Texte et icônes posés sur la couleur d'accent ; filet entre deux lignes ; retrait ; ombre.
-    out property <color> on-accent: #000000;
-    out property <color> separator: #1c1c22;
-    out property <color> danger: #ff5c6c;
-    out property <color> shadow: #000000b0;
-}
-
-// Gestes sur les lignes des listes (état partagé entre les lignes, les listes et Rust).
-export global Gesture {
-    // Un balayage horizontal est en cours : les listes ne défilent plus (voir `ListView`).
-    in-out property <bool> busy;
-    // Doigt tout juste relâché après un balayage (voir `GestureShield`).
-    in-out property <bool> settling;
-    // Fenêtre de test sur PC : la souris fait défiler les listes comme un doigt
-    // (variable d'environnement ONDE_MOBILE_TOUCH), pour reproduire le comportement tactile.
-    in property <bool> pan-with-mouse;
-    // Retour haptique (iPhone) : `haptic-prepare` réveille le moteur de vibration au début
-    // d'un geste, `haptic` donne un léger coup au franchissement du seuil.
-    callback haptic-prepare();
-    callback haptic();
-}
-
-// Onglets (mêmes numéros que `Tab` côté Rust).
-export global Tabs {
-    out property <int> tracks: 0;
-    out property <int> albums: 1;
-    out property <int> playlists: 2;
-    out property <int> favorites: 3;
-    out property <int> sync: 4;
-}
-
-// Tracés Material Icons (Google, Apache-2.0), boîte de 24 × 24.
-export global Icons {
-    out property <string> play: "M8 5v14l11-7z";
-    out property <string> pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
-    out property <string> next: "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z";
-    out property <string> previous: "M6 6h2v12H6zm3.5 6l8.5 6V6z";
-    out property <string> shuffle: "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z";
-    out property <string> repeat: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z";
-    out property <string> repeat-one: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z";
-    out property <string> songs: "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z";
-    out property <string> album: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z";
-    out property <string> playlist: "M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z";
-    out property <string> favorite: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
-    out property <string> favorite-border: "M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z";
-    out property <string> back: "M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z";
-    out property <string> down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
-    out property <string> sync: "M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z";
-    out property <string> queue: "M3 10h11v2H3zm0-4h11v2H3zm0 8h7v2H3zm13-1v8l6-4z";
-    out property <string> queue-add: "M14 10H2v2h12v-2zm0-4H2v2h12V6zm4 8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2 16h8v-2H2v2z";
-    out property <string> drag-handle: "M20 9H4v2h16V9zM4 15h16v-2H4v2z";
-    out property <string> delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
-    out property <string> computer: "M20 18c1.1 0 1.99-.9 1.99-2L22 6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z";
-}
-
-// Bouton icône circulaire (zone tactile d'au moins 44 points, recommandation d'Apple).
-component IconButton inherits Rectangle {
-    in property <string> icon;
-    in property <bool> active;
-    in property <length> size: 44px;
-    in property <length> icon-size: 24px;
-    in property <color> tint: Theme.text;
-    callback clicked;
-    width: root.size;
-    height: root.size;
-    border-radius: root.size / 2;
-    background: ta.pressed ? Theme.pressed : transparent;
-    Path {
-        width: root.icon-size;
-        height: root.icon-size;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.icon;
-        fill: root.active ? Theme.accent : root.tint;
-    }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// Barre de progression tactile : suit le doigt, n'envoie la position qu'au relâchement.
-component SeekBar inherits Rectangle {
-    in property <float> value;
-    in property <float> maximum: 1;
-    out property <bool> dragging: ta.pressed;
-    out property <float> drag-value;
-    callback released(float);
-    property <float> shown: root.dragging ? root.drag-value : root.value;
-    property <float> ratio: clamp(root.shown / max(root.maximum, 0.0001), 0, 1);
-    function at(x: length) -> float {
-        return clamp(x / max(root.width, 1px), 0, 1) * root.maximum;
-    }
-    height: 32px;
-    Rectangle { y: (parent.height - self.height) / 2; height: 4px; border-radius: 2px; background: Theme.rail; }
-    Rectangle { x: 0; y: (parent.height - self.height) / 2; width: parent.width * root.ratio; height: 4px; border-radius: 2px; background: Theme.accent; }
-    Rectangle {
-        x: clamp(parent.width * root.ratio - self.width / 2, 0, parent.width - self.width);
-        y: (parent.height - self.height) / 2;
-        width: root.dragging ? 20px : 12px;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: #ffffff;
-    }
-    ta := TouchArea {
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
-                root.drag-value = root.at(self.mouse-x);
-            }
-            if (e.kind == PointerEventKind.up) {
-                root.released(root.drag-value);
-            }
-        }
-        moved => {
-            if (self.pressed) {
-                root.drag-value = root.at(self.mouse-x);
-            }
-        }
-    }
-}
-
-component TabButton inherits Rectangle {
-    in property <string> icon;
-    in property <string> text;
-    in property <bool> active;
-    callback clicked;
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        HorizontalLayout {
-            alignment: center;
-            Path { width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: root.active ? Theme.accent : Theme.text-faint; }
-        }
-        Text { text: root.text; font-size: 10px; color: root.active ? Theme.accent : Theme.text-faint; horizontal-alignment: center; }
-    }
-    TouchArea { clicked => { root.clicked(); } }
-}
-
-// Confirmation discrète : pastille qui apparaît et disparaît en fondu. Aucun TouchArea : elle ne
-// capte aucun toucher, ce qui est dessous reste utilisable pendant qu'elle est affichée.
-component Toast inherits Rectangle {
-    in property <string> text;
-    in property <bool> shown;
-    height: 36px;
-    width: min(toast-label.preferred-width + 32px, 340px);
-    border-radius: 18px;
-    background: Theme.raised;
-    border-width: 1px;
-    border-color: Theme.rail;
-    opacity: root.shown ? 1 : 0;
-    animate opacity { duration: 200ms; easing: ease-in-out; }
-    toast-label := Text {
-        x: 16px;
-        width: parent.width - 32px;
-        height: parent.height;
-        text: root.text;
-        color: Theme.text;
-        font-size: 14px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
-// Liste virtualisée tactile. Remplace le `ListView` de la bibliothèque standard, qui ne permet
-// pas de suspendre le défilement : or le `Flickable` de Slint reprend la main sur le geste
-// d'une ligne dès que le doigt dévie de 10 points à la verticale dans les 500 ms qui suivent
-// l'appui (le balayage est alors annulé au lieu d'être validé au relâchement). Ici, le
-// défilement est suspendu tant qu'un balayage est en cours (`Gesture.busy`).
-// Le compilateur Slint virtualise le `for` placé dans un composant nommé `ListView` qui
-// expose `content-y`, `content-height`, `content-width`, `visible-height`, `visible-width`.
-component ListView inherits Rectangle {
-    // Faux : la liste ne suit plus le doigt (la molette reste active).
-    in property <bool> interactive: true;
-    // Bande tactile du bord droit : y glisser le doigt parcourt vite une longue liste.
-    in property <bool> scrubber: true;
-    out property <length> visible-width <=> fl.width;
-    out property <length> visible-height <=> fl.height;
-    in-out property <length> content-width <=> fl.content-width;
-    in-out property <length> content-height <=> fl.content-height;
-    in-out property <length> content-y <=> fl.content-y;
-    property <length> scroll-max: max(0px, root.content-height - root.visible-height);
-    property <length> thumb-height: max(28px, root.visible-height * (root.visible-height / max(1px, root.content-height)));
-
-    fl := Flickable {
-        interactive: root.interactive && !Gesture.busy;
-        mouse-drag-pan-enabled: Gesture.pan-with-mouse;
-        @children
-    }
-
-    // Repère de défilement.
-    Rectangle {
-        visible: root.scroll-max > 0;
-        x: parent.width - self.width - 2px;
-        y: (root.visible-height - self.height) * clamp(-root.content-y / max(1px, root.scroll-max), 0, 1);
-        width: scrub.pressed ? 5px : 3px;
-        height: root.thumb-height;
-        border-radius: self.width / 2;
-        background: scrub.pressed ? Theme.accent-soft : Theme.rail;
-    }
-
-    scrub := TouchArea {
-        property <length> start-y;
-        property <length> start-content;
-        x: parent.width - self.width;
-        width: 14px;
-        enabled: root.scrubber && root.scroll-max > 0;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
-                self.start-y = self.mouse-y;
-                self.start-content = root.content-y;
-            }
-        }
-        moved => {
-            if (self.pressed) {
-                root.content-y = -clamp(
-                    (self.mouse-y - self.start-y) * (root.scroll-max / max(1px, root.visible-height - root.thumb-height)) - self.start-content,
-                    0px, root.scroll-max);
-            }
-        }
-    }
-}
-
-// À poser tout devant dans la fenêtre. Quand un balayage se termine, Slint envoie aussitôt
-// un événement de survol à la position du doigt. Le `Flickable` de la liste, qui n'a pas vu
-// le relâchement (son défilement était suspendu), le prendrait pour la suite de son appui
-// et ferait sauter la liste. Cet écran absorbe ce seul événement ; le `Flickable` reçoit à
-// la place une sortie du pointeur, qui lui fait oublier l'appui.
-component GestureShield inherits TouchArea {
-    enabled: Gesture.settling;
-    pointer-event(e) => { Gesture.settling = false; }
-}
-
-// Ligne de liste que l'on balaie d'un côté pour déclencher une action : elle suit le doigt,
-// découvre une icône et un libellé, et l'action est validée au relâchement si la ligne a
-// parcouru environ un tiers de sa largeur ou si le doigt allait assez vite. Sinon elle
-// revient à sa place. Un toucher simple appelle `tapped`.
-component SwipeRow inherits Rectangle {
-    in property <bool> enabled: true;
-    // Sens du geste : vers la gauche (vrai) ou vers la droite (faux).
-    in property <bool> to-left;
-    // Vrai : une fois le geste validé, la ligne sort de l'écran avant `committed` (retrait).
-    in property <bool> dismiss;
-    // Couleur du fond découvert quand le seuil est franchi.
-    in property <color> tint: Theme.accent;
-    in property <string> icon;
-    in property <string> label;
-    // Valeur rendue par `committed`, relevée au relâchement (la ligne peut changer de
-    // contenu pendant qu'elle sort de l'écran).
-    in property <int> key;
-    out property <bool> swiping: handler.swiping;
-    callback committed(int);
-    callback tapped();
-
-    property <float> dir: root.to-left ? -1 : 1;
-    property <length> threshold: root.width * 0.32;
-    // Chemin parcouru par le doigt dans le sens du geste.
-    property <length> travel: handler.swiping ? root.distance() : 0px;
-    // Passé le seuil, la ligne résiste : elle ne suit plus le doigt qu'au tiers.
-    property <length> limit: root.threshold + 28px;
-    property <length> offset: root.travel <= root.limit ? root.travel : root.limit + (root.travel - root.limit) / 3;
-    property <bool> armed: root.travel >= root.threshold;
-    property <bool> was-armed;
-    property <bool> confirmed;
-    property <bool> leaving;
-    property <int> leaving-key;
-    // Deux relevés de position espacés d'au moins 30 ms, pour la vitesse au relâchement.
-    property <bool> tracking;
-    property <length> old-d;
-    property <duration> old-t;
-    property <length> new-d;
-    property <duration> new-t;
-
-    pure function distance() -> length {
-        return max(0px, root.dir * (handler.current-position.x - handler.pressed-position.x));
-    }
-
-    function validate() {
-        root.confirmed = true;
-        if (root.dismiss) {
-            root.leaving-key = root.key;
-            root.leaving = true;
-        } else {
-            root.committed(root.key);
-        }
-    }
-
-    // Fin du geste. `released` : le doigt a été levé (sinon le geste a été interrompu).
-    function finish(released: bool) {
-        let d = root.distance();
-        // Vitesse moyenne sur les 30 à 60 dernières millisecondes, en points par seconde.
-        let speed = (d - root.old-d) / 1px * 1000 / max(1, (animation-tick() - root.old-t) / 1ms);
-        root.tracking = false;
-        root.was-armed = false;
-        Gesture.busy = false;
-        if (released) {
-            Gesture.settling = true;
-            if (d >= root.threshold || (speed >= 500 && d >= 24px)) {
-                root.validate();
-            }
-        }
-    }
-
-    clip: true;
-
-    // Fond découvert par le balayage.
-    Rectangle {
-        visible: content.x * root.dir > 0;
-        background: root.armed || root.confirmed ? root.tint : Theme.raised;
-        animate background { duration: 120ms; }
-        HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 20px;
-            spacing: 8px;
-            alignment: root.to-left ? end : start;
-            if !root.to-left: Path { y: (parent.height - self.height) / 2; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: label.color; }
-            label := Text {
-                text: root.label;
-                color: root.armed || root.confirmed ? Theme.on-accent : Theme.text-dim;
-                font-weight: 700;
-                font-size: 13px;
-                vertical-alignment: center;
-                animate color { duration: 120ms; }
-            }
-            if root.to-left: Path { y: (parent.height - self.height) / 2; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: root.icon; fill: label.color; }
-        }
-    }
-
-    // Le geste n'est reconnu que s'il part à l'horizontale : le défilement vertical de la
-    // liste garde la priorité tant que le balayage n'a pas commencé.
-    handler := SwipeGestureHandler {
-        enabled: root.enabled && !root.leaving;
-        handle-swipe-left: root.to-left;
-        handle-swipe-right: !root.to-left;
-        moved => {
-            if (self.swiping) {
-                let d = root.distance();
-                let now = animation-tick();
-                if (!root.tracking && abs(self.current-position.y - self.pressed-position.y) * 1.5 > d) {
-                    // Départ trop en biais (plus de 34° environ) : c'est un défilement. Le
-                    // geste est abandonné, la liste peut encore le reprendre.
-                    self.cancel();
-                } else if (!root.tracking) {
-                    root.tracking = true;
-                    root.confirmed = false;
-                    root.old-d = d;
-                    root.old-t = now;
-                    root.new-d = d;
-                    root.new-t = now;
-                    Gesture.busy = true;
-                    Gesture.haptic-prepare();
-                } else if (now - root.new-t >= 30ms) {
-                    root.old-d = root.new-d;
-                    root.old-t = root.new-t;
-                    root.new-d = d;
-                    root.new-t = now;
-                }
-                if (self.swiping && root.armed != root.was-armed) {
-                    root.was-armed = root.armed;
-                    if (root.armed) {
-                        Gesture.haptic();
-                    }
-                }
-            }
-        }
-        swiped => { root.finish(true); }
-        cancelled => { root.finish(false); }
-
-        content := Rectangle {
-            x: 0px;
-            width: root.width;
-            height: root.height;
-            background: ta.pressed ? Theme.raised : (self.x != 0 ? Theme.bg : transparent);
-            ta := TouchArea {
-                pointer-event(e) => {
-                    // Garde-fou : si la ligne balayée a disparu en plein geste (liste
-                    // rechargée), le défilement serait resté suspendu.
-                    if (e.kind == PointerEventKind.down && Gesture.busy) {
-                        Gesture.busy = false;
-                    }
-                }
-                clicked => {
-                    let dx = self.mouse-x - self.pressed-x;
-                    let dy = self.mouse-y - self.pressed-y;
-                    if (abs(dx) < 10px && abs(dy) < 10px) {
-                        root.tapped();
-                    } else if (handler.enabled && root.dir * dx >= 40px && root.dir * dx > 2 * abs(dy)) {
-                        // Balayage terminé avant même que la liste ait transmis l'appui
-                        // (elle le retient 100 ms) : un geste aussi vif vaut validation.
-                        Gesture.haptic();
-                        root.validate();
-                    }
-                }
-            }
-            @children
-        }
-    }
-
-    // La ligne validée sort de l'écran (160 ms), puis l'action est déclenchée.
-    Timer {
-        interval: 170ms;
-        running: root.leaving;
-        triggered => {
-            root.committed(root.leaving-key);
-            root.leaving = false;
-        }
-    }
-
-    states [
-        leaving when root.leaving: {
-            content.x: root.dir * root.width;
-            in {
-                animate content.x { duration: 160ms; easing: ease-in; }
-            }
-        }
-        dragging when handler.swiping: {
-            content.x: root.dir * root.offset;
-            // Rattrapage du doigt au début (la liste retient l'appui 100 ms), puis suivi exact.
-            in {
-                animate content.x { duration: 90ms; easing: ease-out; }
-            }
-            // Retour élastique, que le geste soit validé ou non.
-            out {
-                animate content.x { duration: 260ms; easing: cubic-bezier(0.3, 1.3, 0.6, 1); }
-            }
-        }
-    ]
-}
-
-// Petit bouton en forme de pilule.
-component PillButton inherits Rectangle {
-    in property <string> text;
-    callback clicked;
-    width: label.preferred-width + 28px;
-    height: 34px;
-    border-radius: 17px;
-    background: ta.pressed ? Theme.pressed : Theme.raised;
-    label := Text { text: root.text; color: Theme.text; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-    ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// Intertitre au-dessus d'une liste.
-component SectionTitle inherits HorizontalLayout {
-    in property <string> text;
-    padding-left: 16px;
-    padding-right: 16px;
-    Text { text: root.text; color: Theme.text-faint; font-size: 12px; font-weight: 700; vertical-alignment: center; overflow: elide; }
-}
-
-// Contenu d'une ligne de la file d'attente : titre, artiste, durée et poignée de déplacement.
-component QueueItem inherits Rectangle {
-    in property <QueueRow> item;
-    in property <bool> lifted;
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            spacing: 2px;
-            Text { text: root.item.title; color: Theme.text; font-weight: 600; overflow: elide; }
-            Text { text: root.item.artist + "  ·  " + root.item.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
-        }
-        Path { y: (parent.height - self.height) / 2; width: 24px; height: 24px; viewbox-width: 24; viewbox-height: 24; commands: Icons.drag-handle; fill: root.lifted ? Theme.accent : Theme.text-faint; }
-    }
-    if !root.lifted: Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: Theme.separator; }
-}
-
-// Écran « File d'attente » : le morceau en cours puis la suite, que l'on peut réordonner
-// (poignée à droite), alléger (balayage vers la gauche) ou vider.
-component QueueScreen inherits Rectangle {
-    in property <[QueueRow]> rows;
-    in property <string> now-title;
-    in property <string> now-artist;
-    in property <image> now-cover;
-    in property <bool> now-has-cover;
-    in property <length> safe-top;
-    in property <length> safe-bottom;
-    callback close();
-    // Lire tout de suite le morceau de la ligne donnée.
-    callback play(int);
-    // Retirer la ligne donnée (second argument : identifiant du morceau, pour vérification).
-    callback remove(int, int);
-    // Déplacer la ligne `from` à la position `to`.
-    callback move(int, int);
-    // Vider la suite (le morceau en cours reste).
-    callback clear();
-
-    property <length> row-height: 60px;
-    property <int> count: root.rows.length;
-    // Glisser-déposer : ligne saisie (-1 : aucune), position du doigt dans la liste, écart
-    // entre le doigt et le haut de la ligne au moment de la saisie.
-    property <int> drag-from: -1;
-    property <length> drag-y;
-    property <length> grab-dy;
-    property <length> ghost-y: clamp(root.drag-y - root.grab-dy, -root.row-height / 2, list.height - root.row-height / 2);
-    // Position où la ligne tomberait si on la lâchait maintenant.
-    property <int> drag-to: root.drag-from < 0 ? -1 : clamp(floor((root.ghost-y + root.row-height / 2 - list.content-y) / root.row-height), 0, root.count - 1);
-    // Doigt près d'un bord pendant le déplacement : la liste défile (-1 vers le haut, 1 vers le bas).
-    property <int> edge: root.drag-from < 0 ? 0
-        : (root.drag-y < 44px && list.content-y < 0 ? -1
-        : (root.drag-y > list.height - 44px && list.content-y > list.visible-height - list.content-height ? 1 : 0));
-
-    // La file a changé pendant un déplacement (fin de morceau) : les positions ne valent plus.
-    changed count => { root.drag-from = -1; }
-
-    background: Theme.bg;
-    // Absorbe les touchers (les écrans dessous ne doivent pas réagir).
-    TouchArea { }
-
-    VerticalLayout {
-        padding-top: root.safe-top;
-        padding-bottom: root.safe-bottom;
-        HorizontalLayout {
-            height: 56px;
-            padding-left: 8px;
-            padding-right: 16px;
-            spacing: 4px;
-            IconButton { y: (parent.height - self.height) / 2; icon: Icons.down; icon-size: 30px; clicked => { root.close(); } }
-            Text { horizontal-stretch: 1; text: "File d'attente"; font-size: 20px; font-weight: 800; color: Theme.text; vertical-alignment: center; overflow: elide; }
-            if root.count > 0: PillButton { y: (parent.height - self.height) / 2; text: "Tout vider"; clicked => { root.clear(); } }
-        }
-        SectionTitle { height: 28px; text: "En cours"; }
-        HorizontalLayout {
-            height: 64px;
-            padding-left: 16px;
-            padding-right: 16px;
-            spacing: 12px;
-            Rectangle {
-                width: 44px;
-                height: 44px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 6px;
-                background: Theme.raised;
-                clip: true;
-                if root.now-has-cover: Image { width: 44px; height: 44px; source: root.now-cover; image-fit: cover; }
-                if !root.now-has-cover: Path { width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24; commands: Icons.songs; fill: Theme.text-faint; }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Text { text: root.now-title; color: Theme.accent; font-weight: 600; overflow: elide; }
-                Text { text: root.now-artist; color: Theme.text-dim; font-size: 13px; overflow: elide; }
-            }
-        }
-        SectionTitle { height: 36px; text: root.count > 0 ? "À suivre  ·  " + root.count : "À suivre"; }
-        Rectangle {
-            vertical-stretch: 1;
-            clip: true;
-
-            list := ListView {
-                scrubber: false;
-                for row[i] in root.rows: Rectangle {
-                    // Pendant un déplacement, les lignes entre le départ et l'arrivée
-                    // glissent d'un cran pour ouvrir la place.
-                    property <length> slide: root.drag-from < 0 || i == root.drag-from ? 0px
-                        : (i > root.drag-from && i <= root.drag-to ? -root.row-height
-                        : (i < root.drag-from && i >= root.drag-to ? root.row-height : 0px));
-                    height: root.row-height;
-                    SwipeRow {
-                        y: parent.slide;
-                        height: root.row-height;
-                        opacity: i == root.drag-from ? 0 : 1;
-                        enabled: root.drag-from < 0;
-                        to-left: true;
-                        dismiss: true;
-                        tint: Theme.danger;
-                        icon: Icons.delete;
-                        label: "Retirer";
-                        key: row.id;
-                        committed(id) => { root.remove(i, id); }
-                        tapped => { root.play(i); }
-                        // Au lâcher, les lignes reprennent leur place d'un coup : le
-                        // contenu de la file vient d'être mis à jour dans le même temps.
-                        animate y { duration: root.drag-from >= 0 ? 140ms : 0ms; easing: ease-out; }
-                        QueueItem { item: row; }
-                    }
-                }
-            }
-
-            if root.count == 0: Text {
-                x: 32px;
-                width: parent.width - 64px;
-                text: "Rien à suivre.\n\nDans une liste, glisse un morceau vers la droite pour l'ajouter ici.";
-                color: Theme.text-dim;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-
-            // Ligne en cours de déplacement : elle suit le doigt par-dessus la liste.
-            if root.drag-from >= 0: QueueItem {
-                y: root.ghost-y;
-                height: root.row-height;
-                item: root.rows[root.drag-from];
-                lifted: true;
-                background: Theme.raised;
-                drop-shadow-blur: 14px;
-                drop-shadow-offset-y: 4px;
-                drop-shadow-color: Theme.shadow;
-            }
-
-            // Poignées : une bande tactile posée devant la liste, pour que le déplacement
-            // commence dès l'appui (à l'intérieur de la liste, l'appui serait retenu 100 ms
-            // puis repris par le défilement).
-            TouchArea {
-                x: parent.width - self.width;
-                width: 56px;
-                enabled: root.count > 0;
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                        let at = self.mouse-y - list.content-y;
-                        let index = floor(at / root.row-height);
-                        if (index >= 0 && index < root.count) {
-                            root.grab-dy = at - index * root.row-height;
-                            root.drag-y = self.mouse-y;
-                            root.drag-from = index;
-                            Gesture.haptic();
-                        }
-                    } else if (e.kind == PointerEventKind.up && root.drag-from >= 0) {
-                        if (root.drag-to != root.drag-from) {
-                            root.move(root.drag-from, root.drag-to);
-                        }
-                        root.drag-from = -1;
-                    } else if (e.kind == PointerEventKind.cancel) {
-                        root.drag-from = -1;
-                    }
-                }
-                moved => {
-                    if (root.drag-from >= 0) {
-                        root.drag-y = self.mouse-y;
-                    }
-                }
-            }
-
-            // Défilement automatique pendant un déplacement, doigt près d'un bord. Ne tourne
-            // que dans ce cas (animation liée à un geste en cours, 500 points par seconde).
-            Timer {
-                interval: 16ms;
-                running: root.edge != 0;
-                triggered => {
-                    list.content-y = clamp(list.content-y - root.edge * 8px, min(0px, list.visible-height - list.content-height), 0px);
-                }
-            }
-        }
-    }
-}
+// Vus de Rust (`crate::generated`).
+export { Theme, Themes, Appearance, Palette, Gesture }
+export { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState, HomeState }
+export { TrackRow, AlbumCell, AlbumRow, PlaylistItem, QueueRow }
 
 export component MobileWindow inherits Window {
     title: "onde";
     preferred-width: 393px;
     preferred-height: 852px;
-    background: Theme.bg;
+    background: Theme.bg-bottom;
     default-font-size: 15px;
 
-    // ---- État fourni par Rust
-    in property <int> tab: Tabs.tracks;
-    // Vue détail (album ou playlist) ouverte par-dessus l'onglet.
-    in property <bool> detail;
-    in property <string> list-title: "Morceaux";
-    in property <string> list-subtitle;
-    in property <[TrackRow]> tracks;
-    in property <[AlbumRow]> album-rows;
-    in property <[PlaylistItem]> playlists;
-    in property <string> status-text;
-    in property <bool> empty-library;
-    in-out property <string> query;
-    in-out property <length> tracks-scroll: 0px;
+    // ---- État fourni par Rust. Chaque propriété est la même valeur que celle du global
+    // indiqué (lien dans les deux sens) : les écrans lisent les globaux.
+    in-out property tab <=> NavState.tab;
+    // Vue détail (album, playlist, favoris) ouverte par-dessus l'onglet.
+    in-out property detail <=> NavState.detail;
+    in-out property list-title <=> NavState.list-title;
+    in-out property list-subtitle <=> NavState.list-subtitle;
+    in-out property status-text <=> NavState.status-text;
+    in-out property empty-library <=> NavState.empty-library;
+    in-out property tracks <=> LibraryState.tracks;
+    in-out property album-rows <=> LibraryState.album-rows;
+    in-out property playlists <=> LibraryState.playlists;
+    in-out property query <=> LibraryState.query;
+    in-out property tracks-scroll <=> LibraryState.tracks-scroll;
 
-    in property <string> now-title;
-    in property <string> now-artist;
-    in property <image> now-cover;
-    in property <bool> now-has-cover;
-    in property <image> now-cover-large;
-    in property <bool> now-has-cover-large;
-    in property <bool> now-favorite;
-    in property <bool> has-now;
-    in property <bool> playing;
-    in property <float> duration: 0;
-    in property <float> position: 0;
-    in property <string> position-text: "0:00";
-    in property <string> duration-text: "0:00";
-    in property <bool> shuffle;
-    in property <int> repeat;
-    in-out property <bool> player-open;
+    in-out property now-title <=> PlayerState.title;
+    in-out property now-artist <=> PlayerState.artist;
+    in-out property now-cover <=> PlayerState.cover;
+    in-out property now-has-cover <=> PlayerState.has-cover;
+    in-out property now-cover-large <=> PlayerState.cover-large;
+    in-out property now-has-cover-large <=> PlayerState.has-cover-large;
+    in-out property now-favorite <=> PlayerState.favorite;
+    in-out property has-now <=> PlayerState.has-now;
+    in-out property playing <=> PlayerState.playing;
+    in-out property duration <=> PlayerState.duration;
+    in-out property position <=> PlayerState.position;
+    in-out property position-text <=> PlayerState.position-text;
+    in-out property duration-text <=> PlayerState.duration-text;
+    in-out property shuffle <=> PlayerState.shuffle;
+    in-out property repeat <=> PlayerState.repeat;
+    in-out property player-open <=> PlayerState.open;
+    in-out property speed-enabled <=> PlayerState.speed-enabled;
+    in-out property speed <=> PlayerState.speed;
+    in-out property lyrics-open <=> PlayerState.lyrics-open;
+    in-out property lyrics-state <=> PlayerState.lyrics-state;
+    in-out property lyrics-lines <=> PlayerState.lyrics-lines;
 
-    // Synchronisation avec le PC
-    in property <bool> sync-paired;
-    in property <string> sync-pc;
-    in property <string> sync-status;
-    in property <bool> sync-busy;
-    in property <float> sync-progress;
-    in property <bool> sync-searching;
-    in property <[string]> sync-found;
-    in-out property <int> sync-chosen: -1;
-    in-out property <string> sync-code;
-    in-out property <string> sync-manual;
-    in property <string> sync-usb;
-    // Version installée (date et révision), affichée en bas de l'onglet Synchro.
-    in property <string> build;
-    // Mode nightcore / daycore (vitesse 0,70 à 1,40 ; la hauteur suit).
-    in property <bool> speed-enabled;
-    in property <float> speed: 1.0;
-    // Paroles : 0 rien, 1 affichées, 2 ce morceau n'en a pas. 7 lignes, celle en cours au milieu.
-    in-out property <bool> lyrics-open;
-    in property <int> lyrics-state;
-    in property <[string]> lyrics-lines;
+    in-out property sync-paired <=> SyncUi.paired;
+    in-out property sync-pc <=> SyncUi.pc;
+    in-out property sync-status <=> SyncUi.status;
+    in-out property sync-busy <=> SyncUi.busy;
+    in-out property sync-progress <=> SyncUi.progress;
+    in-out property sync-searching <=> SyncUi.searching;
+    in-out property sync-found <=> SyncUi.found;
+    in-out property sync-chosen <=> SyncUi.chosen;
+    in-out property sync-code <=> SyncUi.code;
+    in-out property sync-manual <=> SyncUi.manual;
+    in-out property sync-usb <=> SyncUi.usb;
+    in-out property build <=> SyncUi.build;
 
-    // Toast : texte et visibilité (voir `toast.rs`).
-    in property <string> toast-text;
-    in property <bool> toast-visible;
-    // File d'attente : écran ouvert ?, et morceaux à suivre (remplis seulement écran ouvert).
-    in property <bool> queue-open;
-    in property <[QueueRow]> queue-rows;
-    pure function speed-label(v: float) -> string {
-        return "×" + round(v * 100) / 100 + (v > 1.005 ? " · nightcore" : (v < 0.995 ? " · daycore" : " · normale"));
-    }
+    in-out property toast-text <=> ToastState.text;
+    in-out property toast-visible <=> ToastState.visible;
+    in-out property queue-open <=> QueueState.open;
+    in-out property queue-rows <=> QueueState.rows;
 
-    // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
-    property <length> safe-top: max(self.safe-area-insets.top, 12px);
-    property <length> safe-bottom: self.safe-area-insets.bottom;
-    // Largeur disponible, pour le nombre d'albums par ligne.
-    out property <length> content-width: self.width;
-
-    // ---- Actions vers Rust
-    callback select-tab(int);
-    callback back();
-    callback play-track(int);
-    callback toggle-favorite-row(int);
-    callback queue-track(int);
-    callback queue-show(bool);
-    callback queue-play(int);
-    callback queue-remove(int, int);
-    callback queue-move(int, int);
-    callback queue-clear();
-    callback open-album(int);
-    callback open-playlist(int);
-    callback search-changed(string);
-    callback toggle-play();
-    callback next();
-    callback previous();
-    callback seek(float);
-    callback toggle-shuffle();
-    callback cycle-repeat();
-    callback toggle-now-favorite();
-    callback play-all();
+    // ---- Actions vers Rust : les rappels sont ceux des globaux d'état (`NavState.select-tab`,
+    // `PlayerState.toggle-play`...), branchés dans `main.rs`. Restent ici ceux que la fenêtre
+    // émet elle-même.
     callback player-opened(bool);
     callback lyrics-opened(bool);
     callback layout-changed();
-    callback speed-toggle();
-    callback speed-set(float);
-    callback sync-now();
-    callback sync-search(string);
-    callback sync-pair(int, string);
-    callback sync-forget();
+
+    // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
+    // `test-safe-*` : fenêtre de test sur PC, pour reproduire les marges d'un iPhone
+    // (variable d'environnement ONDE_MOBILE_SAFE=haut,bas ; voir `src/platform.rs`).
+    in property <length> test-safe-top;
+    in property <length> test-safe-bottom;
+    property <length> safe-top: max(self.safe-area-insets.top, root.test-safe-top, 12px);
+    property <length> safe-bottom: max(self.safe-area-insets.bottom, root.test-safe-bottom);
+    // Hauteur couverte en bas par les barres flottantes : le contenu des écrans passe dessous.
+    property <length> tab-bar-height: Theme.tab-bar-height + root.safe-bottom;
+    property <length> bottom-inset: root.tab-bar-height + (PlayerState.has-now ? Theme.mini-height + 2 * Theme.mini-gap : 0px);
+    // Largeur disponible, pour le nombre d'albums par ligne.
+    out property <length> content-width: self.width;
 
     changed content-width => { root.layout-changed(); }
     changed player-open => { root.player-opened(root.player-open); }
     changed lyrics-open => { root.lyrics-opened(root.lyrics-open); }
 
-    init => {
-        Palette.color-scheme = ColorScheme.dark;
-    }
+    // Fond : dégradé vertical du thème.
+    Rectangle { background: Theme.background; }
 
-    // Reçoit le focus pour refermer le clavier (toucher un morceau, changer d'onglet).
+    // Reçoit le focus pour refermer le clavier (changement d'onglet).
     blur := FocusScope { width: 0px; height: 0px; }
 
-    VerticalLayout {
-        padding-top: root.safe-top;
+    // ---- Écrans des onglets (un seul existe à la fois). Brancher un écran = une ligne ici.
+    if !NavState.detail && NavState.tab == Tabs.home: HomeScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+    if !NavState.detail && NavState.tab == Tabs.library: LibraryScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+    if !NavState.detail && NavState.tab == Tabs.playlists: PlaylistsScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+    if !NavState.detail && NavState.tab == Tabs.search: SearchScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+    if !NavState.detail && NavState.tab == Tabs.settings: SettingsScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+    // Vue détail (album, playlist, favoris), par-dessus n'importe quel onglet.
+    if NavState.detail: TrackListScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
 
-        // ---- En-tête
-        HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 16px;
-            height: 56px;
-            spacing: 4px;
-            if root.detail: IconButton { y: (parent.height - self.height) / 2; icon: Icons.back; clicked => { root.back(); } }
-            if !root.detail: Rectangle { width: 8px; }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                Text { text: root.list-title; font-size: root.detail ? 20px : 28px; font-weight: 800; color: Theme.text; overflow: elide; }
-                if root.list-subtitle != "": Text { text: root.list-subtitle; font-size: 12px; color: Theme.text-faint; overflow: elide; }
-            }
-            if (root.tab != Tabs.albums && root.tab != Tabs.sync) || root.detail: Rectangle {
-                width: 74px;
-                height: 34px;
-                y: (parent.height - self.height) / 2;
-                border-radius: 17px;
-                background: play-ta.pressed ? #ff79b0 : Theme.accent;
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 4px;
-                    Path { width: 16px; height: 16px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.play; fill: #000000; }
-                    Text { text: "Lire"; color: #000000; font-weight: 700; vertical-alignment: center; }
-                }
-                play-ta := TouchArea { clicked => { root.play-all(); } }
-            }
-        }
+    // ---- Mini-lecteur flottant, au-dessus de la barre d'onglets. Retiré pendant que « Lecture
+    // en cours » le recouvre : sa barre de progression ferait redessiner sa zone, cachée, à
+    // chaque avancée de la lecture.
+    if PlayerState.has-now && !PlayerState.open: MiniPlayer {
+        x: Theme.page-margin;
+        y: root.height - root.tab-bar-height - Theme.mini-gap - self.height;
+        width: root.width - 2 * Theme.page-margin;
+        opacity: 0;
+        animate opacity { duration: Motion.normal; easing: Motion.ease; }
+        init => { self.opacity = 1; }
+    }
 
-        // ---- Recherche (onglet Morceaux)
-        if root.tab == Tabs.tracks && !root.detail: HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-bottom: 8px;
-            LineEdit {
-                height: 40px;
-                placeholder-text: "Rechercher";
-                text <=> root.query;
-                edited(t) => { root.search-changed(t); }
-                // Touche « retour » du clavier : on le referme.
-                accepted => { self.clear-focus(); }
-            }
-        }
+    // ---- Lecture en cours : par-dessus les écrans, la barre d'onglets reste visible
+    if PlayerState.open: NowPlayingScreen {
+        height: root.height - root.tab-bar-height;
+        safe-top: root.safe-top;
+        closed => { PlayerState.open = false; }
+    }
 
-        // ---- Contenu
-        Rectangle {
-            vertical-stretch: 1;
-
-            // Liste de morceaux (onglets Morceaux et Favoris, détail d'album ou de playlist)
-            if root.tab == Tabs.tracks || root.tab == Tabs.favorites || root.detail: ListView {
-                content-y <=> root.tracks-scroll;
-                for row[i] in root.tracks: SwipeRow {
-                    height: 60px;
-                    // Balayage vers la droite : « lire ensuite ».
-                    icon: Icons.queue-add;
-                    label: "Lire ensuite";
-                    key: i;
-                    committed(index) => { root.queue-track(index); }
-                    tapped => { blur.focus(); root.play-track(i); }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 4px;
-                        spacing: 8px;
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text { text: row.title; color: row.playing ? Theme.accent : Theme.text; font-weight: 600; overflow: elide; }
-                            Text { text: row.artist + "  ·  " + row.duration; color: Theme.text-dim; font-size: 13px; overflow: elide; }
-                        }
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: row.favorite ? Icons.favorite : Icons.favorite-border;
-                            active: row.favorite;
-                            tint: Theme.text-faint;
-                            icon-size: 20px;
-                            clicked => { root.toggle-favorite-row(i); }
-                        }
-                    }
-                    Rectangle { x: 16px; y: parent.height - 1px; width: parent.width - 16px; height: 1px; background: Theme.separator; }
+    TabBar {
+        y: root.height - self.height;
+        safe-bottom: root.safe-bottom;
+        current: NavState.tab;
+        selected(tab) => {
+            blur.focus();
+            if (PlayerState.open) {
+                // L'écran « Lecture en cours » redescend ; l'onglet d'où l'on vient reste.
+                PlayerState.dismiss = true;
+                if (tab != NavState.tab) {
+                    NavState.select-tab(tab);
                 }
-            }
-
-            // Grille d'albums (2 ou 3 par ligne selon la largeur)
-            if root.tab == Tabs.albums && !root.detail: ListView {
-                for arow in root.album-rows: HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    spacing: 14px;
-                    height: (root.width - 32px - 14px) / 2 + 58px;
-                    for cell in arow.cells: Rectangle {
-                        width: (root.width - 32px - 14px) / 2;
-                        VerticalLayout {
-                            spacing: 4px;
-                            Rectangle {
-                                width: parent.width;
-                                height: parent.width;
-                                border-radius: 8px;
-                                background: Theme.raised;
-                                clip: true;
-                                if cell.has-cover: Image { width: parent.width; height: parent.height; source: cell.cover; image-fit: cover; }
-                                if !cell.has-cover: Path { width: 48px; height: 48px; viewbox-width: 24; viewbox-height: 24; commands: Icons.album; fill: Theme.text-faint; }
-                            }
-                            Text { text: cell.title; color: Theme.text; font-weight: 600; font-size: 14px; overflow: elide; }
-                            Text { text: cell.artist; color: Theme.text-dim; font-size: 12px; overflow: elide; }
-                        }
-                        TouchArea { clicked => { root.open-album(cell.id); } }
-                    }
-                }
-            }
-
-            // Liste des playlists
-            if root.tab == Tabs.playlists && !root.detail: ListView {
-                for p in root.playlists: Rectangle {
-                    height: 56px;
-                    background: pl-ta.pressed ? Theme.raised : transparent;
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        Rectangle {
-                            width: 40px;
-                            height: 40px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 6px;
-                            background: Theme.raised;
-                            Path { width: 22px; height: 22px; viewbox-width: 24; viewbox-height: 24; commands: Icons.playlist; fill: Theme.accent; }
-                        }
-                        Text { horizontal-stretch: 1; text: p.name; color: Theme.text; font-weight: 600; vertical-alignment: center; overflow: elide; }
-                        Text { text: p.count; color: Theme.text-faint; font-size: 13px; vertical-alignment: center; }
-                    }
-                    pl-ta := TouchArea { clicked => { root.open-playlist(p.id); } }
-                }
-            }
-
-            // Synchronisation avec le PC
-            if root.tab == Tabs.sync && !root.detail: VerticalLayout {
-                padding-left: 20px;
-                padding-right: 20px;
-                padding-top: 8px;
-                spacing: 14px;
-                alignment: start;
-                if root.sync-paired: Rectangle {
-                    height: 72px;
-                    border-radius: 12px;
-                    background: Theme.raised;
-                    HorizontalLayout {
-                        padding: 14px;
-                        spacing: 12px;
-                        Path { width: 32px; height: 32px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.computer; fill: Theme.accent; }
-                        VerticalLayout {
-                            alignment: center;
-                            Text { text: root.sync-pc; color: Theme.text; font-weight: 700; overflow: elide; }
-                            Text { text: "Associé · même Wi-Fi requis"; color: Theme.text-faint; font-size: 12px; }
-                        }
-                    }
-                }
-                if root.sync-usb != "": Text { text: root.sync-usb; color: Theme.accent; font-weight: 700; }
-                Text { text: root.sync-status; color: Theme.text-dim; wrap: word-wrap; }
-                if root.sync-busy: Rectangle {
-                    height: 6px;
-                    border-radius: 3px;
-                    background: Theme.rail;
-                    Rectangle { x: 0; width: parent.width * clamp(root.sync-progress, 0, 1); border-radius: 3px; background: Theme.accent; }
-                }
-                if root.sync-paired && !root.sync-busy: Rectangle {
-                    height: 48px;
-                    border-radius: 24px;
-                    background: now-ta.pressed ? #ff79b0 : Theme.accent;
-                    Text { text: "Synchroniser maintenant"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    now-ta := TouchArea { clicked => { root.sync-now(); } }
-                }
-                // Association : recherche du PC puis code affiché par onde PC.
-                if !root.sync-paired: Text {
-                    text: "Par câble : branche l'iPhone au PC, avec onde ouvert des deux côtés. Rien à configurer.";
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                if !root.sync-paired: Text {
-                    text: "Par le Wi-Fi de la maison : sur ton PC, onde → iPhone → « Associer un iPhone ». Puis ici : recherche ton PC (ou tape son adresse) et entre le code affiché.";
-                    color: Theme.text-dim;
-                    wrap: word-wrap;
-                }
-                if !root.sync-paired: LineEdit {
-                    height: 40px;
-                    placeholder-text: "Adresse du PC (facultatif)";
-                    text <=> root.sync-manual;
-                    accepted => { self.clear-focus(); }
-                }
-                if !root.sync-paired && !root.sync-searching: Rectangle {
-                    height: 48px;
-                    border-radius: 24px;
-                    background: search-ta.pressed ? #ff79b0 : Theme.accent;
-                    Text { text: "Rechercher mon PC"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    search-ta := TouchArea { clicked => { root.sync-search(root.sync-manual); } }
-                }
-                if !root.sync-paired: VerticalLayout {
-                    spacing: 6px;
-                    for pc[i] in root.sync-found: Rectangle {
-                        height: 52px;
-                        border-radius: 10px;
-                        background: root.sync-chosen == i ? Theme.accent-tint : Theme.raised;
-                        border-width: root.sync-chosen == i ? 1px : 0px;
-                        border-color: Theme.accent;
-                        HorizontalLayout {
-                            padding-left: 14px;
-                            spacing: 10px;
-                            Path { width: 24px; height: 24px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.computer; fill: Theme.text-dim; }
-                            Text { text: pc; color: Theme.text; vertical-alignment: center; overflow: elide; }
-                        }
-                        TouchArea { clicked => { root.sync-chosen = i; } }
-                    }
-                }
-                if !root.sync-paired && root.sync-chosen >= 0: HorizontalLayout {
-                    spacing: 10px;
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        height: 44px;
-                        placeholder-text: "Code à 6 chiffres";
-                        text <=> root.sync-code;
-                        accepted => { self.clear-focus(); }
-                    }
-                    Rectangle {
-                        width: 110px;
-                        height: 44px;
-                        border-radius: 22px;
-                        background: pair-ta.pressed ? #ff79b0 : Theme.accent;
-                        Text { text: "Associer"; color: #000000; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                        pair-ta := TouchArea { clicked => { root.sync-pair(root.sync-chosen, root.sync-code); } }
-                    }
-                }
-                if root.sync-paired && !root.sync-busy: Text {
-                    text: "Oublier ce PC";
-                    color: Theme.text-faint;
-                    font-size: 13px;
-                    TouchArea { clicked => { root.sync-forget(); } }
-                }
-                Rectangle { height: 1px; background: Theme.rail; }
-                Text { text: "Réglages"; color: Theme.text; font-weight: 700; font-size: 18px; }
-                HorizontalLayout {
-                    spacing: 12px;
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        Text { text: "Mode nightcore / daycore"; color: Theme.text; }
-                        Text { text: "Ajoute un curseur de vitesse dans le lecteur (plus vite et plus aigu, ou plus lent et plus grave)."; color: Theme.text-faint; font-size: 12px; wrap: word-wrap; }
-                    }
-                    Rectangle {
-                        width: 52px;
-                        height: 30px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 15px;
-                        background: root.speed-enabled ? Theme.accent : Theme.rail;
-                        Rectangle {
-                            x: root.speed-enabled ? parent.width - self.width - 3px : 3px;
-                            y: 3px;
-                            width: 24px;
-                            height: 24px;
-                            border-radius: 12px;
-                            background: #ffffff;
-                            animate x { duration: 120ms; }
-                        }
-                        TouchArea { clicked => { root.speed-toggle(); } }
-                    }
-                }
-                Text { text: "onde · version " + root.build; color: Theme.text-faint; font-size: 11px; }
-            }
-
-            if root.empty-library && root.tab != Tabs.sync: Text {
-                x: 24px;
-                width: parent.width - 48px;
-                text: "Ta bibliothèque est vide.\n\nAssocie ce téléphone à onde sur ton PC (onglet Synchro) : ta musique arrivera toute seule. Tu peux aussi copier des fichiers dans l'app Fichiers → Sur mon iPhone → onde.";
-                color: Theme.text-dim;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-
-        // ---- Mini-lecteur
-        if root.has-now: Rectangle {
-            height: 64px;
-            background: Theme.panel;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 4px;
-                spacing: 10px;
-                Rectangle {
-                    width: 44px;
-                    height: 44px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 6px;
-                    background: Theme.raised;
-                    clip: true;
-                    if root.now-has-cover: Image { width: 44px; height: 44px; source: root.now-cover; image-fit: cover; }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    Text { text: root.now-title; color: Theme.text; font-weight: 600; font-size: 14px; overflow: elide; }
-                    Text { text: root.now-artist; color: Theme.text-dim; font-size: 12px; overflow: elide; }
-                }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.queue; tint: Theme.text-dim; clicked => { root.queue-show(true); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: root.playing ? Icons.pause : Icons.play; icon-size: 28px; clicked => { root.toggle-play(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.next; clicked => { root.next(); } }
-            }
-            // Toucher la zone du titre ouvre le lecteur plein écran.
-            TouchArea {
-                width: parent.width - 160px;
-                x: 0;
-                clicked => { root.player-open = true; }
-            }
-            Rectangle { y: 0; height: 2px; width: root.duration > 0 ? parent.width * clamp(root.position / root.duration, 0, 1) : 0; background: Theme.accent; }
-        }
-
-        // ---- Onglets
-        Rectangle {
-            height: 52px + root.safe-bottom;
-            background: Theme.panel;
-            HorizontalLayout {
-                padding-bottom: root.safe-bottom;
-                TabButton { icon: Icons.songs; text: "Morceaux"; active: root.tab == Tabs.tracks; clicked => { blur.focus(); root.select-tab(Tabs.tracks); } }
-                TabButton { icon: Icons.album; text: "Albums"; active: root.tab == Tabs.albums; clicked => { blur.focus(); root.select-tab(Tabs.albums); } }
-                TabButton { icon: Icons.playlist; text: "Playlists"; active: root.tab == Tabs.playlists; clicked => { blur.focus(); root.select-tab(Tabs.playlists); } }
-                TabButton { icon: Icons.favorite; text: "Favoris"; active: root.tab == Tabs.favorites; clicked => { blur.focus(); root.select-tab(Tabs.favorites); } }
-                TabButton { icon: Icons.sync; text: "Synchro"; active: root.tab == Tabs.sync; clicked => { blur.focus(); root.select-tab(Tabs.sync); } }
+            } else {
+                NavState.select-tab(tab);
             }
         }
     }
 
-    // ---- Lecteur plein écran
-    if root.player-open: Rectangle {
-        background: Theme.bg;
-        // Absorbe les touchers (la liste dessous ne doit pas réagir).
-        TouchArea { }
-        VerticalLayout {
-            padding-top: root.safe-top;
-            padding-bottom: root.safe-bottom + 16px;
-            padding-left: 24px;
-            padding-right: 24px;
-            spacing: 16px;
-            HorizontalLayout {
-                height: 48px;
-                IconButton { icon: Icons.down; icon-size: 30px; clicked => { root.player-open = false; } }
-                Rectangle { horizontal-stretch: 1; }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.queue; clicked => { root.queue-show(true); } }
-                Rectangle { width: 4px; }
-                // Bascule pochette / paroles.
-                Rectangle {
-                    y: (parent.height - self.height) / 2;
-                    width: lyrics-label.preferred-width + 28px;
-                    height: 34px;
-                    border-radius: 17px;
-                    background: root.lyrics-open ? Theme.accent : Theme.raised;
-                    lyrics-label := Text { text: "Paroles"; color: root.lyrics-open ? #000000 : Theme.text; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-                    TouchArea { clicked => { root.lyrics-open = !root.lyrics-open; } }
-                }
+    // ---- Menu « ··· » d'un morceau
+    if LibraryState.menu-row >= 0: ActionSheet {
+        property <TrackRow> track: LibraryState.tracks[LibraryState.menu-row];
+        title: self.track.title;
+        subtitle: self.track.artist;
+        bottom-margin: root.bottom-inset + Theme.space-s;
+        dismissed => { LibraryState.menu-row = -1; }
+        SheetAction {
+            glyph: Icons.queue-add;
+            text: "Lire ensuite";
+            clicked => {
+                LibraryState.queue-track(LibraryState.menu-row);
+                LibraryState.menu-row = -1;
             }
-            Rectangle {
-                height: self.width;
-                border-radius: 12px;
-                background: Theme.raised;
-                clip: true;
-                if root.lyrics-open: Rectangle {
-                    background: Theme.raised;
-                    if root.lyrics-state == 1: VerticalLayout {
-                        alignment: center;
-                        spacing: 10px;
-                        padding: 14px;
-                        for line[i] in root.lyrics-lines: Text {
-                            visible: i >= 1 && i <= 5;
-                            height: self.visible ? self.preferred-height : 0px;
-                            text: i == 3 && line == "" ? "· · ·" : line;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                            font-size: i == 3 ? 22px : 15px;
-                            font-weight: i == 3 ? 800 : 500;
-                            color: i == 3 ? Theme.text : (abs(i - 3) == 1 ? Theme.text-dim : Theme.text-faint);
-                        }
-                    }
-                    if root.lyrics-state == 2: Text {
-                        width: parent.width - 32px;
-                        x: 16px;
-                        height: parent.height;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                        color: Theme.text-faint;
-                        font-size: 15px;
-                        text: "Pas de paroles synchronisées pour ce morceau.";
-                    }
-                }
-                if !root.lyrics-open && root.now-has-cover-large: Image { width: parent.width; height: parent.height; source: root.now-cover-large; image-fit: cover; }
-                if !root.lyrics-open && !root.now-has-cover-large: Path { width: 96px; height: 96px; viewbox-width: 24; viewbox-height: 24; commands: Icons.songs; fill: Theme.text-faint; }
+        }
+        SheetAction {
+            glyph: parent.track.favorite ? Icons.heart-fill : Icons.heart;
+            active: parent.track.favorite;
+            text: parent.track.favorite ? "Retirer des favoris" : "Ajouter aux favoris";
+            clicked => {
+                Gesture.haptic();
+                LibraryState.toggle-favorite-row(LibraryState.menu-row);
+                LibraryState.menu-row = -1;
             }
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    Text { text: root.now-title; color: Theme.text; font-size: 22px; font-weight: 800; overflow: elide; }
-                    Text { text: root.now-artist; color: Theme.text-dim; font-size: 16px; overflow: elide; }
-                }
-                IconButton { y: (parent.height - self.height) / 2; icon: root.now-favorite ? Icons.favorite : Icons.favorite-border; active: root.now-favorite; clicked => { root.toggle-now-favorite(); } }
-            }
-            VerticalLayout {
-                spacing: 0px;
-                bar := SeekBar {
-                    maximum: max(root.duration, 1);
-                    value: root.position;
-                    released(v) => { root.seek(v); }
-                }
-                HorizontalLayout {
-                    Text { text: root.position-text; color: Theme.text-faint; font-size: 12px; }
-                    Rectangle { horizontal-stretch: 1; }
-                    Text { text: root.duration-text; color: Theme.text-faint; font-size: 12px; }
-                }
-            }
-            if root.speed-enabled: VerticalLayout {
-                spacing: 0px;
-                HorizontalLayout {
-                    Text { text: "daycore"; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : root.speed);
-                        color: Theme.accent;
-                        font-size: 13px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        TouchArea { clicked => { root.speed-set(1.0); } }
-                    }
-                    Text { text: "nightcore"; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; }
-                }
-                speed-bar := SeekBar {
-                    maximum: 0.7;
-                    value: root.speed - 0.7;
-                    released(v) => { root.speed-set(v + 0.7); }
-                }
-            }
-            HorizontalLayout {
-                alignment: space-between;
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.shuffle; active: root.shuffle; clicked => { root.toggle-shuffle(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.previous; size: 56px; icon-size: 36px; clicked => { root.previous(); } }
-                Rectangle {
-                    width: 72px;
-                    height: 72px;
-                    border-radius: 36px;
-                    background: big-ta.pressed ? #ff79b0 : Theme.accent;
-                    Path { width: 36px; height: 36px; viewbox-width: 24; viewbox-height: 24; commands: root.playing ? Icons.pause : Icons.play; fill: #000000; }
-                    big-ta := TouchArea { clicked => { root.toggle-play(); } }
-                }
-                IconButton { y: (parent.height - self.height) / 2; icon: Icons.next; size: 56px; icon-size: 36px; clicked => { root.next(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: root.repeat == 2 ? Icons.repeat-one : Icons.repeat; active: root.repeat != 0; clicked => { root.cycle-repeat(); } }
-            }
-            Rectangle { vertical-stretch: 1; }
         }
     }
 
-    // ---- File d'attente (par-dessus la liste ou le lecteur plein écran)
-    if root.queue-open: QueueScreen {
-        rows: root.queue-rows;
-        now-title: root.now-title;
-        now-artist: root.now-artist;
-        now-cover: root.now-cover;
-        now-has-cover: root.now-has-cover;
+    // ---- File d'attente (plein cadre, par-dessus tout)
+    if QueueState.open: QueueScreen {
         safe-top: root.safe-top;
         safe-bottom: root.safe-bottom;
-        close => { root.queue-show(false); }
-        play(i) => { root.queue-play(i); }
-        remove(i, id) => { root.queue-remove(i, id); }
-        move(from, to) => { root.queue-move(from, to); }
-        clear => { root.queue-clear(); }
+        closed => { QueueState.show(false); }
     }
 
-
-    // ---- Toast (par-dessus tout, sans capter de toucher), au-dessus du mini-lecteur et des onglets.
+    // ---- Toast (par-dessus tout, sans capter de toucher), au-dessus des barres flottantes.
     Toast {
-        text: root.toast-text;
-        shown: root.toast-visible;
+        text: ToastState.text;
+        shown: ToastState.visible;
         x: (root.width - self.width) / 2;
-        y: root.height - root.safe-bottom - 52px - (root.has-now ? 64px : 0px) - 12px - self.height;
+        y: root.height - root.bottom-inset - Theme.space-m - self.height;
     }
 
     // Doit rester le dernier élément (tout devant).

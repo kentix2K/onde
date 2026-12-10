@@ -1,0 +1,136 @@
+// État partagé de l'appli, rangé par domaine dans des globaux. Les écrans et les composants
+// les lisent directement (pas de propriétés à faire descendre depuis `mobile.slint`).
+//
+// Côté Rust, ces mêmes valeurs sont posées par les propriétés historiques de `MobileWindow`
+// (`ui.set_playing(..)`, `ui.on_toggle_play(..)`...) : `mobile.slint` les relie une à une aux
+// globaux ci-dessous. Un nouvel écran qui a besoin de nouvelles données déclare plutôt SON
+// global dans SON fichier (voir `screens/home.slint`), exporté par `mobile.slint` et rempli
+// par `ui.global::<...>()`.
+import { TrackRow, AlbumRow, PlaylistItem, QueueRow } from "types.slint";
+
+// Onglets (mêmes numéros que `Tab` côté Rust, `src/app/nav.rs`).
+export global Tabs {
+    out property <int> home: 0;
+    out property <int> library: 1;
+    out property <int> playlists: 2;
+    out property <int> search: 3;
+    out property <int> settings: 4;
+}
+
+// Navigation : onglet courant et vue détail (album, playlist, favoris) ouverte par-dessus.
+export global NavState {
+    in-out property <int> tab: Tabs.home;
+    in-out property <bool> detail;
+    // Titre et sous-titre de la liste affichée (onglet ou détail).
+    in-out property <string> list-title;
+    in-out property <string> list-subtitle;
+    in-out property <string> status-text;
+    in-out property <bool> empty-library;
+    callback select-tab(int);
+    callback back();
+}
+
+// Bibliothèque : la liste de morceaux courante (onglet Bibliothèque, détail, résultats de
+// recherche : un seul modèle, rempli par Rust selon l'endroit), les albums, les playlists.
+export global LibraryState {
+    in-out property <[TrackRow]> tracks;
+    in-out property <length> tracks-scroll;
+    in-out property <[AlbumRow]> album-rows;
+    in-out property <[PlaylistItem]> playlists;
+    // Onglet Bibliothèque : 0 morceaux, 1 albums.
+    in-out property <int> library-view;
+    in-out property <int> favorites-count;
+    in-out property <string> query;
+    // Ligne dont le menu « ··· » est ouvert (-1 : aucun).
+    in-out property <int> menu-row: -1;
+    callback set-library-view(int);
+    callback play-track(int);
+    callback toggle-favorite-row(int);
+    // « Lire ensuite » (balayage d'une ligne vers la droite).
+    callback queue-track(int);
+    callback open-album(int);
+    callback open-playlist(int);
+    callback open-favorites();
+    callback search-changed(string);
+    // Lire toute la liste affichée.
+    callback play-all();
+}
+
+// Lecture en cours.
+export global PlayerState {
+    in-out property <bool> has-now;
+    in-out property <string> title;
+    in-out property <string> artist;
+    in-out property <image> cover;
+    in-out property <bool> has-cover;
+    in-out property <image> cover-large;
+    in-out property <bool> has-cover-large;
+    in-out property <bool> favorite;
+    in-out property <bool> playing;
+    in-out property <float> duration;
+    in-out property <float> position;
+    in-out property <string> position-text: "0:00";
+    in-out property <string> duration-text: "0:00";
+    in-out property <bool> shuffle;
+    // 0 non, 1 toute la file, 2 ce morceau.
+    in-out property <int> repeat;
+    // Écran « Lecture en cours » ouvert.
+    in-out property <bool> open;
+    // Demande de refermer l'écran « Lecture en cours » avec son animation (onglet touché).
+    in-out property <bool> dismiss;
+    // Mode nightcore / daycore (vitesse 0,70 à 1,40 ; la hauteur suit).
+    in-out property <bool> speed-enabled;
+    in-out property <float> speed: 1.0;
+    // Paroles : 0 rien, 1 affichées, 2 ce morceau n'en a pas. 7 lignes, celle en cours au milieu.
+    in-out property <bool> lyrics-open;
+    in-out property <int> lyrics-state;
+    in-out property <[string]> lyrics-lines;
+    callback toggle-play();
+    callback next();
+    callback previous();
+    callback seek(float);
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-favorite();
+    callback speed-toggle();
+    callback speed-set(float);
+}
+
+// File d'attente (écran ouvert ?, morceaux à suivre : remplis seulement écran ouvert).
+export global QueueState {
+    in-out property <bool> open;
+    in-out property <[QueueRow]> rows;
+    callback show(bool);
+    callback play(int);
+    // Retirer la ligne donnée (second argument : identifiant du morceau, pour vérification).
+    callback remove(int, int);
+    callback move(int, int);
+    callback clear();
+}
+
+// Synchronisation avec le PC.
+export global SyncUi {
+    in-out property <bool> paired;
+    in-out property <string> pc;
+    in-out property <string> status;
+    in-out property <bool> busy;
+    in-out property <float> progress;
+    in-out property <bool> searching;
+    in-out property <[string]> found;
+    in-out property <int> chosen: -1;
+    in-out property <string> code;
+    in-out property <string> manual;
+    in-out property <string> usb;
+    // Version installée (date et révision).
+    in-out property <string> build;
+    callback sync-now();
+    callback search(string);
+    callback pair(int, string);
+    callback forget();
+}
+
+// Toast : texte et visibilité (voir `src/toast.rs`).
+export global ToastState {
+    in-out property <string> text;
+    in-out property <bool> visible;
+}

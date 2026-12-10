@@ -1,0 +1,93 @@
+// Cartes de collection (maquette Accueil, « Vos playlists ») : icône au trait, nom, nombre de
+// titres, sur une carte de verre. `CollectionGrid` les range sur deux colonnes.
+import { Theme } from "../theme.slint";
+import { Glyph, Icons } from "../icons.slint";
+import { PlaylistItem } from "../types.slint";
+import { GlassCard } from "glass.slint";
+import { Icon } from "icon.slint";
+
+export component CollectionCard inherits GlassCard {
+    in property <Glyph> glyph;
+    in property <string> title;
+    in property <string> subtitle;
+    // Icône à l'encre foncée (favoris) plutôt qu'en couleur d'accent.
+    in property <bool> dark-icon;
+    callback clicked;
+    height: 98px;
+    pressed: ta.pressed;
+    // Boîte de 30 points : le dessin en fait 22, comme sur la maquette.
+    Icon {
+        x: 18px;
+        y: 12px;
+        size: 30px;
+        weight: 1.6;
+        glyph: root.glyph;
+        tint: root.dark-icon ? Theme.text : Theme.accent;
+    }
+    Text {
+        x: 22px;
+        y: 46px;
+        width: parent.width - 34px;
+        height: 22px;
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 22px;
+        y: 69px;
+        width: parent.width - 34px;
+        height: 20px;
+        text: root.subtitle;
+        color: Theme.text-secondary;
+        font-size: Theme.font-small + 0.5px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Les favoris puis les playlists, sur deux colonnes. `limit` : nombre maximal de cartes
+// (0 : toutes).
+export component CollectionGrid inherits Rectangle {
+    in property <[PlaylistItem]> playlists;
+    in property <int> favorites-count;
+    in property <int> limit;
+    callback open-favorites();
+    callback open-playlist(int);
+    property <length> gap-x: 9px;
+    property <length> gap-y: 10px;
+    property <length> cell: (self.width - root.gap-x) / 2;
+    property <int> shown: root.limit > 0 ? min(root.limit - 1, root.playlists.length) : root.playlists.length;
+    pure function titles(n: int) -> string {
+        return n + (n > 1 ? " titres" : " titre");
+    }
+    pure function emblem(id: int) -> Glyph {
+        return mod(id, 4) == 0 ? Icons.waves : (mod(id, 4) == 1 ? Icons.sun : (mod(id, 4) == 2 ? Icons.moon : Icons.notes));
+    }
+    height: ceil((root.shown + 1) / 2) * (98px + root.gap-y) - root.gap-y;
+    for p[i] in root.playlists: CollectionCard {
+        visible: i < root.shown;
+        x: mod(i, 2) * (root.cell + root.gap-x);
+        y: floor(i / 2) * (98px + root.gap-y);
+        width: root.cell;
+        glyph: root.emblem(p.id);
+        title: p.name;
+        subtitle: root.titles(p.count);
+        clicked => { root.open-playlist(p.id); }
+    }
+    // Les favoris ferment la marche, comme sur la maquette.
+    CollectionCard {
+        x: mod(root.shown, 2) * (root.cell + root.gap-x);
+        y: floor(root.shown / 2) * (98px + root.gap-y);
+        width: root.cell;
+        glyph: Icons.heart;
+        dark-icon: true;
+        title: "Favoris";
+        subtitle: root.titles(root.favorites-count);
+        clicked => { root.open-favorites(); }
+    }
+}

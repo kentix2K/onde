@@ -1,6 +1,9 @@
 //! Pochettes côté UI : un thread décode les miniatures (fichiers JPEG du cache disque) et le
 //! thread UI les garde dans un cache **plafonné en octets** (moins récemment utilisées
 //! évincées). Rien n'est jamais lu ni décodé sur le thread UI.
+//!
+//! Un album sans image reçoit une pochette **calculée** (`art.rs` : vagues et lune du thème),
+//! dessinée par le même thread, en petite taille, et rangée dans le même cache.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -11,8 +14,21 @@ use onde_library::covers::{cache_key, cover_source, decode_rgb, thumb_path};
 use onde_library::{AlbumId, Library};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 
+use crate::art::{self, ArtStyle};
+
 /// Plafond du cache d'images (plus bas que sur PC : liste de pochettes plus petite).
 pub const CAP_BYTES: usize = 6 * 1024 * 1024;
+
+/// Taille des petites miniatures (lignes de morceaux, mini-lecteur).
+pub const SMALL: u32 = 64;
+
+/// Part du cache laissée aux petites miniatures : une longue liste que l'on fait défiler en
+/// demande des centaines, il n'en faut que quelques dizaines à la fois (12 Ko chacune).
+const SMALL_CAP_BYTES: usize = 1024 * 1024;
+
+/// Côté des pochettes calculées pour une grande demande : le dessin est flou par nature
+/// (dégradés, bords adoucis), l'agrandir à l'affichage ne se voit pas ; 77 Ko au lieu de 197.
+const ART_LARGE: u32 = 160;
 
 pub struct Request {
     pub lib: Arc<Library>,
@@ -23,12 +39,16 @@ pub struct Request {
 pub struct Loaded {
     pub album: AlbumId,
     pub size: u32,
-    pub rgb: Option<onde_library::covers::Rgb>,
+    pub rgb: onde_library::covers::Rgb,
+    /// Pochette calculée (l'album n'a pas d'image, ou sa miniature n'existe pas encore).
+    pub generated: bool,
 }
 
 /// Démarre le thread de décodage. Chaque miniature décodée est passée à `deliver`.
+/// `style` : ambiances des pochettes calculées (celles du thème).
 pub fn spawn_loader(
     cover_dir: PathBuf,
+    style: ArtStyle,
     deliver: impl Fn(Loaded) + Send + 'static,
 ) -> Sender<Request> {
     let (tx, rx): (Sender<Request>, Receiver<Request>) = crossbeam_channel::unbounded();
@@ -47,27 +67,41 @@ pub fn spawn_loader(
                 let key = *keys
                     .entry(req.album)
                     .or_insert_with(|| cover_source(&req.lib, req.album).map(|s| cache_key(&s)));
-                let rgb = key
+                let decoded = key
                     .and_then(|k| std::fs::read(thumb_path(&cover_dir, k, req.size)).ok())
                     .and_then(|bytes| decode_rgb(&bytes).ok());
+                let generated = decoded.is_none();
+                let rgb = decoded.unwrap_or_else(|| {
+                    let side = if req.size <= SMALL { SMALL } else { ART_LARGE };
+                    art::render(art::seed_for(&req.lib, req.album), side, &style)
+                });
                 deliver(Loaded {
                     album: req.album,
                     size: req.size,
                     rgb,
+                    generated,
                 });
             }
         });
     tx
 }
 
+struct Entry {
+    image: Image,
+    /// Dernière utilisation (compteur du cache).
+    used: u64,
+    bytes: usize,
+    generated: bool,
+}
+
 /// Cache d'images du thread UI.
 pub struct CoverUi {
     tx: Sender<Request>,
-    entries: HashMap<(AlbumId, u32), (Image, u64, usize)>,
-    /// Demandes en cours, et albums sans miniature disponible (pour ne pas redemander).
+    entries: HashMap<(AlbumId, u32), Entry>,
+    /// Demandes en cours (pour ne pas redemander).
     pending: HashSet<(AlbumId, u32)>,
-    missing: HashSet<(AlbumId, u32)>,
     used: usize,
+    used_small: usize,
     tick: u64,
 }
 
@@ -77,8 +111,8 @@ impl CoverUi {
             tx,
             entries: HashMap::new(),
             pending: HashSet::new(),
-            missing: HashSet::new(),
             used: 0,
+            used_small: 0,
             tick: 0,
         }
     }
@@ -87,12 +121,11 @@ impl CoverUi {
     pub fn get(&mut self, lib: &Arc<Library>, album: AlbumId, size: u32) -> Option<Image> {
         self.tick += 1;
         let key = (album, size);
-        if let Some((img, t, _)) = self.entries.get_mut(&key) {
-            *t = self.tick;
-            return Some(img.clone());
+        if let Some(e) = self.entries.get_mut(&key) {
+            e.used = self.tick;
+            return Some(e.image.clone());
         }
-        if !self.pending.contains(&key) && !self.missing.contains(&key) {
-            self.pending.insert(key);
+        if self.pending.insert(key) {
             let _ = self.tx.send(Request {
                 lib: lib.clone(),
                 album,
@@ -102,42 +135,81 @@ impl CoverUi {
         None
     }
 
-    /// Réception d'une miniature décodée. Renvoie `true` si une image a été ajoutée.
+    /// Réception d'une miniature décodée ou calculée. Renvoie `true` si une image a été
+    /// ajoutée.
     pub fn deliver(&mut self, l: Loaded) -> bool {
         let key = (l.album, l.size);
         self.pending.remove(&key);
-        let Some(rgb) = l.rgb else {
-            self.missing.insert(key);
-            return false;
-        };
+        let rgb = l.rgb;
         let buf =
             SharedPixelBuffer::<Rgb8Pixel>::clone_from_slice(&rgb.pixels, rgb.width, rgb.height);
         let bytes = rgb.pixels.len();
         self.tick += 1;
-        self.entries
-            .insert(key, (Image::from_rgb8(buf), self.tick, bytes));
+        self.remove(key);
+        self.entries.insert(
+            key,
+            Entry {
+                image: Image::from_rgb8(buf),
+                used: self.tick,
+                bytes,
+                generated: l.generated,
+            },
+        );
         self.used += bytes;
-        while self.used > CAP_BYTES && self.entries.len() > 1 {
-            let Some((&oldest, _)) = self.entries.iter().min_by_key(|(_, (_, t, _))| *t) else {
-                break;
-            };
-            if let Some((_, _, b)) = self.entries.remove(&oldest) {
-                self.used -= b;
-            }
+        if l.size <= SMALL {
+            self.used_small += bytes;
         }
+        while self.used_small > SMALL_CAP_BYTES && self.evict_oldest(true) {}
+        while self.used > CAP_BYTES && self.entries.len() > 1 && self.evict_oldest(false) {}
         true
     }
 
-    /// De nouvelles miniatures ont été générées : on peut redemander les absentes.
+    fn remove(&mut self, key: (AlbumId, u32)) {
+        if let Some(e) = self.entries.remove(&key) {
+            self.used -= e.bytes;
+            if key.1 <= SMALL {
+                self.used_small -= e.bytes;
+            }
+        }
+    }
+
+    /// Évince l'image la moins récemment utilisée (parmi les petites seulement si
+    /// `small_only`). Renvoie `false` s'il n'y avait rien à évincer.
+    fn evict_oldest(&mut self, small_only: bool) -> bool {
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|(key, _)| !small_only || key.1 <= SMALL)
+            .min_by_key(|(_, e)| e.used)
+            .map(|(&key, _)| key);
+        match oldest {
+            Some(key) => {
+                self.remove(key);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// De nouvelles miniatures ont été générées sur le disque : les pochettes calculées sont
+    /// oubliées, pour que les albums qui ont maintenant une vraie image la reçoivent.
     pub fn forget_missing(&mut self) {
-        self.missing.clear();
+        let generated: Vec<(AlbumId, u32)> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.generated)
+            .map(|(&key, _)| key)
+            .collect();
+        for key in generated {
+            self.remove(key);
+        }
     }
 
     /// Fenêtre réduite / nouvel index : on libère toutes les images.
     pub fn clear(&mut self) {
         self.entries = HashMap::new();
         self.pending.clear();
-        self.missing.clear();
         self.used = 0;
+        self.used_small = 0;
     }
 }

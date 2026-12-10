@@ -1,0 +1,38 @@
+// Données échangées entre Rust et l'interface (une structure par sorte de ligne).
+
+export struct TrackRow {
+    title: string,
+    artist: string,
+    duration: string,
+    playing: bool,
+    favorite: bool,
+    // Pochette de l'album (64 px) ; `has-cover` est faux tant qu'elle n'est pas chargée.
+    cover: image,
+    has-cover: bool,
+}
+
+export struct AlbumCell {
+    id: int,
+    title: string,
+    artist: string,
+    cover: image,
+    has-cover: bool,
+}
+
+export struct AlbumRow {
+    cells: [AlbumCell],
+}
+
+export struct PlaylistItem {
+    id: int,
+    name: string,
+    count: int,
+}
+
+// Un morceau de la file d'attente (`id` : identifiant du morceau, vérifié au retrait).
+export struct QueueRow {
+    id: int,
+    title: string,
+    artist: string,
+    duration: string,
+}

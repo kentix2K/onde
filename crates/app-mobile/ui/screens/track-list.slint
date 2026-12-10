@@ -1,0 +1,51 @@
+// Vue détail : les morceaux d'un album, d'une playlist ou les favoris, ouverte par-dessus un
+// onglet (`NavState.detail`). Bouton retour, bouton « Lire ». (Écran sans maquette : il
+// reprend les composants de la maquette Bibliothèque.)
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { NavState, LibraryState } from "../state.slint";
+import { Screen, ScreenHeader, EmptyState } from "../components/screen.slint";
+import { PillButton } from "../components/buttons.slint";
+import { ListView } from "../components/lists.slint";
+import { TrackItem } from "../components/track-item.slint";
+
+export component TrackListScreen inherits Screen {
+    VerticalLayout {
+        padding-top: root.safe-top;
+        ScreenHeader {
+            back: true;
+            title: NavState.list-title;
+            subtitle: NavState.list-subtitle;
+            back-clicked => { NavState.back(); }
+            if LibraryState.tracks.length > 0: PillButton {
+                y: (Theme.touch - self.height) / 2;
+                text: "Lire";
+                glyph: Icons.play;
+                has-icon: true;
+                checked: true;
+                haptic: true;
+                clicked => { LibraryState.play-all(); }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            ListView {
+                bottom-inset: root.bottom-inset;
+                content-y <=> LibraryState.tracks-scroll;
+                for row[i] in LibraryState.tracks: TrackItem {
+                    track: row;
+                    index: i;
+                    last: i == LibraryState.tracks.length - 1;
+                    bottom-inset: root.bottom-inset;
+                    play => { LibraryState.play-track(i); }
+                    queue-next(index) => { LibraryState.queue-track(index); }
+                    more => { LibraryState.menu-row = i; }
+                }
+            }
+            if LibraryState.tracks.length == 0: EmptyState {
+                height: parent.height - root.bottom-inset;
+                text: "Aucun morceau ici pour l'instant.";
+            }
+        }
+    }
+}

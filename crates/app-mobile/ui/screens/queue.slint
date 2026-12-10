@@ -1,0 +1,222 @@
+// Écran « File d'attente » : le morceau en cours puis la suite, que l'on peut réordonner
+// (poignée à droite), alléger (balayage vers la gauche) ou vider. Logique côté Rust :
+// `src/app/queue_view.rs`. Gestes : voir RESUME.md, section 9 quater.
+import { Theme } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
+import { Icons } from "../icons.slint";
+import { QueueRow } from "../types.slint";
+import { PlayerState, QueueState } from "../state.slint";
+import { Overlay, SectionHeader } from "../components/screen.slint";
+import { GlassCard, Hairline } from "../components/glass.slint";
+import { IconButton, PillButton } from "../components/buttons.slint";
+import { Icon } from "../components/icon.slint";
+import { Cover } from "../components/cover.slint";
+import { ListView, SwipeRow } from "../components/lists.slint";
+
+// Contenu d'une ligne de la file d'attente : titre, artiste, durée et poignée de déplacement.
+component QueueItem inherits Rectangle {
+    in property <QueueRow> item;
+    in property <bool> lifted;
+    HorizontalLayout {
+        padding-left: Theme.page-margin;
+        padding-right: Theme.space-l;
+        spacing: Theme.space-m;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.item.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
+            Text { text: root.item.artist + "  ·  " + root.item.duration; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
+        }
+        Icon { y: (parent.height - self.height) / 2; glyph: Icons.drag-handle; tint: root.lifted ? Theme.accent : Theme.text-faint; }
+    }
+    if !root.lifted: Hairline { x: Theme.page-margin; y: parent.height - 1px; width: parent.width - 2 * Theme.page-margin; }
+}
+
+export component QueueScreen inherits Overlay {
+    property <length> row-height: 60px;
+    property <int> count: QueueState.rows.length;
+    // Glisser-déposer : ligne saisie (-1 : aucune), position du doigt dans la liste, écart
+    // entre le doigt et le haut de la ligne au moment de la saisie.
+    property <int> drag-from: -1;
+    property <length> drag-y;
+    property <length> grab-dy;
+    property <length> ghost-y: clamp(root.drag-y - root.grab-dy, -root.row-height / 2, list.height - root.row-height / 2);
+    // Position où la ligne tomberait si on la lâchait maintenant.
+    property <int> drag-to: root.drag-from < 0 ? -1 : clamp(floor((root.ghost-y + root.row-height / 2 - list.content-y) / root.row-height), 0, root.count - 1);
+    // Doigt près d'un bord pendant le déplacement : la liste défile (-1 vers le haut, 1 vers le bas).
+    property <int> edge: root.drag-from < 0 ? 0
+        : (root.drag-y < 44px && list.content-y < 0 ? -1
+        : (root.drag-y > list.height - 44px && list.content-y > list.visible-height - list.content-height ? 1 : 0));
+
+    // La file a changé pendant un déplacement (fin de morceau) : les positions ne valent plus.
+    changed count => { root.drag-from = -1; }
+
+    VerticalLayout {
+        padding-top: root.safe-top;
+        padding-bottom: root.safe-bottom;
+        HorizontalLayout {
+            height: Theme.header-height;
+            padding-left: 6px;
+            padding-right: Theme.page-margin;
+            spacing: Theme.space-xs;
+            IconButton { y: (parent.height - self.height) / 2; glyph: Icons.down; weight: 2.2; clicked => { root.dismiss(); } }
+            Text {
+                horizontal-stretch: 1;
+                text: "File d'attente";
+                font-size: Theme.font-title;
+                font-weight: Theme.weight-bold;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.count > 0: PillButton { y: (parent.height - self.height) / 2; text: "Tout vider"; clicked => { QueueState.clear(); } }
+        }
+
+        // ---- En cours
+        Rectangle {
+            height: 76px;
+            GlassCard {
+                x: Theme.page-margin;
+                y: 2px;
+                width: parent.width - 2 * self.x;
+                height: 68px;
+                border-radius: Theme.radius-m + 2px;
+                tinted: true;
+                elevated: false;
+                HorizontalLayout {
+                    padding-left: 3px + Theme.space-s;
+                    padding-right: Theme.space-l;
+                    spacing: Theme.space-m;
+                    Cover { y: (parent.height - self.height) / 2; source: PlayerState.cover; loaded: PlayerState.has-cover; }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text { text: PlayerState.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
+                        Text { text: PlayerState.artist; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
+                    }
+                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.bars; size: 20px; tint: Theme.accent; }
+                }
+            }
+        }
+        Rectangle {
+            height: 44px;
+            SectionHeader {
+                x: Theme.page-margin;
+                width: parent.width - 2 * Theme.page-margin;
+                text: root.count > 0 ? "À suivre  ·  " + root.count : "À suivre";
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            list := ListView {
+                scrubber: false;
+                for row[i] in QueueState.rows: Rectangle {
+                    // Pendant un déplacement, les lignes entre le départ et l'arrivée
+                    // glissent d'un cran pour ouvrir la place.
+                    property <length> slide: root.drag-from < 0 || i == root.drag-from ? 0px
+                        : (i > root.drag-from && i <= root.drag-to ? -root.row-height
+                        : (i < root.drag-from && i >= root.drag-to ? root.row-height : 0px));
+                    height: root.row-height;
+                    SwipeRow {
+                        y: parent.slide;
+                        height: root.row-height;
+                        opacity: i == root.drag-from ? 0 : 1;
+                        enabled: root.drag-from < 0;
+                        to-left: true;
+                        dismiss: true;
+                        tint: Theme.danger;
+                        on-tint: Theme.on-danger;
+                        glyph: Icons.delete;
+                        label: "Retirer";
+                        key: row.id;
+                        committed(id) => { QueueState.remove(i, id); }
+                        tapped => { QueueState.play(i); }
+                        // Au lâcher, les lignes reprennent leur place d'un coup : le
+                        // contenu de la file vient d'être mis à jour dans le même temps.
+                        animate y { duration: root.drag-from >= 0 ? 140ms : 0ms; easing: ease-out; }
+                        QueueItem { item: row; }
+                    }
+                }
+            }
+
+            if root.count == 0: Text {
+                x: 32px;
+                width: parent.width - 64px;
+                text: "Rien à suivre.\n\nDans une liste, glisse un morceau vers la droite pour l'ajouter ici.";
+                color: Theme.text-secondary;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            // Ligne en cours de déplacement : elle suit le doigt par-dessus la liste.
+            if root.drag-from >= 0: Rectangle {
+                x: 6px;
+                y: root.ghost-y;
+                width: parent.width - 12px;
+                height: root.row-height;
+                border-radius: Theme.radius-m;
+                border-width: Theme.border;
+                border-color: Theme.glass-border;
+                background: Theme.bg-top;
+                drop-shadow-blur: Theme.shadow-blur;
+                drop-shadow-offset-y: Theme.shadow-y;
+                drop-shadow-color: Theme.shadow;
+                QueueItem {
+                    x: -6px;
+                    width: parent.width + 12px;
+                    item: QueueState.rows[root.drag-from];
+                    lifted: true;
+                }
+            }
+
+            // Poignées : une bande tactile posée devant la liste, pour que le déplacement
+            // commence dès l'appui (à l'intérieur de la liste, l'appui serait retenu 100 ms
+            // puis repris par le défilement).
+            TouchArea {
+                x: parent.width - self.width;
+                width: 56px;
+                enabled: root.count > 0;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        let at = self.mouse-y - list.content-y;
+                        let index = floor(at / root.row-height);
+                        if (index >= 0 && index < root.count) {
+                            root.grab-dy = at - index * root.row-height;
+                            root.drag-y = self.mouse-y;
+                            root.drag-from = index;
+                            Gesture.haptic();
+                        }
+                    } else if (e.kind == PointerEventKind.up && root.drag-from >= 0) {
+                        if (root.drag-to != root.drag-from) {
+                            QueueState.move(root.drag-from, root.drag-to);
+                        }
+                        root.drag-from = -1;
+                    } else if (e.kind == PointerEventKind.cancel) {
+                        root.drag-from = -1;
+                    }
+                }
+                moved => {
+                    if (root.drag-from >= 0) {
+                        root.drag-y = self.mouse-y;
+                    }
+                }
+            }
+
+            // Défilement automatique pendant un déplacement, doigt près d'un bord. Ne tourne
+            // que dans ce cas (animation liée à un geste en cours, 500 points par seconde).
+            Timer {
+                interval: 16ms;
+                running: root.edge != 0;
+                triggered => {
+                    list.content-y = clamp(list.content-y - root.edge * 8px, min(0px, list.visible-height - list.content-height), 0px);
+                }
+            }
+        }
+    }
+}

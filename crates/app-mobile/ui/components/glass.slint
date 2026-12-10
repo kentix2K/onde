@@ -1,0 +1,52 @@
+// Surfaces « verre » du thème.
+//   - `GlassCard` : carte de verre (voile clair en dégradé, liseré, ombre douce). Pas de flou
+//     (une carte dans une liste qui défile serait refiltrée à chaque image).
+//   - `GlassBar`  : barre flottante avec flou d'arrière-plan (`Theme.glass-blur`). À réserver
+//     à la barre d'onglets et au mini-lecteur : le flou relit les pixels dessous à chaque
+//     redessin de sa zone. Sans flou (jeton à 0, ou rendu logiciel sur PC), repli en aplat
+//     presque opaque.
+//   - `Hairline`  : filet de séparation.
+import { Theme, Motion } from "../theme.slint";
+
+export component GlassCard inherits Rectangle {
+    // Version plus couvrante (champ de saisie, élément posé sur une autre carte).
+    in property <bool> strong;
+    // Carte mise en avant (sélection) : teinte d'accent.
+    in property <bool> tinted;
+    // Voile quand la carte est pressée (pour une carte cliquable : `pressed: ta.pressed`).
+    in property <bool> pressed;
+    // Ombre douce sous la carte.
+    in property <bool> elevated: true;
+    border-radius: Theme.radius-l;
+    border-width: Theme.border;
+    border-color: Theme.glass-border;
+    background: root.tinted ? Theme.accent-tint : (root.strong ? Theme.glass-strong : Theme.glass);
+    drop-shadow-blur: root.elevated ? Theme.shadow-blur : 0px;
+    drop-shadow-offset-y: root.elevated ? Theme.shadow-y : 0px;
+    drop-shadow-color: root.elevated ? Theme.shadow : transparent;
+    if root.pressed: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.pressed;
+    }
+    @children
+}
+
+export component GlassBar inherits Rectangle {
+    // Ombre douce sous la barre. Seulement sans flou : sous un voile translucide, l'ombre
+    // se verrait au travers.
+    in property <bool> elevated;
+    border-radius: 0px;
+    border-width: Theme.border;
+    border-color: Theme.glass-border;
+    background: Theme.bar;
+    backdrop-blur: Theme.glass-blur;
+    drop-shadow-blur: root.elevated && Theme.glass-blur == 0 ? Theme.shadow-blur : 0px;
+    drop-shadow-offset-y: root.elevated && Theme.glass-blur == 0 ? Theme.shadow-y : 0px;
+    drop-shadow-color: root.elevated && Theme.glass-blur == 0 ? Theme.shadow : transparent;
+    @children
+}
+
+export component Hairline inherits Rectangle {
+    height: 1px;
+    background: Theme.separator;
+}
