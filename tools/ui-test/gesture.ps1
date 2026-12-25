@@ -8,6 +8,7 @@
 #   click X Y          clic gauche
 #   down X Y           appuie (bouton gauche maintenu)
 #   move X Y [MS]      glisse jusqu'à X,Y en MS millisecondes (défaut 150), un pas toutes les ~8 ms
+#   text TEXTE         tape du texte dans le champ actif
 #   up                 relâche à la dernière position
 param([string]$script, [string]$Proc = "onde")
 Add-Type -Path "$PSScriptRoot\findwin.cs"
@@ -30,6 +31,13 @@ foreach ($cmd in $script.Split(';')) {
   $p = $cmd.Trim() -split '\s+'
   switch ($p[0]) {
     "" { }
+    "text" {
+      foreach ($c in ($cmd.Trim().Substring(5)).ToCharArray()) {
+        $vk = [int][char]::ToUpper($c)
+        Post 0x0100 $vk ([IntPtr]1); Post 0x0102 ([int]$c) ([IntPtr]1); Start-Sleep -Milliseconds 20
+        Post 0x0101 $vk ([IntPtr]0xC0000001); Start-Sleep -Milliseconds 40
+      }
+    }
     "wait" { Start-Sleep -Milliseconds ([int]$p[1]) }
     "shot" { Shot $p[1] }
     "click" {

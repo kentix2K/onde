@@ -1,0 +1,40 @@
+// Forme d'onde du morceau (maquette « Lecture en cours ») : une barre par tranche de temps,
+// orange pour ce qui est déjà joué. Le doigt la parcourt pour se déplacer dans le morceau ; la
+// position n'est envoyée qu'au relâchement.
+//
+// Deux tracés seulement (barres éteintes, puis barres allumées coupées à la position), et la
+// coupe avance barre par barre : rien n'est redessiné entre deux barres.
+import { Theme } from "../theme.slint";
+import { PlayerState } from "../state.slint";
+import { ScrubArea } from "inputs.slint";
+
+component Bars inherits Path {
+    viewbox-width: PlayerState.wave-bars * 4;
+    viewbox-height: 32;
+    commands: PlayerState.wave;
+    stroke-width: 2.4px;
+    stroke-line-cap: round;
+}
+
+export component Waveform inherits Rectangle {
+    out property <bool> dragging: scrub.dragging;
+    property <float> played: PlayerState.duration > 0 ? clamp(PlayerState.position / PlayerState.duration, 0, 1) : 0;
+    // Part du morceau sous le doigt (0 à 1), ou jouée.
+    out property <float> ratio: root.dragging ? scrub.ratio : root.played;
+    property <int> lit: round(root.ratio * PlayerState.wave-bars);
+    // `Path` garde les proportions de sa boîte et retire l'épaisseur du trait de sa taille.
+    height: (root.width - 2.4px) * 32 / (PlayerState.wave-bars * 4) + 2.4px;
+
+    Bars { width: root.width; height: root.height; stroke: Theme.wave-idle; }
+    Rectangle {
+        x: 0px;
+        width: root.width * root.lit / PlayerState.wave-bars;
+        clip: true;
+        Bars { x: 0px; width: root.width; height: root.height; stroke: Theme.accent; }
+    }
+    scrub := ScrubArea {
+        y: (parent.height - self.height) / 2;
+        height: 48px;
+        released(r) => { PlayerState.seek(r * PlayerState.duration); }
+    }
+}

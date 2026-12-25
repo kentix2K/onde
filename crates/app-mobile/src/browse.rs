@@ -1,9 +1,9 @@
 //! Listes de l'onglet Bibliothèque et chiffres de l'Accueil, calculés **hors du thread UI**.
 //!
 //! Tout ce qui demande de parcourir la bibliothèque entière passe par le thread
-//! `onde-browse` : filtrer la liste par le champ de recherche, la trier autrement que par un
+//! `onde-browse` : trier la liste autrement que par un
 //! ordre déjà rangé dans l'index, regrouper par artiste ou par dossier, découper par initiale
-//! (index alphabétique A–Z), additionner la taille des fichiers, trouver les albums arrivés
+//! (index alphabétique A–Z), trouver les albums arrivés
 //! le plus récemment. Le thread dort sur son canal (aucun réveil sans demande) et ne traite
 //! que la dernière demande de chaque sorte.
 //!
@@ -15,12 +15,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crossbeam_channel::{Receiver, Sender};
-use onde_library::{AlbumId, Library, TrackId, TrackSort, WordFilter, collation_key};
+use onde_library::{AlbumId, Library, TrackId, TrackSort, collation_key};
 
 /// Nombre d'albums du carrousel « Ajoutés récemment ».
 pub const RECENT_ALBUMS: usize = 8;
 
-/// Ce que montre l'onglet Bibliothèque (contrôle segmenté, mêmes numéros côté interface).
+/// Ce que montre la Bibliothèque (rangée de pastilles, mêmes numéros côté interface).
+///
+/// `All` (favoris, playlists, albums) et `Playlists` n'ont rien à calculer : l'appli les
+/// remplit elle-même (`app/library_view.rs`), elles ne passent pas par ce thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum View {
     #[default]
@@ -28,6 +31,8 @@ pub enum View {
     Albums,
     Artists,
     Folders,
+    All,
+    Playlists,
 }
 
 impl View {
@@ -36,6 +41,8 @@ impl View {
             1 => View::Albums,
             2 => View::Artists,
             3 => View::Folders,
+            4 => View::All,
+            5 => View::Playlists,
             _ => View::Tracks,
         }
     }
@@ -46,6 +53,8 @@ impl View {
             View::Albums => 1,
             View::Artists => 2,
             View::Folders => 3,
+            View::All => 4,
+            View::Playlists => 5,
         }
     }
 
@@ -58,6 +67,7 @@ impl View {
             View::Tracks => 5,
             View::Albums => 3,
             View::Artists | View::Folders => 2,
+            View::All | View::Playlists => 1,
         }
     }
 
@@ -67,16 +77,16 @@ impl View {
             View::Tracks => sort <= 2,
             View::Albums => sort <= 1,
             View::Artists | View::Folders => sort == 0,
+            View::All | View::Playlists => false,
         }
     }
 }
 
-/// Une liste demandée : vue, ordre de tri (numéro dans le menu de la vue), texte du filtre.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Une liste demandée : vue, ordre de tri (numéro dans le menu de la vue).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListQuery {
     pub view: View,
     pub sort: u8,
-    pub filter: String,
 }
 
 /// Un artiste ou un dossier.
@@ -123,8 +133,6 @@ pub struct Listing {
 /// Chiffres de la bibliothèque.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Stats {
-    /// Taille totale des fichiers de musique (octets).
-    pub bytes: u64,
     /// Nombre de dossiers qui contiennent au moins un morceau.
     pub folders: usize,
     /// Albums arrivés le plus récemment sur l'appareil, du plus récent au plus ancien.
@@ -161,8 +169,8 @@ pub fn spawn(places: Places, deliver: impl Fn(Out) + Send + 'static) -> Sender<M
         .name("onde-browse".into())
         .spawn(move || {
             while let Ok(first) = rx.recv() {
-                // Seule la dernière demande de chaque sorte compte (frappe rapide dans le
-                // champ de filtre, index remplacé pendant un calcul).
+                // Seule la dernière demande de chaque sorte compte (changement de vue
+                // rapide, index remplacé pendant un calcul).
                 let (mut stats, mut list) = (None, None);
                 let mut sort_in = |m: Msg| match m {
                     Msg::Stats(lib) => stats = Some(lib),
@@ -248,7 +256,6 @@ impl<'a> Arrival<'a> {
 }
 
 fn compute_stats(lib: &Library, places: &Places) -> Stats {
-    let bytes = lib.tracks().iter().map(|t| t.size).sum();
     let mut folders: Vec<u32> = lib.tracks().iter().map(|t| t.folder).collect();
     folders.sort_unstable();
     folders.dedup();
@@ -258,7 +265,6 @@ fn compute_stats(lib: &Library, places: &Places) -> Stats {
     recent.sort_by_key(|&a| std::cmp::Reverse(arrival.get(a as usize).copied().unwrap_or(0)));
     recent.truncate(RECENT_ALBUMS);
     Stats {
-        bytes,
         folders: folders.len(),
         recent_albums: recent,
     }
@@ -304,11 +310,10 @@ fn initial(text: &str, strip_article: bool) -> char {
 
 fn listing(lib: &Library, places: &Places, query: ListQuery) -> Listing {
     let sort = query.sort.min(query.view.sort_count() - 1);
-    let mut filter = WordFilter::new(&query.filter);
     let alphabetical = query.view.alphabetical(sort);
     let (items, letters) = match query.view {
         View::Tracks => {
-            let ids = tracks(lib, places, sort, &mut filter);
+            let ids = tracks(lib, places, sort);
             let letters = alphabetical.then(|| {
                 letter_rows(ids.iter().filter_map(|&id| {
                     let t = lib.track(id)?;
@@ -322,7 +327,7 @@ fn listing(lib: &Library, places: &Places, query: ListQuery) -> Listing {
             (Items::Tracks(ids), letters)
         }
         View::Albums => {
-            let ids = albums(lib, places, sort, &mut filter);
+            let ids = albums(lib, places, sort);
             let letters = alphabetical.then(|| {
                 letter_rows(ids.iter().filter_map(|&a| {
                     let rec = lib.album(a)?;
@@ -336,7 +341,7 @@ fn listing(lib: &Library, places: &Places, query: ListQuery) -> Listing {
             (Items::Albums(ids), letters)
         }
         View::Artists => {
-            let groups = artists(lib, sort, &mut filter);
+            let groups = artists(lib, sort);
             let letters = alphabetical.then(|| {
                 letter_rows(groups.iter().map(|g| {
                     let name = lib.artists().get(g.id as usize).map_or(0, |a| a.name);
@@ -346,11 +351,12 @@ fn listing(lib: &Library, places: &Places, query: ListQuery) -> Listing {
             (Items::Groups(groups), letters)
         }
         View::Folders => {
-            let groups = folders(lib, places, sort, &mut filter);
+            let groups = folders(lib, places, sort);
             let letters =
                 alphabetical.then(|| letter_rows(groups.iter().map(|g| initial(&g.label, false))));
             (Items::Groups(groups), letters)
         }
+        View::All | View::Playlists => (Items::Groups(Vec::new()), None),
     };
     Listing {
         query: ListQuery { sort, ..query },
@@ -359,7 +365,7 @@ fn listing(lib: &Library, places: &Places, query: ListQuery) -> Listing {
     }
 }
 
-fn tracks(lib: &Library, places: &Places, sort: u8, filter: &mut WordFilter) -> Vec<TrackId> {
+fn tracks(lib: &Library, places: &Places, sort: u8) -> Vec<TrackId> {
     let base = lib.sorted(match sort {
         0 => TrackSort::Title,
         1 => TrackSort::Artist,
@@ -367,19 +373,7 @@ fn tracks(lib: &Library, places: &Places, sort: u8, filter: &mut WordFilter) -> 
         3 => TrackSort::Duration,
         _ => TrackSort::Added,
     });
-    let mut ids: Vec<TrackId> = if filter.is_empty() {
-        base.to_vec()
-    } else {
-        base.iter()
-            .copied()
-            .filter(|&id| {
-                lib.track(id).is_some_and(|t| {
-                    let album = lib.album(t.album).map_or("", |a| lib.str(a.title));
-                    filter.matches(&[lib.str(t.title), lib.str(t.artist), album])
-                })
-            })
-            .collect()
-    };
+    let mut ids: Vec<TrackId> = base.to_vec();
     if sort == 4 {
         // Arrivée sur l'appareil, du plus récent au plus ancien. Le tri est stable : à date
         // égale, l'ordre de l'index (albums groupés, dans l'ordre des pistes) est gardé.
@@ -389,16 +383,8 @@ fn tracks(lib: &Library, places: &Places, sort: u8, filter: &mut WordFilter) -> 
     ids
 }
 
-fn albums(lib: &Library, places: &Places, sort: u8, filter: &mut WordFilter) -> Vec<AlbumId> {
-    let mut ids: Vec<AlbumId> = lib
-        .albums_by_title()
-        .iter()
-        .copied()
-        .filter(|&a| {
-            lib.album(a)
-                .is_some_and(|rec| filter.matches(&[lib.str(rec.title), lib.str(rec.artist)]))
-        })
-        .collect();
+fn albums(lib: &Library, places: &Places, sort: u8) -> Vec<AlbumId> {
+    let mut ids: Vec<AlbumId> = lib.albums_by_title().to_vec();
     match sort {
         1 => ids.sort_by_cached_key(|&a| {
             collation_key(lib.album(a).map_or("", |rec| lib.str(rec.artist)), true)
@@ -457,18 +443,8 @@ pub fn artist_groups(lib: &Library, artists: &[u32]) -> Vec<Group> {
         .collect()
 }
 
-fn artists(lib: &Library, sort: u8, filter: &mut WordFilter) -> Vec<Group> {
-    let kept: Vec<u32> = lib
-        .artists_by_name()
-        .iter()
-        .copied()
-        .filter(|&a| {
-            lib.artists()
-                .get(a as usize)
-                .is_some_and(|rec| filter.matches(&[lib.str(rec.name)]))
-        })
-        .collect();
-    let mut groups = artist_groups(lib, &kept);
+fn artists(lib: &Library, sort: u8) -> Vec<Group> {
+    let mut groups = artist_groups(lib, lib.artists_by_name());
     if sort == 1 {
         groups.sort_by_key(|g| std::cmp::Reverse(g.tracks));
     }
@@ -500,7 +476,7 @@ pub fn folder_label(path: &str, places: &Places) -> String {
         })
 }
 
-fn folders(lib: &Library, places: &Places, sort: u8, filter: &mut WordFilter) -> Vec<Group> {
+fn folders(lib: &Library, places: &Places, sort: u8) -> Vec<Group> {
     // (nombre de morceaux, album du premier morceau) de chaque dossier, dans l'ordre des albums.
     let mut found: HashMap<u32, (u32, AlbumId)> = HashMap::new();
     for &id in lib.sorted(TrackSort::Album) {
@@ -510,15 +486,15 @@ fn folders(lib: &Library, places: &Places, sort: u8, filter: &mut WordFilter) ->
     }
     let mut groups: Vec<Group> = found
         .into_iter()
-        .filter_map(|(folder, (tracks, cover))| {
+        .map(|(folder, (tracks, cover))| {
             let label = folder_label(lib.folder_path(folder), places);
-            filter.matches(&[&label]).then_some(Group {
+            Group {
                 id: folder,
                 label,
                 tracks,
                 albums: 0,
                 cover,
-            })
+            }
         })
         .collect();
     groups.sort_by_cached_key(|g| (collation_key(&g.label, false), g.id));
@@ -577,16 +553,15 @@ mod tests {
     }
 
     #[test]
-    fn track_lists_follow_the_sort_and_the_filter() {
+    fn track_lists_follow_the_sort() {
         let lib = onde_library::index::synthetic(300);
         let p = places();
-        let q = |sort, filter: &str| ListQuery {
+        let q = |sort| ListQuery {
             view: View::Tracks,
             sort,
-            filter: filter.into(),
         };
-        // Sans filtre : l'ordre précalculé de l'index, et un index alphabétique.
-        let l = listing(&lib, &p, q(0, ""));
+        // L'ordre précalculé de l'index, et un index alphabétique.
+        let l = listing(&lib, &p, q(0));
         assert_eq!(
             l.items,
             Items::Tracks(lib.sorted(TrackSort::Title).to_vec())
@@ -597,33 +572,16 @@ mod tests {
             "lettres croissantes"
         );
         // Par durée : pas d'index alphabétique.
-        assert!(listing(&lib, &p, q(3, "")).letters.is_none());
-        // Le filtre garde l'ordre de la liste et ne garde que ce qui correspond.
-        let title = lib.str(lib.tracks()[0].title).to_string();
-        let Items::Tracks(found) = listing(&lib, &p, q(1, &title)).items else {
-            panic!("liste de morceaux attendue");
-        };
-        assert!(found.contains(&0));
-        let order: Vec<TrackId> = lib
-            .sorted(TrackSort::Artist)
-            .iter()
-            .copied()
-            .filter(|id| found.contains(id))
-            .collect();
-        assert_eq!(found, order);
+        assert!(listing(&lib, &p, q(3)).letters.is_none());
         // Un ordre de tri hors limites est ramené au dernier de la vue.
-        assert_eq!(listing(&lib, &p, q(99, "")).query.sort, 4);
+        assert_eq!(listing(&lib, &p, q(99)).query.sort, 4);
     }
 
     #[test]
     fn groups_count_their_tracks() {
         let lib = onde_library::index::synthetic(300);
         let p = places();
-        let q = |view, sort| ListQuery {
-            view,
-            sort,
-            filter: String::new(),
-        };
+        let q = |view, sort| ListQuery { view, sort };
         let Items::Groups(artists) = listing(&lib, &p, q(View::Artists, 0)).items else {
             panic!("artistes attendus");
         };
@@ -644,10 +602,6 @@ mod tests {
         assert_eq!(folders.iter().map(|g| g.tracks).sum::<u32>(), 300);
         let stats = compute_stats(&lib, &p);
         assert_eq!(stats.folders, folders.len());
-        assert_eq!(
-            stats.bytes,
-            lib.tracks().iter().map(|t| t.size).sum::<u64>()
-        );
         assert!(stats.recent_albums.len() <= RECENT_ALBUMS);
         let Items::Albums(albums) = listing(&lib, &p, q(View::Albums, 1)).items else {
             panic!("albums attendus");

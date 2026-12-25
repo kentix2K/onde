@@ -1,0 +1,46 @@
+// Lancement (maquette `docs/design/obsidienne-5-ecrans.png`) : le logo, le nom, la colline. Une
+// demi-seconde pendant que la bibliothèque et les pochettes se chargent dessous, puis un fondu ;
+// un toucher l'écarte tout de suite. L'image du logo est produite par `tools/make-icon`.
+import { Theme } from "../theme.slint";
+import { Hill } from "../components/surface.slint";
+
+export component SplashScreen inherits Rectangle {
+    callback finished();
+    property <bool> leaving;
+    background: Theme.bg;
+    opacity: root.leaving ? 0 : 1;
+    animate opacity { duration: 160ms; easing: ease-in; }
+
+    Hill { y: parent.height * 0.70; height: parent.height * 0.36; }
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.426 - self.height / 2;
+        width: 262px;
+        height: 262px;
+        source: @image-url("../assets/logo-sphere.png");
+        image-rendering: smooth;
+    }
+    // « onde », lettres géométriques au trait.
+    Path {
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.638 - self.height / 2;
+        width: 164px;
+        height: 60px;
+        viewbox-width: 164;
+        viewbox-height: 60;
+        commands: "M4 39 a15.5 16 0 1 0 31 0 a15.5 16 0 1 0 -31 0 Z M49 55 V23.5 M49 38 C49 28 54.5 23 62 23 C69.5 23 74.5 28 74.5 37 V55 M88 39 a15.5 16 0 1 0 31 0 a15.5 16 0 1 0 -31 0 Z M119 5 V55 M132 38.5 H161 C161 29 155 23 147 23 C138 23 132 30 132 39 C132 48 138 55 147.5 55 C152.5 55 156.5 53 159 49.8";
+        stroke: Theme.text;
+        stroke-width: 5.4px;
+    }
+    TouchArea { clicked => { root.leaving = true; } }
+    Timer {
+        interval: 520ms;
+        running: !root.leaving;
+        triggered => { root.leaving = true; }
+    }
+    Timer {
+        interval: 170ms;
+        running: root.leaving;
+        triggered => { root.finished(); }
+    }
+}

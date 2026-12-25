@@ -18,9 +18,9 @@ use onde_core::{PlayQueue, Repeat};
 use onde_library::{Library, TrackId, TrackSort};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::covers_ui::{CoverUi, Loaded};
-use crate::generated::{MobileWindow, PlaylistItem};
-use crate::models::{AlbumGridModel, TracksModel, fmt_duration, or_unknown};
+use crate::covers_ui::{CoverUi, LARGE, Loaded, SMALL, Subject};
+use crate::generated::{LyricLine, MobileWindow, PlayerState};
+use crate::models::{TracksModel, fmt_duration, or_unknown};
 use crate::paths::MobilePaths;
 use crate::phone_sync::{
     SyncMsg, SyncState, spawn_discover, spawn_pair, spawn_sync, spawn_usb_sync,
@@ -41,6 +41,7 @@ mod search_view;
 mod settings;
 
 use nav::{Detail, Tab};
+pub use search_view::RECENT_SEARCHES;
 
 pub struct App {
     ui: slint::Weak<MobileWindow>,
@@ -58,8 +59,6 @@ pub struct App {
     scroll_restore: bool,
     query: String,
     tracks: Rc<TracksModel>,
-    albums: Rc<AlbumGridModel>,
-    playlists_model: Rc<VecModel<PlaylistItem>>,
     covers: Rc<RefCell<CoverUi>>,
     search_tx: crossbeam_channel::Sender<SearchMsg>,
     search_generation: u64,
@@ -73,9 +72,10 @@ pub struct App {
     /// Morceaux glissés « à lire ensuite » : (première position, position après le dernier,
     /// longueur de la file à ce moment). Sert à garder l'ordre des ajouts successifs.
     queued_next: Option<(usize, usize, usize)>,
-    /// L'utilisateur a demandé les paroles dans le lecteur plein écran.
-    lyrics_open: bool,
-    /// Paroles du morceau en cours (chargées seulement quand elles sont à l'écran).
+    /// Forme d'onde : thread de calcul, morceau dont elle est affichée ou demandée.
+    wave_tx: crossbeam_channel::Sender<crate::waveform::Request>,
+    wave_for: Option<PathBuf>,
+    /// Paroles du morceau en cours (chargées seulement quand le lecteur est ouvert).
     lyrics: RefCell<LyricsPane>,
     /// Timer à un coup : sonne au début de la ligne suivante.
     lyrics_timer: slint::Timer,
@@ -175,11 +175,7 @@ impl App {
     ) -> App {
         let fav = Rc::new(RefCell::new(Vec::new()));
         let tracks = Rc::new(TracksModel::new(lib.clone(), fav.clone(), covers.clone()));
-        let albums = Rc::new(AlbumGridModel::new(lib.clone(), covers.clone()));
-        let playlists_model = Rc::new(VecModel::default());
         ui.set_tracks(ModelRc::from(tracks.clone()));
-        ui.set_album_rows(ModelRc::from(albums.clone()));
-        ui.set_playlists(ModelRc::from(playlists_model.clone()));
         let user = UserData::load(&paths.data_dir);
         let playback = Playback::new(on_playback_event, on_remote);
         paths.prepare_sync_dir();
@@ -191,7 +187,6 @@ impl App {
         ui.set_sync_found(ModelRc::from(sync_found_model.clone()));
         let queue_view = queue_view::QueueView::new(ui, lib.clone());
         let settings_view = settings::SettingsView::new(ui);
-        nav::wire(ui);
         let places = crate::browse::Places {
             music_dir: paths.music_dir.clone(),
             sync_dir: paths.sync_dir(),
@@ -201,10 +196,21 @@ impl App {
             ui,
             lib.clone(),
             covers.clone(),
-            places.clone(),
+            places,
             &paths.data_dir,
         );
-        let search = search_view::SearchView::new(ui, lib.clone(), covers.clone(), places);
+        let search = search_view::SearchView::new(
+            ui,
+            lib.clone(),
+            covers.clone(),
+            fav.clone(),
+            &paths.data_dir,
+        );
+        ui.global::<PlayerState>()
+            .set_wave_bars(crate::waveform::BARS as i32);
+        let wave_tx = crate::waveform::spawn(paths.data_dir.join("waves.bin"), |track, path| {
+            post(move |a| a.wave_ready(&track, &path))
+        });
         App {
             ui: ui.as_weak(),
             lib,
@@ -219,8 +225,6 @@ impl App {
             scroll_restore: false,
             query: String::new(),
             tracks,
-            albums,
-            playlists_model,
             covers,
             search_tx,
             search_generation: 0,
@@ -232,7 +236,8 @@ impl App {
             foreground: true,
             player_open: false,
             queued_next: None,
-            lyrics_open: false,
+            wave_tx,
+            wave_for: None,
             lyrics: RefCell::new(LyricsPane::default()),
             lyrics_timer: slint::Timer::default(),
             scanning: false,
@@ -308,7 +313,7 @@ impl App {
         self.covers.borrow_mut().clear();
         self.library_changed();
         self.search_library_changed();
-        self.refresh_playlists_model();
+        self.refresh_home_collections();
         self.refresh_list();
         self.refresh_now_playing();
         if let Some(ui) = self.ui() {
@@ -348,7 +353,7 @@ impl App {
                         self.save_playlist(id);
                     }
                     onde_appdata::persist::save(flag, b"1\n".to_vec());
-                    self.refresh_playlists_model();
+                    self.own_collections_changed();
                 }
                 // À l'ouverture de l'app : synchronisation automatique avec le PC.
                 if !self.auto_synced {
@@ -359,8 +364,6 @@ impl App {
             }
             LibEvent::CoversReady => {
                 self.covers.borrow_mut().forget_missing();
-                self.albums.reset();
-                self.tracks.covers_changed();
                 self.screens_covers_changed();
                 self.refresh_now_playing();
             }
@@ -377,27 +380,17 @@ impl App {
         }
     }
 
-    fn refresh_playlists_model(&self) {
-        let items: Vec<PlaylistItem> = self
-            .user
-            .playlists
-            .all()
-            .iter()
-            .map(|p| PlaylistItem {
-                id: p.id as i32,
-                name: p.name.as_str().into(),
-                count: p.items.len() as i32,
-            })
-            .collect();
-        self.playlists_model.set_vec(items);
-    }
-
     // Navigation (onglets, vue détail, liste affichée, recherche) : voir `app/nav.rs`.
 
     // ------------------------------------------------------------------ lecture
 
     pub fn play_row(&mut self, row: usize) {
         let ids = self.tracks.ids.borrow().clone();
+        self.play_from(ids, row);
+    }
+
+    /// La liste devient la file d'attente, à partir de la ligne `row`.
+    fn play_from(&mut self, ids: Vec<TrackId>, row: usize) {
         if row < ids.len() {
             self.queue.set(ids, row);
             self.start_current();
@@ -437,16 +430,23 @@ impl App {
 
     pub fn play_all(&mut self) {
         let ids = self.tracks.ids.borrow().clone();
-        if ids.is_empty() {
-            return;
-        }
-        let start = if self.queue.shuffle() {
+        self.play_list(ids);
+    }
+
+    /// Toute la bibliothèque (grande carte de l'Accueil, quand rien n'est en cours).
+    pub fn play_everything(&mut self) {
+        let ids = self.lib.sorted(TrackSort::Artist).to_vec();
+        self.play_list(ids);
+    }
+
+    /// Lit une liste depuis son début, ou depuis un morceau au hasard en lecture aléatoire.
+    fn play_list(&mut self, ids: Vec<TrackId>) {
+        let start = if self.queue.shuffle() && !ids.is_empty() {
             (seed() as usize) % ids.len()
         } else {
             0
         };
-        self.queue.set(ids, start);
-        self.start_current();
+        self.play_from(ids, start);
     }
 
     fn start_current(&mut self) {
@@ -710,7 +710,7 @@ impl App {
 
     pub fn toggle_play(&mut self) {
         if self.now.is_none() {
-            self.play_all();
+            self.play_everything();
             return;
         }
         // Morceau repris de la dernière session : on le charge et on saute à sa position.
@@ -1202,7 +1202,7 @@ impl App {
         for id in ids {
             self.save_playlist(id);
         }
-        self.refresh_playlists_model();
+        self.own_collections_changed();
     }
 
     /// L'utilisateur confirme que le PC n'a vraiment plus ces morceaux : la prochaine synchro
@@ -1313,7 +1313,7 @@ impl App {
         if self.detail == Some(Detail::Favorites) {
             self.refresh_list();
         }
-        self.refresh_counts();
+        self.own_collections_changed();
         self.refresh_now_playing();
     }
 
@@ -1336,6 +1336,7 @@ impl App {
     fn refresh_now_playing(&mut self) {
         let Some(ui) = self.ui() else { return };
         self.tracks.set_playing(self.now);
+        self.search.set_playing(self.now);
         match self.now.and_then(|id| self.lib.track(id).map(|t| (id, *t))) {
             Some((id, t)) => {
                 ui.set_has_now(true);
@@ -1345,19 +1346,10 @@ impl App {
                 ui.set_duration(t.duration_ms as f32 / 1000.0);
                 ui.set_duration_text(fmt_duration(t.duration_ms));
                 if self.foreground {
-                    let small = self.covers.borrow_mut().get(&self.lib, t.album, 64);
+                    let small = self.covers.borrow_mut().get_best(&self.lib, t.album, SMALL);
                     ui.set_now_has_cover(small.is_some());
                     if let Some(img) = small {
                         ui.set_now_cover(img);
-                    }
-                    let large = if self.player_open {
-                        self.covers.borrow_mut().get(&self.lib, t.album, 256)
-                    } else {
-                        None
-                    };
-                    ui.set_now_has_cover_large(large.is_some());
-                    if let Some(img) = large {
-                        ui.set_now_cover_large(img);
                     }
                 }
             }
@@ -1365,9 +1357,63 @@ impl App {
                 ui.set_has_now(false);
             }
         }
+        self.refresh_large_cover();
         self.refresh_queue_view();
         self.refresh_lyrics();
+        self.refresh_wave();
         self.refresh_play_state();
+    }
+
+    /// Grande pochette du morceau en cours : demandée seulement si « Lecture en cours » ou
+    /// l'Accueil la montre. En attendant, une plus petite déjà en mémoire.
+    fn refresh_large_cover(&self) {
+        let shown = self.player_open || (self.tab == Tab::Home && self.detail.is_none());
+        let (Some(ui), true) = (self.ui(), self.foreground && shown) else {
+            return;
+        };
+        let Some(album) = self.now.and_then(|id| self.lib.track(id)).map(|t| t.album) else {
+            return;
+        };
+        let image = self.covers.borrow_mut().get_best(&self.lib, album, LARGE);
+        ui.set_now_has_cover_large(image.is_some());
+        if let Some(img) = image {
+            ui.set_now_cover_large(img);
+        }
+    }
+
+    // ------------------------------------------------------------------ forme d'onde
+
+    /// Demande la forme d'onde du morceau en cours, seulement lecteur plein écran ouvert.
+    fn refresh_wave(&mut self) {
+        if !(self.foreground && self.player_open) {
+            return;
+        }
+        let track = self.now.and_then(|id| self.lib.path(id));
+        if self.wave_for == track {
+            return;
+        }
+        self.wave_for.clone_from(&track);
+        if let Some(ui) = self.ui() {
+            ui.global::<PlayerState>()
+                .set_wave(crate::waveform::flat().into());
+        }
+        let duration = self
+            .now
+            .and_then(|id| self.lib.track(id))
+            .map_or(0.0, |t| f64::from(t.duration_ms) / 1000.0);
+        if let Some(track) = track {
+            let _ = self
+                .wave_tx
+                .send(crate::waveform::Request { track, duration });
+        }
+    }
+
+    fn wave_ready(&mut self, track: &std::path::Path, path: &str) {
+        if self.wave_for.as_deref() == Some(track)
+            && let Some(ui) = self.ui()
+        {
+            ui.global::<PlayerState>().set_wave(path.into());
+        }
     }
 
     fn refresh_play_state(&mut self) {
@@ -1454,16 +1500,10 @@ impl App {
 
     // ------------------------------------------------------------------ paroles
 
-    pub fn lyrics_opened(&mut self, open: bool) {
-        self.lyrics_open = open;
-        self.refresh_lyrics();
-        self.tick_position();
-    }
-
-    /// Paroles à suivre : seulement app au premier plan, lecteur plein écran ouvert sur les
-    /// paroles. Sinon rien n'est chargé ni gardé, et aucun timer ne tourne (batterie).
+    /// Paroles à suivre : seulement app au premier plan, lecteur plein écran ouvert (elles sont
+    /// juste sous le lecteur). Sinon rien n'est chargé ni gardé, et aucun timer ne tourne.
     fn refresh_lyrics(&mut self) {
-        let track = if self.foreground && self.player_open && self.lyrics_open {
+        let track = if self.foreground && self.player_open {
             self.now.and_then(|id| self.lib.path(id))
         } else {
             None
@@ -1473,7 +1513,10 @@ impl App {
         }
         self.lyrics_timer.stop();
         if let Some(ui) = self.ui() {
-            ui.set_lyrics_state(0);
+            let player = ui.global::<PlayerState>();
+            player.set_lyrics_state(0);
+            player.set_lyrics_line(-1);
+            player.set_lyrics(ModelRc::default());
         }
         let Some(track) = track else { return };
         let Some(file) = onde_sync::client::lyrics_path(&track) else {
@@ -1494,7 +1537,18 @@ impl App {
             return;
         }
         if let Some(ui) = self.ui() {
-            ui.set_lyrics_state(match self.lyrics.borrow().state() {
+            let pane = self.lyrics.borrow();
+            let player = ui.global::<PlayerState>();
+            if let Some(l) = pane.lyrics() {
+                let lines: Vec<LyricLine> = (0..l.len())
+                    .map(|i| LyricLine {
+                        text: l.text(i).into(),
+                        start: l.start_ms(i).unwrap_or(0) as f32 / 1000.0,
+                    })
+                    .collect();
+                player.set_lyrics(ModelRc::new(VecModel::from(lines)));
+            }
+            player.set_lyrics_state(match pane.state() {
                 lyrics::State::Ready => 1,
                 lyrics::State::Missing => 2,
                 lyrics::State::Idle => 0,
@@ -1513,9 +1567,9 @@ impl App {
             return;
         }
         let pos_ms = (pos.max(0.0) * 1000.0) as u32;
-        if let Some(lines) = pane.update(pos_ms) {
-            let lines: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
-            ui.set_lyrics_lines(ModelRc::new(VecModel::from(lines)));
+        if let Some(line) = pane.line_changed(pos_ms) {
+            ui.global::<PlayerState>()
+                .set_lyrics_line(line.map_or(-1, |l| l as i32));
         }
         let speed = if self.speed_enabled { self.speed } else { 1.0 };
         match pane.next_delay(pos_ms, speed) {
@@ -1534,38 +1588,16 @@ impl App {
         self.refresh_now_playing();
     }
 
-    /// Changement de thème : les pochettes calculées prennent les ambiances du nouveau thème
-    /// (le thread des pochettes les redessine, ce qui est à l'écran les redemande).
-    pub fn art_style_changed(&mut self, style: crate::art::ArtStyle) {
-        if self.covers.borrow_mut().set_style(style) {
-            self.albums.reset();
-            self.tracks.covers_changed();
-            self.screens_covers_changed();
+    pub fn cover_loaded(&mut self, l: Loaded) {
+        let (subject, size) = (l.subject, l.size);
+        self.covers.borrow_mut().deliver(l);
+        if self
+            .now
+            .and_then(|id| self.lib.track(id))
+            .is_some_and(|t| subject == Subject::Album(t.album))
+        {
             self.refresh_now_playing();
         }
-    }
-
-    pub fn cover_loaded(&mut self, l: Loaded) {
-        let (album, size) = (l.album, l.size);
-        if self.covers.borrow_mut().deliver(l) {
-            if self
-                .now
-                .and_then(|id| self.lib.track(id))
-                .is_some_and(|t| t.album == album)
-            {
-                self.refresh_now_playing();
-            }
-            if size == 256 {
-                self.albums.album_changed(album);
-            } else if size == crate::covers_ui::SMALL {
-                self.tracks.album_changed(album);
-            }
-            self.screens_album_changed(album, size);
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn data_dir(&self) -> PathBuf {
-        self.paths.data_dir.clone()
+        self.screens_image_changed(subject, size);
     }
 }

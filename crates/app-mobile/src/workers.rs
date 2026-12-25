@@ -114,6 +114,9 @@ pub fn spawn_scan(
             let cs = covers::generate_all(&lib, &cover_dir, 1, None);
             if cs.generated > 0 {
                 events(LibEvent::CoversReady);
+                // De nouvelles clés : celles d'avant (pochettes remplacées, ancien dossier de
+                // l'app sur iPhone) ne servent plus.
+                covers::prune(&lib, &cover_dir);
             }
         });
 }

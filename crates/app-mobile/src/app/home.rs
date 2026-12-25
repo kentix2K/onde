@@ -1,10 +1,10 @@
-//! Écran d'accueil : salutation selon l'heure locale, carrousel « Écoutés récemment » (albums
-//! des dernières écoutes, d'après `plays.tsv`), carrousel « Ajoutés récemment » (albums
-//! arrivés le plus récemment sur l'appareil, calculés par le thread `onde-browse`).
-//! Sous-module de `app` : il agit sur l'état de l'appli ([`App`]).
+//! Accueil : le morceau en cours en grande carte, les favoris et trois playlists, le carrousel
+//! « Écoutés récemment » (albums des dernières écoutes, d'après `plays.tsv`), le carrousel
+//! « Ajoutés récemment » (albums arrivés le plus récemment sur l'appareil, calculés par le
+//! thread `onde-browse`). Sous-module de `app` : il agit sur l'état de l'appli ([`App`]).
 //!
-//! Aucun timer : la salutation et les carrousels sont remis à jour quand on arrive sur
-//! l'Accueil, quand l'appli revient au premier plan, et quand une écoute est comptée.
+//! Aucun timer : tout est remis à jour quand on arrive sur l'Accueil, quand l'appli revient au
+//! premier plan, et quand une écoute est comptée.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,20 +16,23 @@ use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker};
 
 use super::nav::{Detail, Tab};
 use super::{App, now_secs, with_app};
-use crate::covers_ui::{CoverUi, MEDIUM, SMALL};
+use crate::art;
+use crate::collections::CollectionsModel;
+use crate::covers_ui::{CoverUi, LARGE, MEDIUM, SMALL, Subject};
 use crate::generated::{Activity, AlbumCell, HomeState, MobileWindow};
-use crate::models::or_unknown;
+use crate::models::{or_unknown, titles};
 
 /// Nombre d'albums du carrousel « Écoutés récemment » (trois cartes et demie tiennent à
-/// l'écran ; chaque carte garde une image de 77 Ko tant que l'Accueil est affiché).
+/// l'écran ; chaque carte garde une image de 200 Ko tant que l'Accueil est affiché).
 const RECENT_PLAYED: usize = 8;
 /// Nombre de morceaux de la liste « Écoutés récemment » (« Tout voir »).
 const HISTORY: usize = 100;
-/// Taille des pochettes des carrousels.
-const STRIP_COVER: u32 = MEDIUM;
+/// Cartes « Playlists » : les favoris et trois playlists.
+const CARDS: usize = 4;
 
 /// État de l'écran, rangé dans [`App`].
 pub(super) struct HomeView {
+    collections: Rc<CollectionsModel>,
     played: Rc<AlbumStripModel>,
     added: Rc<AlbumStripModel>,
 }
@@ -41,61 +44,68 @@ impl HomeView {
         lib: Arc<Library>,
         covers: Rc<RefCell<CoverUi>>,
     ) -> HomeView {
+        let collections = Rc::new(CollectionsModel::new(lib.clone(), covers.clone()));
         let played = Rc::new(AlbumStripModel::new(lib.clone(), covers.clone()));
         let added = Rc::new(AlbumStripModel::new(lib, covers));
         let home = ui.global::<HomeState>();
+        home.set_collections(ModelRc::from(collections.clone()));
         home.set_played(ModelRc::from(played.clone()));
         home.set_added(ModelRc::from(added.clone()));
         home.on_show_history(|| with_app(|a| a.open_history()));
         home.on_show_added(|| with_app(|a| a.show_recently_added()));
-        HomeView { played, added }
-    }
-
-    /// La pochette d'un album vient d'arriver.
-    pub(super) fn album_changed(&self, album: AlbumId) {
-        self.played.album_changed(album);
-        self.added.album_changed(album);
+        home.on_show_playlists(|| with_app(|a| a.show_playlists()));
+        HomeView {
+            collections,
+            played,
+            added,
+        }
     }
 
     /// Les pochettes ont été régénérées ou le cache vidé : les cartes les redemandent.
-    pub(super) fn covers_changed(&self) {
+    fn covers_changed(&self) {
+        self.collections.covers_changed();
         self.played.notify.reset();
         self.added.notify.reset();
     }
 }
 
-/// Crochets appelés par `app.rs` pour les trois écrans de ce dossier (Accueil, Bibliothèque,
-/// Recherche).
+/// Crochets appelés par `app.rs` pour les trois écrans (Accueil, Bibliothèque, Recherche).
 impl App {
-    /// La pochette d'un album vient d'arriver : moyenne pour les carrousels de l'Accueil,
-    /// petite pour les lignes d'artistes et de dossiers, grande (256 px) pour les grilles.
-    pub(super) fn screens_album_changed(&self, album: AlbumId, size: u32) {
-        if size == STRIP_COVER {
-            self.home.album_changed(album);
-        } else if size == SMALL {
-            self.library.album_changed(album);
+    /// Une image vient d'arriver : moyenne pour les cartes, les carrousels et les lignes de
+    /// collections, petite pour les lignes de morceaux.
+    pub(super) fn screens_image_changed(&self, subject: Subject, size: u32) {
+        match (size, subject) {
+            (MEDIUM, _) => {
+                self.home.collections.image_changed(subject);
+                self.library.collections.image_changed(subject);
+                self.search.image_changed(subject);
+                if let Subject::Album(album) = subject {
+                    self.home.played.album_changed(album);
+                    self.home.added.album_changed(album);
+                }
+            }
+            (SMALL, Subject::Album(album)) => {
+                self.tracks.album_changed(album);
+                self.search.recent_album_changed(album);
+            }
+            (LARGE, Subject::Motif(_)) => self.refresh_intro(),
+            _ => {}
         }
-        self.search.album_changed(album, size);
     }
 
-    /// On quitte l'Accueil pour un autre onglet : les pochettes de ses carrousels sont
-    /// rendues (elles seront redécodées au retour, hors du thread UI).
-    pub(super) fn leave_home(&self) {
-        self.covers.borrow_mut().forget_size(STRIP_COVER);
-    }
-
-    /// De nouvelles miniatures existent sur le disque : tout ce qui est à l'écran les
-    /// redemande.
+    /// De nouvelles miniatures existent sur le disque, ou l'index a changé : tout ce qui est à
+    /// l'écran les redemande.
     pub(super) fn screens_covers_changed(&self) {
+        self.tracks.covers_changed();
         self.home.covers_changed();
-        self.library.covers_changed();
+        self.library.collections.covers_changed();
         self.search.covers_changed();
     }
 
     /// L'appli passe au premier plan ou en arrière-plan. L'interface le sait par
     /// `Activity.foreground` : aucune animation ne tourne en arrière-plan (la lecture y
     /// continue, et avec elle la boucle d'événements).
-    pub(super) fn screens_foreground(&self, foreground: bool) {
+    pub(super) fn screens_foreground(&mut self, foreground: bool) {
         if let Some(ui) = self.ui() {
             ui.global::<Activity>().set_foreground(foreground);
         }
@@ -106,15 +116,39 @@ impl App {
 }
 
 impl App {
-    /// Met à jour la salutation et « Écoutés récemment ». Appelé à l'arrivée sur l'Accueil et
-    /// au retour au premier plan : pas de timer pour passer de « Bonjour » à « Bonsoir ».
-    pub(super) fn refresh_home(&self) {
+    /// Met à jour l'Accueil. Appelé à l'arrivée sur l'écran et au retour au premier plan.
+    pub(super) fn refresh_home(&mut self) {
         let Some(ui) = self.ui() else { return };
         ui.global::<HomeState>()
-            .set_greeting(crate::clock::greeting(crate::clock::local_hour()).into());
+            .set_total(titles(self.lib.track_count()).into());
+        self.refresh_home_collections();
         self.home
             .played
             .set(&self.lib, self.recent_played_albums(RECENT_PLAYED));
+        self.refresh_intro();
+        self.refresh_large_cover();
+    }
+
+    /// Cartes « Playlists ».
+    pub(super) fn refresh_home_collections(&self) {
+        let mut items = self.own_collections();
+        items.truncate(CARDS);
+        self.home.collections.set(&self.lib, items);
+    }
+
+    /// Image de la grande carte quand rien n'est en cours.
+    fn refresh_intro(&self) {
+        let Some(ui) = self.ui() else { return };
+        if self.now.is_some() || self.tab != Tab::Home {
+            return;
+        }
+        let image = self
+            .covers
+            .borrow_mut()
+            .request(&self.lib, Subject::Motif(art::DUSK), LARGE);
+        let home = ui.global::<HomeState>();
+        home.set_has_intro(image.is_some());
+        home.set_intro(image.unwrap_or_default());
     }
 
     /// Albums arrivés le plus récemment (résultat du thread `onde-browse`).
@@ -242,11 +276,16 @@ impl Model for AlbumStripModel {
         let album = *self.albums.borrow().get(row)?;
         let lib = self.lib.borrow();
         let rec = lib.album(album)?;
-        let img = self.covers.borrow_mut().get(&lib, album, STRIP_COVER);
+        let img = self.covers.borrow_mut().get(&lib, album, MEDIUM);
+        // Sans nom d'album, c'est l'artiste que l'on affiche (comme dans la Bibliothèque).
+        let artist = or_unknown(lib.str(rec.artist), "Artiste inconnu");
         Some(AlbumCell {
             id: album as i32,
-            title: or_unknown(lib.str(rec.title), "Titres divers"),
-            artist: or_unknown(lib.str(rec.artist), "Artiste inconnu"),
+            title: match lib.str(rec.title) {
+                "" => artist.clone(),
+                title => title.into(),
+            },
+            artist,
             has_cover: img.is_some(),
             cover: img.unwrap_or_default(),
         })

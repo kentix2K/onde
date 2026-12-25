@@ -2,10 +2,9 @@
 //! système ; sur PC : fenêtre au format téléphone pour tester l'interface.
 
 mod app;
-mod appearance;
 mod art;
 mod browse;
-mod clock;
+mod collections;
 mod covers_ui;
 mod diag;
 mod models;
@@ -13,8 +12,10 @@ mod paths;
 mod phone_sync;
 mod platform;
 mod playback;
+mod relocate;
 mod storage;
 mod toast;
+mod waveform;
 mod workers;
 
 use std::cell::RefCell;
@@ -58,20 +59,22 @@ fn main() -> Result<(), slint::PlatformError> {
     install_crash_log(paths.music_dir.clone());
     diag::init(paths.music_dir.join("onde-diagnostic.log"));
     diag::log(format!("démarrage ({})", env!("CARGO_PKG_VERSION")));
+    // Après une mise à jour, iOS a déplacé les données : les chemins enregistrés suivent.
+    let moved = relocate::run(&paths.data_dir);
+    if moved > 0 {
+        diag::log(format!(
+            "données déplacées par iOS : {moved} fichiers corrigés"
+        ));
+    }
     // Index sauvegardé : chargé en ~1 ms, l'écran s'affiche tout de suite. Le scan (en fond)
     // met à jour ce qui a changé.
     let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());
 
-    // Apparence (thème, flou) : la barre d'état d'iOS se règle avant de créer la fenêtre.
-    let look = appearance::Prefs::load(&paths.data_dir);
-    platform::prepare_status_bar(look.dark_background());
+    // Interface sombre : la barre d'état d'iOS se règle avant de créer la fenêtre.
+    platform::prepare_status_bar();
     let ui = MobileWindow::new()?;
     let cover_tx = covers_ui::spawn_loader(paths.covers(), |l| post(move |a| a.cover_loaded(l)));
-    let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(
-        cover_tx,
-        look.art_style(),
-    )));
-    appearance::init(&ui, &paths.data_dir, look);
+    let covers = Rc::new(RefCell::new(covers_ui::CoverUi::new(cover_tx)));
     let search_tx = workers::spawn_search(lib.clone(), |generation, lib, found| {
         post(move |a| a.search_done(generation, lib, found))
     });
@@ -101,7 +104,6 @@ fn main() -> Result<(), slint::PlatformError> {
     library.on_toggle_favorite_row(|r| with_app(|a| a.toggle_favorite_row(r.max(0) as usize)));
     library.on_queue_track(|r| with_app(|a| a.queue_next_row(r.max(0) as usize)));
     library.on_open_album(|id| with_app(|a| a.open_album(id)));
-    library.on_open_playlist(|id| with_app(|a| a.open_playlist(id)));
     library.on_search_changed(|t| with_app(|a| a.search_changed(t.to_string())));
     player.on_toggle_play(|| with_app(|a| a.toggle_play()));
     player.on_next(|| with_app(|a| a.next()));
@@ -111,9 +113,8 @@ fn main() -> Result<(), slint::PlatformError> {
     player.on_cycle_repeat(|| with_app(|a| a.cycle_repeat()));
     player.on_toggle_favorite(|| with_app(|a| a.toggle_now_favorite()));
     library.on_play_all(|| with_app(|a| a.play_all()));
+    library.on_play_everything(|| with_app(|a| a.play_everything()));
     ui.on_player_opened(|open| with_app(|a| a.player_opened(open)));
-    ui.on_lyrics_opened(|open| with_app(|a| a.lyrics_opened(open)));
-    ui.on_layout_changed(|| with_app(|a| a.layout_changed()));
     player.on_speed_toggle(|| with_app(|a| a.speed_toggle()));
     player.on_speed_set(|v| with_app(|a| a.speed_set(v)));
     sync.on_sync_now(|| with_app(|a| a.start_sync()));

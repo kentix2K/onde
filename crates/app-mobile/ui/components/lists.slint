@@ -171,7 +171,7 @@ export component SwipeRow inherits Rectangle {
         width: max(0px, self.gap - root.inset - 6px);
         height: root.height - 8px;
         border-radius: Theme.radius-m;
-        background: root.armed || root.confirmed ? root.tint : Theme.glass-strong;
+        background: root.armed || root.confirmed ? root.tint : Theme.field;
         clip: true;
         animate background { duration: Motion.fast; }
         HorizontalLayout {

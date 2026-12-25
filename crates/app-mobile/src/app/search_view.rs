@@ -5,27 +5,38 @@
 //!
 //! Les derniers résultats sont gardés pour les remettre tout de suite en revenant d'une vue
 //! détail (album ou artiste ouvert depuis les résultats).
+//!
+//! « Récents » : les morceaux lancés depuis les résultats, du plus récent au plus ancien
+//! (`recent-searches.txt`, un chemin par ligne).
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use onde_library::Library;
+use onde_library::{AlbumId, Library, TrackId};
 use slint::{ComponentHandle, ModelRc};
 
-use super::library_view::{GroupsModel, thousands, titles};
-use super::nav::{Detail, Tab};
+use super::nav::Tab;
 use super::{App, with_app};
-use crate::browse::{Places, View};
-use crate::covers_ui::CoverUi;
+use crate::collections::{CollectionsModel, Entry};
+use crate::covers_ui::{CoverUi, Subject};
 use crate::generated::{MobileWindow, SearchState};
-use crate::models::AlbumGridModel;
+use crate::models::TracksModel;
 use crate::workers::{Found, SearchMsg};
+
+/// Fichier des morceaux trouvés récemment, dans le dossier de données.
+pub const RECENT_SEARCHES: &str = "recent-searches.txt";
+/// Nombre de morceaux gardés.
+const RECENTS: usize = 12;
 
 /// État de l'onglet, rangé dans [`App`].
 pub(super) struct SearchView {
-    albums: Rc<AlbumGridModel>,
-    artists: Rc<GroupsModel>,
+    albums: Rc<CollectionsModel>,
+    artists: Rc<CollectionsModel>,
+    /// « Récents » : chemins gardés, et le modèle de ceux qui sont dans la bibliothèque.
+    recent_paths: Vec<String>,
+    recents: Rc<TracksModel>,
     /// Derniers résultats reçus : texte cherché, index, résultats.
     last: Option<(String, Arc<Library>, Found)>,
 }
@@ -36,48 +47,114 @@ impl SearchView {
         ui: &MobileWindow,
         lib: Arc<Library>,
         covers: Rc<RefCell<CoverUi>>,
-        places: Places,
+        fav: Rc<RefCell<Vec<bool>>>,
+        data_dir: &Path,
     ) -> SearchView {
-        let albums = Rc::new(AlbumGridModel::new(lib.clone(), covers.clone()));
-        let artists = Rc::new(GroupsModel::new(lib, covers, places));
+        let albums = Rc::new(CollectionsModel::new(lib.clone(), covers.clone()));
+        let artists = Rc::new(CollectionsModel::new(lib.clone(), covers.clone()));
+        let recents = Rc::new(TracksModel::new(lib, fav, covers));
         let state = ui.global::<SearchState>();
-        state.set_album_rows(ModelRc::from(albums.clone()));
+        state.set_albums(ModelRc::from(albums.clone()));
         state.set_artists(ModelRc::from(artists.clone()));
-        state.on_open_artist(|id| with_app(|a| a.open_detail(Detail::Artist(id.max(0) as u32))));
+        state.set_recents(ModelRc::from(recents.clone()));
+        state.on_play_result(|row| with_app(|a| a.play_result(row.max(0) as usize)));
+        state.on_play_recent(|row| with_app(|a| a.play_recent(row.max(0) as usize)));
+        state.on_remove_recent(|row| with_app(|a| a.remove_recent(row.max(0) as usize)));
+        let recent_paths = std::fs::read_to_string(data_dir.join(RECENT_SEARCHES))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .take(RECENTS)
+            .map(str::to_string)
+            .collect();
         SearchView {
             albums,
             artists,
+            recent_paths,
+            recents,
             last: None,
         }
     }
 
-    /// La pochette d'un album vient d'arriver (`size` : 256 pour la grille d'albums, petite
-    /// pour les lignes d'artistes).
-    pub(super) fn album_changed(&self, album: onde_library::AlbumId, size: u32) {
-        if size == 256 {
-            self.albums.album_changed(album);
-        } else if size == crate::covers_ui::SMALL {
-            self.artists.album_changed(album);
-        }
+    /// Une image de collection vient d'arriver.
+    pub(super) fn image_changed(&self, subject: Subject) {
+        self.albums.image_changed(subject);
+        self.artists.image_changed(subject);
+    }
+
+    /// Une pochette de morceau vient d'arriver.
+    pub(super) fn recent_album_changed(&self, album: AlbumId) {
+        self.recents.album_changed(album);
+    }
+
+    pub(super) fn set_playing(&self, now: Option<TrackId>) {
+        self.recents.set_playing(now);
     }
 
     /// Les pochettes ont été régénérées ou le cache vidé.
     pub(super) fn covers_changed(&self) {
-        self.albums.reset();
-        self.artists.reset();
+        self.albums.covers_changed();
+        self.artists.covers_changed();
+        self.recents.covers_changed();
     }
 }
 
 impl App {
+    // ------------------------------------------------------------------ récents
+
+    /// Remplit « Récents » : les morceaux gardés qui sont dans la bibliothèque.
+    fn refresh_recents(&self) {
+        let ids = self
+            .search
+            .recent_paths
+            .iter()
+            .filter_map(|p| self.path_index.get(&self.lib, p))
+            .collect();
+        self.search.recents.set(&self.lib, ids);
+        self.search.recents.set_playing(self.now);
+    }
+
+    fn save_recents(&self) {
+        onde_appdata::persist::save(
+            self.paths.data_dir.join(RECENT_SEARCHES),
+            self.search.recent_paths.join("\n").into_bytes(),
+        );
+        self.refresh_recents();
+    }
+
+    /// Un morceau est lancé depuis les résultats : il passe en tête des « Récents ».
+    fn play_result(&mut self, row: usize) {
+        if let Some(path) = self.tracks.id_at(row).and_then(|id| self.lib.path(id)) {
+            let path = path.to_string_lossy().into_owned();
+            self.search.recent_paths.retain(|p| *p != path);
+            self.search.recent_paths.insert(0, path);
+            self.search.recent_paths.truncate(RECENTS);
+            self.save_recents();
+        }
+        self.play_row(row);
+    }
+
+    fn play_recent(&mut self, row: usize) {
+        let ids = self.search.recents.ids.borrow().clone();
+        self.play_from(ids, row);
+    }
+
+    fn remove_recent(&mut self, row: usize) {
+        let Some(id) = self.search.recents.id_at(row) else {
+            return;
+        };
+        let (lib, index) = (&self.lib, &self.path_index);
+        self.search
+            .recent_paths
+            .retain(|p| index.get(lib, p) != Some(id));
+        self.save_recents();
+    }
+
+    // ------------------------------------------------------------------ recherche
+
     /// Nouvel index : les résultats gardés ne valent plus.
     pub(super) fn search_library_changed(&mut self) {
         self.search.last = None;
-    }
-
-    pub(super) fn search_layout_changed(&self, per_row: usize) {
-        if self.search.albums.per_row.replace(per_row) != per_row {
-            self.search.albums.reset();
-        }
     }
 
     /// Affiche l'onglet Recherche : les derniers résultats s'ils correspondent encore au
@@ -93,6 +170,7 @@ impl App {
             return;
         }
         self.search.last = None;
+        self.refresh_recents();
         self.show_search_results();
         self.send_query();
     }
@@ -146,28 +224,16 @@ impl App {
             ),
             None => (Vec::new(), Vec::new(), Vec::new()),
         };
-        let has_results = self.search.last.is_some();
-        state.set_searched(has_results);
+        state.set_searched(self.search.last.is_some());
         state.set_track_count(tracks.len() as i32);
-        state.set_album_count(albums.len() as i32);
-        state.set_artist_count(artists.len() as i32);
-        let summary = if has_results {
-            format!(
-                "{} · {} album{} · {} artiste{}",
-                titles(tracks.len()),
-                thousands(albums.len()),
-                if albums.len() > 1 { "s" } else { "" },
-                thousands(artists.len()),
-                if artists.len() > 1 { "s" } else { "" },
-            )
-        } else {
-            String::new()
-        };
-        state.set_summary(summary.into());
         self.tracks.set(&lib, tracks);
         self.tracks.set_playing(self.now);
-        self.search.albums.set(&lib, albums);
-        self.search.artists.set(&lib, View::Artists, artists);
+        self.search
+            .albums
+            .set(&lib, albums.into_iter().map(Entry::Album).collect());
+        self.search
+            .artists
+            .set(&lib, artists.into_iter().map(Entry::Artist).collect());
         if self.scroll_restore {
             // Retour d'une vue détail : la liste des morceaux, que la vue détail a fait
             // défiler, retrouve sa position (les autres listes ont gardé la leur).

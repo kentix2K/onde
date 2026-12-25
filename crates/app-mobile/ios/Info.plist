@@ -16,9 +16,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.2.0</string>
+	<string>0.3.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleSupportedPlatforms</key>
@@ -43,13 +43,12 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
-	<!-- Barre d'état de l'écran de lancement : elle suit le mode clair / sombre du téléphone,
-	     comme le fond de cet écran. Ensuite c'est le contrôleur de vue qui décide : texte
-	     sombre sur un thème clair (Glace), clair sur un thème sombre (Minuit), y compris au
-	     changement de thème (src/platform.rs). Pas de clé UIUserInterfaceStyle : l'apparence
-	     claire ou sombre du clavier est imposée par le code, d'après le thème. -->
+	<!-- L'app est toujours sombre : écran de lancement noir, barre d'état et clavier accordés,
+	     quel que soit le réglage du téléphone. -->
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 	<key>UIStatusBarStyle</key>
-	<string>UIStatusBarStyleDefault</string>
+	<string>UIStatusBarStyleLightContent</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<!-- Lecture en arrière-plan et écran verrouillé. -->

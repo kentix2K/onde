@@ -1,7 +1,7 @@
 [package]
 name = "onde-mobile"
 description = "onde pour téléphone (iPhone d'abord) : interface tactile Slint, lecture par le moteur audio du système"
-version.workspace = true
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -28,28 +28,23 @@ onde-appdata = { version = "0.2.0", path = "../appdata" }
 onde-import = { version = "0.2.0", path = "../import" }
 onde-library = { version = "0.2.0", path = "../library" }
 onde-sync = { version = "0.2.0", path = "../sync" }
-slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit"] }
+onde-waveform = { version = "0.2.0", path = "../waveform" }
+# `unstable-winit-030` : accès aux événements et à la fenêtre de winit (doigt posé ou non, barre
+# d'état d'iOS ; voir `src/platform.rs`) ; aucune crate en plus, winit est déjà là.
+slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030"] }
 
 # Sur PC (tests de l'interface en fenêtre de téléphone) : rendu logiciel + moteur audio d'onde.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 slint = { version = "=1.19.0", default-features = false, features = ["renderer-software"] }
 onde-audio = { version = "0.2.0", path = "../audio" }
 
-# Sur Windows (fenêtre de test) : `GetLocalTime`, pour la salutation de l'Accueil selon l'heure
-# locale (`src/clock.rs`). Crate déjà présente dans l'arbre (winit, cpal...) : rien de plus à
-# compiler.
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
-
 # Sur iPhone : Skia (Metal) pour le rendu, et les API d'Apple pour la lecture (décodage
 # matériel dans le service audio du système, lecture en arrière-plan, écran verrouillé).
 [target.'cfg(target_os = "ios")'.dependencies]
-# `unstable-winit-030` : accès à la fenêtre winit, pour la couleur du texte de la barre d'état
-# (`src/platform.rs`) ; aucune crate en plus, winit est déjà là.
-slint = { version = "=1.19.0", default-features = false, features = ["renderer-skia", "unstable-winit-030"] }
+slint = { version = "=1.19.0", default-features = false, features = ["renderer-skia"] }
 block2 = "=0.6.2"
 objc2 = "=0.6.5"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSFileManager", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError", "NSTimeZone"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSString", "NSURL", "NSNotification", "NSOperation", "NSFileManager", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSError"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "objc2-core-media", "AVPlayer", "AVPlayerItem", "AVAsset", "AVTime", "AVAudioProcessingSettings"] }
 objc2-avf-audio = { version = "=0.3.2", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "CMTime"] }
@@ -58,4 +53,3 @@ objc2-media-player = { version = "=0.3.2", default-features = false, features = 
 
 [build-dependencies]
 slint-build = { version = "=1.19.0", default-features = false, features = ["compat-1-18"] }
-

@@ -8,7 +8,7 @@ export component Toast inherits Rectangle {
     height: 38px;
     width: min(toast-label.preferred-width + 36px, 340px);
     border-radius: Theme.pill(self.height);
-    background: Theme.contrast;
+    background: Theme.accent;
     opacity: root.shown ? 1 : 0;
     animate opacity { duration: 200ms; easing: ease-in-out; }
     toast-label := Text {
@@ -16,7 +16,7 @@ export component Toast inherits Rectangle {
         width: parent.width - 36px;
         height: parent.height;
         text: root.text;
-        color: Theme.on-contrast;
+        color: Theme.on-accent;
         font-size: Theme.font-label;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;

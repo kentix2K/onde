@@ -1,0 +1,22 @@
+[package]
+name = "onde-waveform"
+description = "Forme d'onde d'un morceau : niveau sonore par tranche de temps, calculé en décodant un échantillon du fichier"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Même version et mêmes formats que `onde-audio`, sans la sortie son : ce crate sert aussi sur
+# iPhone, où la lecture est faite par le système.
+symphonia = { version = "=0.6.1", default-features = false, features = [
+    "mp3", "flac", "aac", "alac", "isomp4", "vorbis", "ogg", "wav", "aiff", "pcm",
+    "opt-simd",
+] }
+
+[dev-dependencies]
+hound = "=3.5.1"

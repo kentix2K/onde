@@ -6,15 +6,13 @@
 // globaux ci-dessous. Un nouvel écran qui a besoin de nouvelles données déclare plutôt SON
 // global dans SON fichier (voir `screens/home.slint`), exporté par `mobile.slint` et rempli
 // par `ui.global::<...>()`.
-import { TrackRow, AlbumRow, PlaylistItem, QueueRow } from "types.slint";
+import { TrackRow, CollectionRow, LyricLine, QueueRow } from "types.slint";
 
 // Onglets (mêmes numéros que `Tab` côté Rust, `src/app/nav.rs`).
 export global Tabs {
     out property <int> home: 0;
-    out property <int> library: 1;
-    out property <int> playlists: 2;
-    out property <int> search: 3;
-    out property <int> settings: 4;
+    out property <int> search: 1;
+    out property <int> library: 2;
 }
 
 // Navigation : onglet courant et vue détail (album, playlist, favoris) ouverte par-dessus.
@@ -30,30 +28,31 @@ export global NavState {
     callback back();
 }
 
-// Bibliothèque : la liste de morceaux courante (onglet Bibliothèque, détail, résultats de
-// recherche : un seul modèle, rempli par Rust selon l'endroit), les albums, les playlists.
+// Bibliothèque : la liste de morceaux courante (Titres, détail, résultats de recherche : un
+// seul modèle, rempli par Rust selon l'endroit) et les actions communes aux écrans.
 export global LibraryState {
     in-out property <[TrackRow]> tracks;
     in-out property <length> tracks-scroll;
-    in-out property <[AlbumRow]> album-rows;
-    in-out property <[PlaylistItem]> playlists;
-    // Onglet Bibliothèque : 0 morceaux, 1 albums.
-    in-out property <int> library-view;
-    in-out property <int> favorites-count;
     in-out property <string> query;
     // Ligne dont le menu « ··· » est ouvert (-1 : aucun).
     in-out property <int> menu-row: -1;
-    callback set-library-view(int);
+    // Collection dont le menu « ··· » est ouvert.
+    in-out property <bool> collection-menu;
+    in-out property <CollectionRow> menu-collection;
     callback play-track(int);
     callback toggle-favorite-row(int);
     // « Lire ensuite » (balayage d'une ligne vers la droite).
     callback queue-track(int);
     callback open-album(int);
-    callback open-playlist(int);
-    callback open-favorites();
+    // Collection touchée (sorte, numéro).
+    callback open-collection(int, int);
+    // Lire une collection (sorte, numéro, dans le désordre ?), l'ajouter à la file d'attente.
+    callback play-collection(int, int, bool);
+    callback queue-collection(int, int);
     callback search-changed(string);
-    // Lire toute la liste affichée.
+    // Lire toute la liste affichée ; lire toute la bibliothèque.
     callback play-all();
+    callback play-everything();
 }
 
 // Lecture en cours.
@@ -76,15 +75,18 @@ export global PlayerState {
     in-out property <int> repeat;
     // Écran « Lecture en cours » ouvert.
     in-out property <bool> open;
-    // Demande de refermer l'écran « Lecture en cours » avec son animation (onglet touché).
-    in-out property <bool> dismiss;
     // Mode nightcore / daycore (vitesse 0,70 à 1,40 ; la hauteur suit).
     in-out property <bool> speed-enabled;
     in-out property <float> speed: 1.0;
-    // Paroles : 0 rien, 1 affichées, 2 ce morceau n'en a pas. 7 lignes, celle en cours au milieu.
-    in-out property <bool> lyrics-open;
+    // Forme d'onde : tracé d'une barre par tranche du morceau, dans une boîte de
+    // `wave-bars` × 4 par 32 (voir `src/waveform.rs`). Vide : pas encore calculée.
+    in-out property <string> wave;
+    in-out property <int> wave-bars: 80;
+    // Paroles : 0 chargement, 1 affichées, 2 ce morceau n'en a pas.
     in-out property <int> lyrics-state;
-    in-out property <[string]> lyrics-lines;
+    in-out property <[LyricLine]> lyrics;
+    // Ligne chantée (-1 : avant la première).
+    in-out property <int> lyrics-line: -1;
     callback toggle-play();
     callback next();
     callback previous();

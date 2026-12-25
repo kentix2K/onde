@@ -67,6 +67,16 @@ fn fnv1a(parts: &[&[u8]]) -> u64 {
     h
 }
 
+/// Partie d'un chemin qui identifie la source. Sur iPhone, le dossier de l'app change de nom
+/// (`.../Containers/Data/Application/<identifiant>/`) à chaque mise à jour : on n'en tient pas
+/// compte, sinon toutes les miniatures seraient refaites à chaque fois. Ailleurs : le chemin
+/// entier.
+fn stable_path(path: &str) -> &str {
+    path.split_once("/Containers/Data/Application/")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map_or(path, |(_, inside)| inside)
+}
+
 /// Clé de cache : chemin de la source + sa taille + sa date. Une pochette remplacée sur le
 /// disque change de clé, donc la miniature est régénérée.
 pub fn cache_key(source: &CoverSource) -> u64 {
@@ -88,7 +98,7 @@ pub fn cache_key(source: &CoverSource) -> u64 {
     };
     fnv1a(&[
         kind,
-        path.to_string_lossy().as_bytes(),
+        stable_path(&path.to_string_lossy()).as_bytes(),
         &size.to_le_bytes(),
         &mtime.to_le_bytes(),
     ])
@@ -312,6 +322,37 @@ pub fn generate_all(
         failed: failed.into_inner(),
         ms: t0.elapsed().as_secs_f64() * 1000.0,
     }
+}
+
+/// Retire du cache disque les miniatures qui ne correspondent plus à aucun album de l'index
+/// (pochettes remplacées, albums partis). Seuls les fichiers nommés comme les nôtres
+/// (`<16 chiffres hexadécimaux>_<taille>.jpg`) sont concernés. Renvoie le nombre de fichiers
+/// retirés. Rien n'est fait si l'index n'a aucune pochette : il est peut-être incomplet.
+pub fn prune(lib: &Library, cache_dir: &Path) -> usize {
+    let keep: std::collections::HashSet<u64> = (0..lib.album_count() as AlbumId)
+        .filter_map(|a| cover_source(lib, a))
+        .map(|s| cache_key(&s))
+        .collect();
+    if keep.is_empty() {
+        return 0;
+    }
+    let Ok(dir) = std::fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let key = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".jpg"))
+            .and_then(|n| n.split_once('_'))
+            .filter(|(key, size)| key.len() == 16 && size.parse::<u32>().is_ok())
+            .and_then(|(key, _)| u64::from_str_radix(key, 16).ok());
+        if key.is_some_and(|k| !keep.contains(&k)) && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Miniature décodée, partagée sans copie (`Arc` = compteur de références thread-safe).

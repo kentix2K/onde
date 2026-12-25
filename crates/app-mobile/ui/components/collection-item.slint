@@ -1,0 +1,77 @@
+// Ligne d'une collection (maquette Bibliothèque) : favoris, playlist, album, artiste ou
+// dossier. Image, nom, nombre de titres, bouton « ··· ». Toucher = ouvrir.
+//
+// Dans une liste qui passe sous les barres flottantes, donner `last` et `bottom-inset` : la
+// dernière ligne s'allonge d'autant (voir `TrackItem`).
+import { Theme } from "../theme.slint";
+import { Icons } from "../icons.slint";
+import { CollectionRow } from "../types.slint";
+import { IconButton } from "buttons.slint";
+import { Cover } from "cover.slint";
+
+export component CollectionItem inherits Rectangle {
+    in property <CollectionRow> item;
+    in property <bool> last;
+    in property <length> bottom-inset;
+    // Place prise à droite de la liste par un index alphabétique.
+    in property <length> index-gutter;
+    callback clicked();
+    // « ··· » touché : à l'appelant d'ouvrir le menu.
+    callback more();
+    out property <length> pitch: 82px;
+    height: root.pitch + (root.last ? root.bottom-inset : 0px);
+
+    Rectangle {
+        y: 0px;
+        height: root.pitch;
+        // Voile d'appui.
+        Rectangle {
+            x: Theme.page-margin - 10px;
+            y: 1px;
+            width: parent.width - 2 * self.x - root.index-gutter;
+            height: parent.height - 2px;
+            border-radius: Theme.radius-m;
+            background: ta.pressed ? Theme.pressed : transparent;
+        }
+        ta := TouchArea { clicked => { root.clicked(); } }
+        Cover {
+            x: Theme.page-margin;
+            y: 6px;
+            width: 82px;
+            height: 69px;
+            radius: 14px;
+            source: root.item.cover;
+            loaded: root.item.has-cover;
+        }
+        Text {
+            x: 131px;
+            y: 16px;
+            width: menu.x - self.x;
+            height: 25px;
+            text: root.item.title;
+            color: Theme.text;
+            font-size: 18.5px;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            x: 131px;
+            y: 43px;
+            width: menu.x - self.x;
+            height: 22px;
+            text: root.item.subtitle;
+            color: Theme.text-secondary;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        menu := IconButton {
+            x: parent.width - 42px - self.width / 2 - root.index-gutter / 2;
+            y: (parent.height - self.height) / 2;
+            glyph: Icons.more;
+            icon-size: 26px;
+            clicked => { root.more(); }
+        }
+    }
+}

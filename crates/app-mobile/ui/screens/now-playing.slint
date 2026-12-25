@@ -1,293 +1,443 @@
-// Écran « Lecture en cours », thème Glace de la planche `docs/design/explorations-6-themes.png` :
-// emblème et titre de l'écran, grande pochette arrondie, titre et artiste sur un panneau teinté,
-// progression épaisse avec les temps, commandes (aléatoire, précédent, rond lecture / pause,
-// suivant, répétition), rangée « Hors ligne » et file d'attente. La barre d'onglets reste
-// visible dessous, comme sur la planche : toucher un onglet (ou glisser l'écran vers le bas)
-// referme l'écran.
+// « Lecture en cours » (maquette `docs/design/obsidienne-5-ecrans.png`), en plein écran : une
+// seule page qui défile, le lecteur puis les paroles juste dessous.
 //
-// Fonctions d'onde absentes de la planche, placées sans déplacer le reste : paroles (icône
-// en haut à droite, à la place de l'icône de liste de la planche), favori (cœur de la rangée
-// du bas), vitesse nightcore / daycore (curseur sous les temps, seulement si le mode est actif).
+// - Glisser vers le HAUT descend aux paroles (défilement natif : il suit le doigt, avec son
+//   élan). La feuille « Paroles » dépasse en bas du lecteur pour le montrer.
+// - Glisser vers le BAS, tout en haut de la page, referme l'écran, qui suit le doigt.
+// - En haut à droite : la file d'attente.
+// - Aux paroles, la ligne chantée est suivie toute seule ; le suivi s'arrête quelques secondes
+//   quand on fait défiler soi-même. Toucher une ligne y amène la lecture. Un bandeau garde le
+//   titre et lecture / pause sous la main ; le toucher remonte au lecteur.
+//
+// Rien ne tourne au repos : les `Timer` ci-dessous sont à un coup, armés par un geste.
 import { Theme, Motion } from "../theme.slint";
+import { Gesture } from "../gesture.slint";
 import { Glyph, Icons } from "../icons.slint";
+import { LyricLine } from "../types.slint";
 import { PlayerState, QueueState } from "../state.slint";
 import { Overlay } from "../components/screen.slint";
-import { GlassCard } from "../components/glass.slint";
 import { IconButton, RoundButton } from "../components/buttons.slint";
 import { Slider } from "../components/inputs.slint";
 import { Icon } from "../components/icon.slint";
 import { Cover } from "../components/cover.slint";
+import { Waveform } from "../components/waveform.slint";
 
-// Bascule (aléatoire, répétition) : un point sous l'icône quand elle est active.
-component ToggleIcon inherits Rectangle {
-    in property <Glyph> glyph;
-    in property <bool> active;
-    callback clicked;
-    width: Theme.touch;
-    height: Theme.touch;
-    IconButton {
-        glyph: root.glyph;
-        icon-size: 35px;
-        weight: 1.7;
-        tint: Theme.transport-soft;
-        haptic: true;
-        clicked => { root.clicked(); }
+component LyricText inherits Rectangle {
+    in property <LyricLine> line;
+    in property <bool> current;
+    height: label.preferred-height;
+    label := Text {
+        width: parent.width;
+        text: root.line.text == "" ? "· · ·" : root.line.text;
+        wrap: word-wrap;
+        font-size: 25px;
+        font-weight: Theme.weight-bold;
+        color: root.current ? Theme.text : (ta.pressed ? Theme.text-soft : Theme.text-faint);
+        animate color { duration: Motion.normal; }
     }
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - 3px;
-        width: 5px;
-        height: 5px;
-        border-radius: 2.5px;
-        background: Theme.transport-soft;
-        opacity: root.active ? 1 : 0;
-        animate opacity { duration: Motion.fast; }
+    ta := TouchArea {
+        clicked => {
+            Gesture.haptic();
+            PlayerState.seek(root.line.start);
+        }
     }
 }
 
 export component NowPlayingScreen inherits Overlay {
-    // Marge latérale de la planche (pochette, panneau, progression).
-    property <length> margin: 33px;
-    // Demande de fermeture venue d'ailleurs (barre d'onglets).
-    property <bool> dismiss-request: PlayerState.dismiss;
-    changed dismiss-request => {
-        if (self.dismiss-request) {
-            PlayerState.dismiss = false;
-            root.dismiss();
+    // ---- Mesures (points de la maquette, depuis le bas du lecteur)
+    // Haut de la feuille des paroles, qui dépasse en bas du lecteur.
+    property <length> sheet-top: root.height - max(58px, root.safe-bottom + 24px);
+    property <length> controls-y: root.sheet-top - 62px;
+    // Le curseur de vitesse (mode nightcore / daycore) prend 44 points : la pochette s'adapte.
+    property <length> times-y: root.controls-y - (PlayerState.speed-enabled ? 118px : 74px);
+    property <length> title-y: root.times-y - 131px;
+    property <length> cover-top: root.safe-top + 66px;
+    property <length> cover-room: root.title-y - 32px - root.cover-top;
+    property <length> cover-side: min(root.width - 47px, root.cover-room - 17px);
+    // Bandeau des paroles, et position de la page où la feuille arrive juste dessous.
+    property <length> bar-height: root.safe-top + 58px;
+    property <length> lyrics-top: root.sheet-top - root.bar-height - 4px;
+    property <length> offset: -page.content-y;
+    property <bool> at-lyrics: root.offset > root.lyrics-top * 0.6;
+
+    // ---- Suivi de la ligne chantée
+    property <length> line-y;
+    property <bool> hands-on;
+    // Demande aux lignes de redonner la position de celle qui est chantée.
+    property <int> ask;
+    property <int> line: PlayerState.lyrics-line;
+    // De quel côté on est parti, pour finir un geste arrêté entre le lecteur et les paroles.
+    property <bool> from-lyrics;
+
+    // La page va toute seule vers une position choisie (faux dès que le doigt la reprend).
+    property <bool> gliding;
+
+    function go(y: length) {
+        root.gliding = true;
+        page.scroll-to({ x: 0px, y: clamp(y, 0px, max(0px, page.content-height - page.height)) }, ScrollBehavior.smooth);
+    }
+    function follow() {
+        if (root.at-lyrics && !root.hands-on && !Gesture.touching) {
+            root.go(max(root.lyrics-top, root.sheet-top + root.line-y - root.height * 0.36));
         }
     }
+    function show-lyrics() {
+        root.hands-on = false;
+        root.from-lyrics = true;
+        root.go(max(root.lyrics-top, PlayerState.lyrics-state == 1 && root.line >= 0 ? root.sheet-top + root.line-y - root.height * 0.36 : 0px));
+    }
+    function show-player() {
+        root.from-lyrics = false;
+        root.go(0px);
+    }
+    // La page s'est arrêtée : jamais à mi-chemin entre le lecteur et les paroles.
+    function settle() {
+        if (Gesture.touching || root.gliding) {
+            // Doigt posé : on attend qu'il se lève. Position déjà choisie : rien à faire.
+        } else if (root.offset <= 0.5px) {
+            root.from-lyrics = false;
+        } else if (root.offset >= root.lyrics-top - 0.5px) {
+            root.from-lyrics = true;
+        } else if (root.from-lyrics ? root.offset > root.lyrics-top - 60px : root.offset > 60px) {
+            root.show-lyrics();
+        } else {
+            root.show-player();
+        }
+    }
+    changed line => {
+        if (root.line < 0) {
+            root.line-y = 0px;
+            root.follow();
+        }
+    }
+    // (`restart` est sans effet sur un minuteur arrêté.)
+    function wait-for-rest() {
+        if (rest.running) {
+            rest.restart();
+        } else {
+            rest.running = true;
+        }
+    }
+    property <bool> touching: Gesture.touching;
+    changed offset => {
+        if (!root.gliding) {
+            root.wait-for-rest();
+        }
+    }
+    changed touching => {
+        if (!root.touching && root.offset > 0.5px) {
+            root.wait-for-rest();
+        }
+    }
+    changed settled => { root.ask += 1; }
 
     pure function speed-label(v: float) -> string {
         return "×" + round(v * 100) / 100 + (v > 1.005 ? " · nightcore" : (v < 0.995 ? " · daycore" : " · normale"));
     }
-    // « 1:24 » → « 01:24 », comme sur la planche.
-    pure function padded(t: string) -> string {
-        return t.character-count == 4 ? "0" + t : t;
+    pure function clock(seconds: float) -> string {
+        let s = floor(max(0, seconds));
+        return floor(s / 60) + ":" + (mod(s, 60) < 10 ? "0" : "") + mod(s, 60);
     }
 
-    VerticalLayout {
-        padding-top: max(4px, root.safe-top - 8px);
-        padding-bottom: root.safe-bottom + 4px;
+    // Page immobile depuis un instant (redémarré à chaque mouvement).
+    rest := Timer {
+        interval: 110ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.settle();
+        }
+    }
+    // Défilement à la main terminé depuis un moment : le suivi des paroles reprend.
+    resume := Timer {
+        interval: 3500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.hands-on = false;
+            root.follow();
+        }
+    }
 
-        // ---- Emblème, titre de l'écran, paroles. Glisser vers le bas referme l'écran.
-        SwipeGestureHandler {
-            handle-swipe-down: true;
-            swiped => { root.dismiss(); }
-            VerticalLayout {
-                Rectangle {
-                    height: 44px;
-                    Icon { x: root.margin + 11px - self.width / 2; glyph: Icons.offline; size: 39px; weight: 1.5; tint: Theme.text; }
-                    Text {
-                        text: "Lecture en cours";
-                        color: Theme.np-heading;
-                        font-size: 17px;
-                        font-weight: Theme.weight-bold;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    // Bascule pochette / paroles.
-                    IconButton {
-                        x: parent.width - root.margin - 6px - self.width / 2;
-                        glyph: Icons.lines;
-                        icon-size: 31px;
-                        weight: 1.8;
-                        tint: Theme.text;
-                        active: PlayerState.lyrics-open;
-                        clicked => { PlayerState.lyrics-open = !PlayerState.lyrics-open; }
-                    }
+    // Glisser vers le bas, page tout en haut : l'écran suit le doigt puis se referme.
+    closer := SwipeGestureHandler {
+        property <duration> since;
+        handle-swipe-down: true;
+        enabled: root.offset <= 0.5px && !Gesture.busy && !root.closing;
+        moved => {
+            if (self.swiping) {
+                if (!root.pulling) {
+                    root.pulling = true;
+                    self.since = animation-tick();
                 }
-
-                // ---- Pochette (ou paroles) : le plus grand carré qui tient dans la place restante
-                Rectangle {
-                    vertical-stretch: 1;
-                    min-height: 120px;
-                    property <length> side: max(0px, min(self.width - 2 * root.margin, self.height - 28px));
-
-                    if !PlayerState.lyrics-open: Cover {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        size: parent.side;
-                        radius: Theme.radius-xl;
-                        rim: 2px;
-                        elevated: true;
-                        source: PlayerState.cover-large;
-                        loaded: PlayerState.has-cover-large;
-                    }
-                    if PlayerState.lyrics-open: GlassCard {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: parent.side;
-                        height: parent.side;
-                        border-radius: Theme.radius-xl;
-                        clip: true;
-                        if PlayerState.lyrics-state == 1: VerticalLayout {
-                            alignment: center;
-                            spacing: 10px;
-                            padding: 16px;
-                            for line[i] in PlayerState.lyrics-lines: Text {
-                                visible: i >= 1 && i <= 5;
-                                height: self.visible ? self.preferred-height : 0px;
-                                text: i == 3 && line == "" ? "· · ·" : line;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                                font-size: i == 3 ? 22px : 15px;
-                                font-weight: i == 3 ? Theme.weight-heavy : Theme.weight-medium;
-                                color: i == 3 ? Theme.text : (abs(i - 3) == 1 ? Theme.text-secondary : Theme.text-faint);
-                            }
-                        }
-                        if PlayerState.lyrics-state == 2: Text {
-                            x: 16px;
-                            width: parent.width - 32px;
-                            height: parent.height;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
-                            color: Theme.text-secondary;
-                            font-size: 15px;
-                            text: "Pas de paroles synchronisées pour ce morceau.";
-                        }
-                    }
-                }
+                // Positions relatives à l'écran, qui bouge lui-même de `pull`.
+                root.pull = max(0px, root.pull + self.current-position.y - self.pressed-position.y);
             }
         }
-
-        // ---- Titre et artiste, sur un panneau teinté (transparent dans certains thèmes)
-        Rectangle {
-            height: 80px;
-            Rectangle {
-                x: root.margin;
-                width: parent.width - 2 * root.margin;
-                border-radius: 14px * Theme.palette.rounding;
-                background: Theme.title-panel;
-                Text {
-                    x: 10px;
-                    y: 9px;
-                    width: parent.width - 20px;
-                    height: 38px;
-                    text: PlayerState.title;
-                    color: Theme.text;
-                    // 32 points comme sur la planche ; un titre long passe en plus petit
-                    // plutôt que d'être coupé au milieu.
-                    font-size: PlayerState.title.character-count > 26 ? 22px : (PlayerState.title.character-count > 17 ? 26px : 32px);
-                    font-weight: Theme.weight-bold;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                Text {
-                    x: 10px;
-                    y: 46px;
-                    width: parent.width - 20px;
-                    height: 26px;
-                    text: PlayerState.artist;
-                    color: Theme.np-artist;
-                    font-size: 20px;
-                    font-weight: Theme.weight-medium;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+        swiped => {
+            let speed = root.pull / 1px * 1000 / max(1, (animation-tick() - self.since) / 1ms);
+            if (root.pull > root.height * 0.16 || (speed > 350 && root.pull > 20px)) {
+                root.dismiss();
+            } else {
+                root.pulling = false;
+                root.pull = 0px;
             }
         }
-        Rectangle { height: 8px; }
+        cancelled => {
+            root.pulling = false;
+            root.pull = 0px;
+        }
 
-        // ---- Progression et temps
-        Rectangle {
-            height: 32px;
-            Slider {
-                x: root.margin;
-                width: parent.width - 2 * root.margin;
-                maximum: max(PlayerState.duration, 1);
-                value: PlayerState.position;
-                thickness: 6px;
-                knob-size: 16px;
-                knob-shadow: false;
-                tint: Theme.progress;
-                knob-tint: Theme.progress-knob;
-                rail-tint: Theme.progress-rail;
-                released(v) => { PlayerState.seek(v); }
+        page := Flickable {
+            width: root.width;
+            height: root.height;
+            content-width: self.width;
+            content-height: root.sheet-top + sheet.height + max(12px, root.safe-bottom);
+            interactive: !Gesture.busy;
+            mouse-drag-pan-enabled: Gesture.pan-with-mouse;
+            flicked => {
+                root.gliding = false;
+                root.hands-on = true;
+                if (resume.running) {
+                    resume.restart();
+                } else {
+                    resume.running = true;
+                }
             }
-        }
-        Rectangle {
-            height: 18px;
-            Text { x: root.margin; text: root.padded(PlayerState.position-text); color: Theme.np-elapsed; font-size: 15px; font-weight: Theme.weight-bold; vertical-alignment: center; }
-            Text { x: parent.width - root.margin - self.width; width: self.preferred-width; text: root.padded(PlayerState.duration-text); color: Theme.np-total; font-size: 15px; font-weight: Theme.weight-bold; vertical-alignment: center; }
-        }
 
-        // ---- Vitesse (mode nightcore / daycore)
-        if PlayerState.speed-enabled: Rectangle {
-            // Hauteur fixe : c'est la pochette, au-dessus, qui absorbe la place prise.
-            height: 54px;
-            Text { x: root.margin; y: 6px; height: 18px; text: "daycore"; color: Theme.text-faint; font-size: Theme.font-caption; vertical-alignment: center; }
+            // ================================================================ lecteur
+            IconButton {
+                x: 38px - self.width / 2;
+                y: root.safe-top + 33px - self.height / 2;
+                glyph: Icons.down;
+                icon-size: 26px;
+                weight: 1.8;
+                clicked => { root.dismiss(); }
+            }
             Text {
-                y: 6px;
-                height: 18px;
-                text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : PlayerState.speed);
-                color: Theme.accent-text;
-                font-size: 13px;
-                font-weight: Theme.weight-bold;
+                x: 70px;
+                y: root.safe-top + 21px;
+                width: root.width - 2 * self.x;
+                height: 24px;
+                text: "Lecture en cours";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: Theme.weight-semibold;
                 horizontal-alignment: center;
-                vertical-alignment: center;
-                // Toucher le libellé remet la vitesse normale.
-                TouchArea {
-                    x: (parent.width - self.width) / 2;
-                    width: 160px;
-                    clicked => { PlayerState.speed-set(1.0); }
-                }
-            }
-            Text { x: parent.width - root.margin - self.width; y: 6px; width: self.preferred-width; height: 18px; text: "nightcore"; color: Theme.text-faint; font-size: Theme.font-caption; vertical-alignment: center; }
-            speed-bar := Slider {
-                x: root.margin;
-                y: 22px;
-                width: parent.width - 2 * root.margin;
-                maximum: 0.7;
-                value: PlayerState.speed - 0.7;
-                released(v) => { PlayerState.speed-set(v + 0.7); }
-            }
-        }
-        Rectangle { height: 14px; }
-
-        // ---- Commandes (positions de la planche : bords, centre ± 83 points, centre)
-        Rectangle {
-            height: 62px;
-            ToggleIcon { x: root.margin + 15px - self.width / 2; glyph: Icons.shuffle; active: PlayerState.shuffle; clicked => { PlayerState.toggle-shuffle(); } }
-            IconButton { x: parent.width / 2 - 83px - self.width / 2; glyph: Icons.previous; size: 56px; icon-size: 52px; tint: Theme.transport; haptic: true; clicked => { PlayerState.previous(); } }
-            RoundButton { x: (parent.width - self.width) / 2; size: 62px; icon-size: 38px; glyph: PlayerState.playing ? Icons.pause : Icons.play; clicked => { PlayerState.toggle-play(); } }
-            IconButton { x: parent.width / 2 + 83px - self.width / 2; glyph: Icons.next; size: 56px; icon-size: 52px; tint: Theme.transport; haptic: true; clicked => { PlayerState.next(); } }
-            ToggleIcon { x: parent.width - root.margin - 15px - self.width / 2; glyph: PlayerState.repeat == 2 ? Icons.repeat-one : Icons.repeat; active: PlayerState.repeat != 0; clicked => { PlayerState.cycle-repeat(); } }
-        }
-        Rectangle { height: 12px; }
-
-        // ---- Hors ligne (l'appli ne va jamais sur Internet), favori, file d'attente
-        Rectangle {
-            height: Theme.touch;
-            Icon { x: root.margin + 14px - self.width / 2; glyph: Icons.offline; size: 34px; weight: 1.6; tint: Theme.note; }
-            Text {
-                x: root.margin + 35px;
-                text: "Hors ligne";
-                color: Theme.note;
-                font-size: 17px;
-                font-weight: Theme.weight-medium;
                 vertical-alignment: center;
             }
             IconButton {
-                x: parent.width - root.margin - 15px - 48px - self.width / 2;
+                x: root.width - 37px - self.width / 2;
+                y: root.safe-top + 33px - self.height / 2;
+                glyph: Icons.list;
+                icon-size: 25px;
+                clicked => { QueueState.show(true); }
+            }
+            Cover {
+                x: (root.width - self.width) / 2;
+                y: root.cover-top + (root.cover-room - self.height) / 2 + 8px;
+                size: root.cover-side;
+                radius: Theme.radius-xl;
+                source: PlayerState.cover-large;
+                loaded: PlayerState.has-cover-large;
+            }
+            Text {
+                x: 31px;
+                y: root.title-y - 20px;
+                width: root.width - self.x - 74px;
+                height: 40px;
+                text: PlayerState.title;
+                color: Theme.text;
+                // Un titre long passe en plus petit plutôt que d'être coupé au milieu.
+                font-size: PlayerState.title.character-count > 26 ? 21px : (PlayerState.title.character-count > 17 ? 25px : 30px);
+                font-weight: Theme.weight-bold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 31px;
+                y: root.title-y + 24px;
+                width: root.width - self.x - 74px;
+                height: 28px;
+                text: PlayerState.artist;
+                color: Theme.text-secondary;
+                font-size: 20px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            IconButton {
+                x: root.width - 44px - self.width / 2;
+                y: root.title-y + 12px - self.height / 2;
                 glyph: PlayerState.favorite ? Icons.heart-fill : Icons.heart;
                 active: PlayerState.favorite;
-                tint: Theme.transport-soft;
-                icon-size: 30px;
-                weight: 1.7;
+                icon-size: 29px;
                 haptic: true;
                 clicked => { PlayerState.toggle-favorite(); }
             }
-            IconButton {
-                x: parent.width - root.margin - 15px - self.width / 2;
-                glyph: Icons.list;
-                icon-size: 34px;
-                weight: 1.7;
-                tint: Theme.transport-soft;
-                clicked => { QueueState.show(true); }
+            wave := Waveform {
+                x: 31px;
+                y: root.times-y - 34px - self.height / 2;
+                width: root.width - 2 * self.x;
             }
+            Text {
+                x: 31px;
+                y: root.times-y - 9px;
+                height: 18px;
+                text: wave.dragging ? root.clock(wave.ratio * PlayerState.duration) : PlayerState.position-text;
+                color: Theme.text-soft;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+            Text {
+                x: root.width - 31px - self.width;
+                y: root.times-y - 9px;
+                width: self.preferred-width;
+                height: 18px;
+                text: PlayerState.duration-text;
+                color: Theme.text-soft;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+
+            // ---- Vitesse (mode nightcore / daycore)
+            if PlayerState.speed-enabled: Rectangle {
+                x: 31px;
+                y: root.times-y + 12px;
+                width: root.width - 2 * self.x;
+                height: 50px;
+                Text { x: 0px; y: 4px; height: 18px; text: "daycore"; color: Theme.text-faint; font-size: Theme.font-caption; vertical-alignment: center; }
+                Text {
+                    y: 4px;
+                    height: 18px;
+                    text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : PlayerState.speed);
+                    color: Theme.text-soft;
+                    font-size: 13px;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    // Toucher le libellé remet la vitesse normale.
+                    TouchArea {
+                        x: (parent.width - self.width) / 2;
+                        width: 160px;
+                        clicked => { PlayerState.speed-set(1.0); }
+                    }
+                }
+                Text { x: parent.width - self.width; y: 4px; width: self.preferred-width; height: 18px; text: "nightcore"; color: Theme.text-faint; font-size: Theme.font-caption; vertical-alignment: center; }
+                speed-bar := Slider {
+                    y: 18px;
+                    maximum: 0.7;
+                    value: PlayerState.speed - 0.7;
+                    released(v) => { PlayerState.speed-set(v + 0.7); }
+                }
+            }
+
+            // ---- Commandes
+            IconButton { x: 46px - self.width / 2; y: root.controls-y - self.height / 2; glyph: Icons.shuffle; icon-size: 27px; active: PlayerState.shuffle; haptic: true; clicked => { PlayerState.toggle-shuffle(); } }
+            IconButton { x: root.width / 2 - 83px - self.width / 2; y: root.controls-y - self.height / 2; size: 56px; glyph: Icons.previous; icon-size: 38px; haptic: true; clicked => { PlayerState.previous(); } }
+            RoundButton { x: (root.width - self.width) / 2; y: root.controls-y - self.height / 2; size: 76px; icon-size: 45px; glyph: PlayerState.playing ? Icons.pause : Icons.play-round; clicked => { PlayerState.toggle-play(); } }
+            IconButton { x: root.width / 2 + 83px - self.width / 2; y: root.controls-y - self.height / 2; size: 56px; glyph: Icons.next; icon-size: 38px; haptic: true; clicked => { PlayerState.next(); } }
+            IconButton { x: root.width - 46px - self.width / 2; y: root.controls-y - self.height / 2; glyph: PlayerState.repeat == 2 ? Icons.repeat-one : Icons.repeat; icon-size: 27px; active: PlayerState.repeat != 0; haptic: true; clicked => { PlayerState.cycle-repeat(); } }
+
+            // ================================================================ paroles
+            sheet := Rectangle {
+                x: 10px;
+                y: root.sheet-top;
+                width: root.width - 20px;
+                height: max(root.height - root.bar-height - 4px - max(12px, root.safe-bottom), lines-box.y + lines-box.height);
+                border-radius: 28px;
+                background: Theme.lyrics-sheet;
+                Text {
+                    x: 21px;
+                    y: 11px;
+                    height: 24px;
+                    text: "Paroles";
+                    color: Theme.text;
+                    font-size: 17px;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                }
+                Icon {
+                    x: parent.width - 21px - self.width;
+                    y: 12px;
+                    size: 22px;
+                    weight: 1.8;
+                    glyph: root.at-lyrics ? Icons.down : Icons.up;
+                    tint: Theme.text-secondary;
+                }
+                TouchArea {
+                    y: 0px;
+                    height: 50px;
+                    clicked => {
+                        if (root.at-lyrics) {
+                            root.show-player();
+                        } else {
+                            root.show-lyrics();
+                        }
+                    }
+                }
+                lines-box := Rectangle {
+                    x: 21px;
+                    y: 62px;
+                    width: parent.width - 42px;
+                    // De quoi faire monter la dernière ligne à hauteur des yeux.
+                    height: lines.preferred-height + root.height * 0.3;
+                    lines := VerticalLayout {
+                        y: 0px;
+                        height: self.preferred-height;
+                        spacing: 20px;
+                        // Les lignes attendent que l'écran soit monté : leur mise en page ne
+                        // doit pas gêner l'animation d'ouverture.
+                        for l[i] in root.settled && PlayerState.lyrics-state == 1 ? PlayerState.lyrics : []: LyricText {
+                            property <int> asked: root.ask;
+                            line: l;
+                            current: i == root.line;
+                            function report() {
+                                if (self.current) {
+                                    root.line-y = lines-box.y + self.y;
+                                }
+                            }
+                            changed asked => { self.report(); }
+                            changed current => {
+                                self.report();
+                                if (self.current) {
+                                    root.follow();
+                                }
+                            }
+                        }
+                    }
+                }
+                if PlayerState.lyrics-state == 2: Text {
+                    x: 21px;
+                    y: 62px;
+                    width: parent.width - 42px;
+                    wrap: word-wrap;
+                    color: Theme.text-secondary;
+                    font-size: 18px;
+                    text: "Pas de paroles synchronisées pour ce morceau.";
+                }
+            }
+        }
+    }
+
+    // ---- Bandeau des paroles : pochette, titre, lecture / pause ; le toucher remonte.
+    Rectangle {
+        y: 0px;
+        height: root.bar-height;
+        visible: self.opacity > 0;
+        opacity: root.at-lyrics ? 1 : 0;
+        animate opacity { duration: Motion.fast; }
+        background: Theme.bg;
+        TouchArea { enabled: root.at-lyrics; clicked => { root.show-player(); } }
+        Cover { x: 20px; y: root.safe-top + 7px; size: 42px; radius: 10px; source: PlayerState.cover; loaded: PlayerState.has-cover; }
+        Text { x: 75px; y: root.safe-top + 7px; width: parent.width - self.x - 66px; height: 22px; text: PlayerState.title; color: Theme.text; font-size: Theme.font-body; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
+        Text { x: 75px; y: root.safe-top + 28px; width: parent.width - self.x - 66px; height: 19px; text: PlayerState.artist; color: Theme.text-secondary; font-size: Theme.font-small; vertical-alignment: center; overflow: elide; }
+        RoundButton {
+            x: parent.width - 38px - self.width / 2;
+            y: root.safe-top + 28px - self.height / 2;
+            size: 38px;
+            icon-size: 22px;
+            glyph: PlayerState.playing ? Icons.pause : Icons.play-round;
+            clicked => { PlayerState.toggle-play(); }
         }
     }
 }

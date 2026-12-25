@@ -1,7 +1,7 @@
 // Boutons du thème.
 //   - `IconButton`    : icône seule, zone tactile de 44 points ;
 //   - `RoundButton`   : rond plein (lecture / pause) ;
-//   - `PillButton`    : pilule de verre (action secondaire), pleine quand elle est « cochée » ;
+//   - `PillButton`    : pilule (action secondaire), pleine quand elle est « cochée » ;
 //   - `PrimaryButton` : pilule pleine, pleine largeur (action principale) ;
 //   - `TextButton`    : simple texte cliquable (action discrète).
 // `haptic: true` : léger retour haptique au toucher (à réserver aux actions importantes).
@@ -17,7 +17,7 @@ export component IconButton inherits Rectangle {
     in property <length> size: Theme.touch;
     in property <length> icon-size: 24px;
     in property <color> tint: Theme.text;
-    in property <color> active-tint: Theme.accent-ink;
+    in property <color> active-tint: Theme.accent;
     in property <float> weight: 1.8;
     in property <bool> haptic;
     out property <bool> pressed: ta.pressed;
@@ -49,9 +49,9 @@ export component RoundButton inherits Rectangle {
     in property <length> size: 62px;
     in property <length> icon-size: root.size / 2;
     // Couleur du rond (pressé : `pressed-tint`) et de l'icône.
-    in property <color> tint: Theme.primary;
-    in property <color> pressed-tint: Theme.primary-pressed;
-    in property <color> ink: Theme.on-primary;
+    in property <color> tint: Theme.accent;
+    in property <color> pressed-tint: Theme.accent-pressed;
+    in property <color> ink: Theme.on-accent;
     // Zone tactile, au moins aussi grande que le rond.
     in property <length> touch: max(root.size, Theme.touch);
     in property <bool> haptic: true;
@@ -89,9 +89,8 @@ export component PillButton inherits Rectangle {
     height: Theme.chip-height;
     border-radius: Theme.pill(self.height);
     background: Theme.chip;
-    drop-shadow-blur: 8px;
-    drop-shadow-offset-y: 3px;
-    drop-shadow-color: Theme.shadow;
+    border-width: Theme.border;
+    border-color: Theme.outline;
     Rectangle {
         border-radius: root.border-radius;
         background: Theme.accent;
@@ -166,7 +165,7 @@ export component PrimaryButton inherits Rectangle {
 
 export component TextButton inherits Rectangle {
     in property <string> text;
-    in property <color> tint: Theme.accent-text;
+    in property <color> tint: Theme.accent;
     callback clicked;
     width: label.preferred-width + 16px;
     height: 36px;

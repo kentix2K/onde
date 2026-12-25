@@ -7,7 +7,12 @@
 //! - `onde.ico` : icône multi-tailles (PNG intégrés, format accepté depuis Windows Vista) ;
 //! - `onde.res` : ressource Windows compilée, liée à l'exe par `build.rs` (pas besoin de `rc.exe`).
 //!
+//! - et, pour l'appli iPhone (`crates/app-mobile/`), le logo sphère : icônes d'app et image de
+//!   l'écran de lancement ([`sphere`]).
+//!
 //! Usage : `cargo run -p make-icon -- <dossier de sortie>`
+
+mod sphere;
 
 use std::path::{Path, PathBuf};
 
@@ -54,7 +59,7 @@ fn rounded_square(p: (f32, f32), half: f32, radius: f32) -> f32 {
     outside + qx.max(qy).min(0.0) - radius
 }
 
-/// `radius` : arrondi des coins (0 = carré plein, pour iOS qui arrondit lui-même).
+/// `radius` : arrondi des coins.
 fn render(size: u32, pts: &[(f32, f32)], radius: f32) -> Vec<u8> {
     let s = size as f32;
     let px = 1.0 / s; // un pixel en coordonnées normalisées
@@ -192,13 +197,17 @@ fn run(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     std::fs::write(out.join("onde.ico"), ico(&ico_set))?;
     std::fs::write(out.join("onde.res"), res(&ico_set))?;
-    // Icônes iOS : carrées et opaques (le système applique son propre arrondi).
-    let ios = out.join("../../app-mobile/ios");
-    std::fs::create_dir_all(&ios)?;
+    // Appli iPhone : son propre logo (la sphère). Icônes carrées et opaques (le système
+    // applique son propre arrondi), et l'image de l'écran de lancement.
+    let mobile = out.join("../../app-mobile");
+    std::fs::create_dir_all(mobile.join("ios"))?;
+    std::fs::create_dir_all(mobile.join("ui/assets"))?;
     for (size, name) in [(120, "AppIcon60x60@2x.png"), (180, "AppIcon60x60@3x.png")] {
-        let png = encode_png(size, &render(size, &pts, 0.0))?;
-        std::fs::write(ios.join(name), png)?;
+        let png = encode_png(size, &sphere::render(size, 0.78, Some([5.0; 3])))?;
+        std::fs::write(mobile.join("ios").join(name), png)?;
     }
+    let png = encode_png(640, &sphere::render(640, 0.985, None))?;
+    std::fs::write(mobile.join("ui/assets/logo-sphere.png"), png)?;
     println!("logo écrit dans {}", out.display());
     Ok(())
 }

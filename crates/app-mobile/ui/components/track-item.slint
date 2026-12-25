@@ -1,4 +1,4 @@
-// Ligne de morceau (maquette Bibliothèque) : pochette, titre, artiste, durée, bouton « ··· ».
+// Ligne de morceau (vue Titres, résultats, vue détail) : pochette, titre, artiste, durée, bouton « ··· ».
 // Toucher = lire ; balayage vers la droite = « lire ensuite » (voir `SwipeRow`) ; « ··· » ouvre
 // le menu du morceau. Le morceau en cours est surligné et porte les trois barres.
 //
@@ -23,7 +23,7 @@ export component TrackItem inherits Rectangle {
     // Bouton « ··· » à droite (faux : la place est libre pour les enfants du composant).
     in property <bool> show-more: true;
     // Place prise à droite de la liste par un index alphabétique : le surlignage du morceau
-    // en cours s'arrête avant lui (maquette Bibliothèque).
+    // en cours s'arrête avant lui.
     in property <length> index-gutter;
     // Les trois barres du morceau en cours bougent : seulement pendant la lecture, appli au
     // premier plan, et quand rien ne recouvre la liste.
@@ -37,7 +37,7 @@ export component TrackItem inherits Rectangle {
     SwipeRow {
         y: 0px;
         height: Theme.row-height;
-        inset: Theme.page-margin;
+        inset: Theme.page-margin - 10px;
         glyph: Icons.queue-add;
         label: "Lire ensuite";
         key: root.index;
@@ -46,23 +46,23 @@ export component TrackItem inherits Rectangle {
 
         // Surlignage du morceau en cours.
         if root.track.playing: Rectangle {
-            x: Theme.page-margin;
+            x: Theme.page-margin - 10px;
             y: 0.5px;
-            width: parent.width - 2 * Theme.page-margin - root.index-gutter;
+            width: parent.width - 2 * self.x - root.index-gutter;
             height: parent.height - 1px;
-            border-radius: 18px * Theme.palette.rounding;
-            background: Theme.accent-tint;
+            border-radius: 18px;
+            background: Theme.selected;
         }
         HorizontalLayout {
-            padding-left: Theme.page-margin + 3px;
-            padding-right: Theme.page-margin + 8px;
+            padding-left: Theme.page-margin;
+            padding-right: 20px + root.index-gutter;
             spacing: 0px;
             Cover {
                 y: (parent.height - self.height) / 2;
                 source: root.track.cover;
                 loaded: root.track.has-cover;
             }
-            Rectangle { width: 16px; }
+            Rectangle { width: 15px; }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
@@ -70,7 +70,7 @@ export component TrackItem inherits Rectangle {
                 padding-bottom: 1px;
                 Text {
                     text: root.track.title;
-                    color: Theme.text;
+                    color: root.track.playing ? Theme.accent : Theme.text;
                     font-size: Theme.font-row;
                     font-weight: Theme.weight-semibold;
                     overflow: elide;
@@ -89,9 +89,8 @@ export component TrackItem inherits Rectangle {
             if !root.track.playing: Rectangle { width: 8px; }
             Text {
                 text: root.track.duration;
-                color: Theme.text-soft;
-                font-size: Theme.font-label;
-                font-weight: Theme.weight-medium;
+                color: Theme.text-secondary;
+                font-size: Theme.font-small;
                 vertical-alignment: center;
             }
             if root.show-more: IconButton {

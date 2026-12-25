@@ -1,64 +1,104 @@
-// Onglet Recherche : champ, puis les résultats par sorte (Titres / Albums / Artistes), dans
-// le langage visuel de la maquette Bibliothèque (écran sans maquette). La recherche est
-// floue et tolère les fautes de frappe ; elle est faite par Rust hors du thread UI
-// (`src/workers.rs`, `src/app/search_view.rs`).
+// Recherche (maquette `docs/design/obsidienne-5-ecrans.png`) : champ, puis « Récents » (les
+// morceaux déjà trouvés par ici) tant que rien n'est tapé, sinon les résultats par sorte
+// (Titres / Albums / Artistes). La recherche est floue et tolère les fautes de frappe ; elle
+// est faite par Rust hors du thread UI (`src/workers.rs`, `src/app/search_view.rs`).
 //
 // Données : `SearchState` ; les morceaux trouvés sont dans `LibraryState.tracks` (le modèle de
 // morceaux partagé), le texte dans `LibraryState.query`.
 import { Theme } from "../theme.slint";
 import { Icons } from "../icons.slint";
-import { AlbumRow } from "../types.slint";
+import { TrackRow, CollectionRow } from "../types.slint";
 import { NavState, LibraryState } from "../state.slint";
-import { Screen, ScreenHeader, EmptyState } from "../components/screen.slint";
-import { SegmentedControl } from "../components/chips.slint";
+import { Screen, ScreenHeader, ScrollPage, SectionHeader, EmptyState } from "../components/screen.slint";
+import { Hill } from "../components/surface.slint";
+import { Chip } from "../components/chips.slint";
+import { Cover } from "../components/cover.slint";
+import { IconButton } from "../components/buttons.slint";
 import { TextField } from "../components/inputs.slint";
 import { ListView } from "../components/lists.slint";
 import { TrackItem } from "../components/track-item.slint";
-import { AlbumGridRow } from "../components/album-grid.slint";
-import { GroupRow, GroupItem } from "../components/group-item.slint";
+import { CollectionItem } from "../components/collection-item.slint";
 
 export global SearchState {
     // Des résultats sont affichés (un texte a été cherché et la réponse est arrivée).
     in property <bool> searched;
-    // « 12 titres · 3 albums · 2 artistes ».
-    in property <string> summary;
     in property <int> track-count;
-    in property <int> album-count;
-    in property <int> artist-count;
-    in property <[AlbumRow]> album-rows;
-    in property <[GroupRow]> artists;
+    in property <[CollectionRow]> albums;
+    in property <[CollectionRow]> artists;
+    // Morceaux trouvés récemment, du plus récent au plus ancien.
+    in property <[TrackRow]> recents;
     // Sorte de résultats affichée : 0 titres, 1 albums, 2 artistes.
     in-out property <int> mode;
     // Position de la liste d'albums ou d'artistes (celle des morceaux est
     // `LibraryState.tracks-scroll`).
     in-out property <length> list-scroll;
-    // Artiste touché (numéro de la ligne `GroupRow.id`).
-    callback open-artist(int);
+    // Récents : lire, retirer (numéro de la ligne).
+    callback play-recent(int);
+    callback remove-recent(int);
+    // Un résultat de la liste de morceaux est touché.
+    callback play-result(int);
+}
+
+component RecentItem inherits Rectangle {
+    in property <TrackRow> track;
+    callback clicked();
+    callback removed();
+    height: 74px;
+    Rectangle {
+        x: 18px;
+        y: 1px;
+        width: parent.width - 36px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius-m;
+        background: ta.pressed ? Theme.pressed : transparent;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Cover { x: 27px; y: 6px; width: 68px; height: 62px; radius: 14px; source: root.track.cover; loaded: root.track.has-cover; }
+    Text {
+        x: 115px;
+        width: parent.width - self.x - 66px;
+        height: parent.height;
+        text: root.track.title;
+        color: root.track.playing ? Theme.accent : Theme.text;
+        font-size: 18px;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    IconButton {
+        x: parent.width - 38px - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: Icons.close;
+        icon-size: 23px;
+        weight: 1.6;
+        tint: Theme.text-soft;
+        clicked => { root.removed(); }
+    }
 }
 
 export component SearchScreen inherits Screen {
-    // Grille d'albums : comme dans la Bibliothèque.
-    property <int> per-row: root.width > 600px ? 3 : 2;
-    property <length> gap: 10px;
-    property <length> cell: (root.width - 2 * Theme.page-margin - (root.per-row - 1) * root.gap) / root.per-row;
-    property <int> shown: SearchState.mode == 0 ? SearchState.track-count : (SearchState.mode == 1 ? SearchState.album-count : SearchState.artist-count);
+    property <[CollectionRow]> groups: SearchState.mode == 1 ? SearchState.albums : SearchState.artists;
+    property <int> shown: SearchState.mode == 0 ? SearchState.track-count : root.groups.length;
+
+    // Fond de la maquette, tant qu'aucun résultat ne le couvre.
+    if !SearchState.searched: Hill {
+        y: parent.height * 0.645;
+        height: 300px;
+    }
 
     VerticalLayout {
         padding-top: root.safe-top;
-        ScreenHeader {
-            title: "Recherche";
-            subtitle: SearchState.searched ? SearchState.summary : "Titres, albums, artistes";
-        }
+        ScreenHeader { title: "Recherche"; }
         Rectangle {
-            height: 13px + Theme.field-height + 15px;
+            height: 7px + Theme.field-height + 14px;
             field := TextField {
-                x: Theme.page-margin;
-                y: 13px;
-                width: parent.width - 2 * Theme.page-margin;
+                x: Theme.wide-margin;
+                y: 7px;
+                width: parent.width - 2 * self.x;
                 glyph: Icons.search;
                 has-icon: true;
                 clearable: true;
-                placeholder: "Titre, artiste ou album";
+                placeholder: "Titre ou artiste";
                 text <=> LibraryState.query;
                 edited(t) => { LibraryState.search-changed(t); }
                 // Touche « retour » du clavier : on le referme.
@@ -66,21 +106,44 @@ export component SearchScreen inherits Screen {
             }
         }
         if SearchState.searched: Rectangle {
-            height: Theme.chip-height + 17px;
-            SegmentedControl {
-                x: Theme.page-margin;
+            height: Theme.chip-height + 14px;
+            HorizontalLayout {
+                x: 26px;
                 y: 0px;
-                width: parent.width - 2 * Theme.page-margin;
-                labels: ["Titres", "Albums", "Artistes"];
-                current: SearchState.mode;
-                selected(i) => {
-                    field.clear-focus();
-                    SearchState.mode = i;
+                width: self.preferred-width;
+                height: Theme.chip-height;
+                spacing: 10px;
+                for label[i] in ["Titres", "Albums", "Artistes"]: Chip {
+                    text: label;
+                    selected: i == SearchState.mode;
+                    clicked => {
+                        field.clear-focus();
+                        SearchState.list-scroll = 0px;
+                        SearchState.mode = i;
+                    }
                 }
             }
         }
         Rectangle {
             vertical-stretch: 1;
+
+            if !SearchState.searched && SearchState.recents.length > 0 && LibraryState.query == "": ScrollPage {
+                bottom-inset: root.bottom-inset;
+                margin: 0px;
+                spacing: 0px;
+                Rectangle {
+                    height: 42px;
+                    SectionHeader { x: 27px; y: 6px; width: parent.width - 2 * self.x; text: "Récents"; }
+                }
+                for t[i] in SearchState.recents: RecentItem {
+                    track: t;
+                    clicked => {
+                        field.clear-focus();
+                        SearchState.play-recent(i);
+                    }
+                    removed => { SearchState.remove-recent(i); }
+                }
+            }
 
             if SearchState.searched && SearchState.mode == 0: ListView {
                 bottom-inset: root.bottom-inset;
@@ -92,7 +155,7 @@ export component SearchScreen inherits Screen {
                     bottom-inset: root.bottom-inset;
                     play => {
                         field.clear-focus();
-                        LibraryState.play-track(i);
+                        SearchState.play-result(i);
                     }
                     queue-next(index) => { LibraryState.queue-track(index); }
                     more => {
@@ -102,40 +165,29 @@ export component SearchScreen inherits Screen {
                 }
             }
 
-            if SearchState.searched && SearchState.mode == 1: ListView {
+            if SearchState.searched && SearchState.mode != 0: ListView {
                 bottom-inset: root.bottom-inset;
                 content-y <=> SearchState.list-scroll;
-                for arow[i] in SearchState.album-rows: AlbumGridRow {
-                    albums: arow;
-                    cell: root.cell;
-                    gap: root.gap;
-                    last: i == SearchState.album-rows.length - 1;
-                    bottom-inset: root.bottom-inset;
-                    open(id) => {
-                        field.clear-focus();
-                        LibraryState.open-album(id);
-                    }
-                }
-            }
-
-            if SearchState.searched && SearchState.mode == 2: ListView {
-                bottom-inset: root.bottom-inset;
-                content-y <=> SearchState.list-scroll;
-                for group[i] in SearchState.artists: GroupItem {
-                    item: group;
-                    last: i == SearchState.artists.length - 1;
+                for c[i] in root.groups: CollectionItem {
+                    item: c;
+                    last: i == root.groups.length - 1;
                     bottom-inset: root.bottom-inset;
                     clicked => {
                         field.clear-focus();
-                        SearchState.open-artist(group.id);
+                        LibraryState.open-collection(c.kind, c.id);
+                    }
+                    more => {
+                        field.clear-focus();
+                        LibraryState.menu-collection = c;
+                        LibraryState.collection-menu = true;
                     }
                 }
             }
 
-            if !SearchState.searched: EmptyState {
-                height: parent.height - root.bottom-inset;
+            if !SearchState.searched && SearchState.recents.length == 0 && LibraryState.query == "": EmptyState {
+                height: (parent.height - root.bottom-inset) * 0.6;
                 text: NavState.empty-library ? "Ta bibliothèque est vide."
-                    : (LibraryState.query == "" ? "Cherche un titre, un artiste ou un album.\nLes fautes de frappe sont tolérées." : "");
+                    : "Cherche un titre, un artiste ou un album.\nLes fautes de frappe sont tolérées.";
             }
             if SearchState.searched && root.shown == 0: EmptyState {
                 height: parent.height - root.bottom-inset;

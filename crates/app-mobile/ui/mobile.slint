@@ -1,47 +1,45 @@
-// onde pour téléphone : interface tactile, portrait, thèmes « Glace » et « Minuit ».
+// onde pour téléphone : interface tactile, portrait, noir mat et orange (« Obsidienne »).
 // Les valeurs de taille sont en points iOS (iPhone 15 Pro : 393 × 852).
 //
 // Ce fichier ne fait que la COMPOSITION : les écrans des onglets, les barres flottantes, les
 // écrans plein cadre, et le lien entre les propriétés que Rust connaît et les globaux d'état.
-//   theme.slint        jetons de design (`Palette`, `Themes`, `Theme`)
+//   theme.slint        jetons de design (`Theme`, `Motion`)
 //   state.slint        état partagé (`NavState`, `LibraryState`, `PlayerState`, ...)
 //   icons.slint        icônes (`Icons`, `Glyph`)        types.slint   lignes des modèles
 //   gesture.slint      gestes et retour haptique (`Gesture`)
 //   components/        briques réutilisables            screens/      un fichier par écran
-// Voir RESUME.md, section 9 quinquies.
-import { Theme, Themes, Appearance, Palette, Motion } from "theme.slint";
+// Voir RESUME.md, section 9 undecies.
+import { Theme, Motion } from "theme.slint";
 import { Gesture } from "gesture.slint";
 import { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState } from "state.slint";
-import { TrackRow, AlbumCell, AlbumRow, PlaylistItem, QueueRow } from "types.slint";
+import { TrackRow, AlbumCell, CollectionRow, LyricLine, QueueRow } from "types.slint";
 import { GestureShield } from "components/lists.slint";
 import { TabBar, MiniPlayer } from "components/navigation.slint";
 import { Toast } from "components/toast.slint";
 import { ActionSheet, SheetAction } from "components/sheet.slint";
 import { Icons } from "icons.slint";
 import { Activity } from "activity.slint";
-import { GroupRow } from "components/group-item.slint";
 import { HomeScreen, HomeState } from "screens/home.slint";
-import { LibraryScreen, LibraryUi, SortSheet } from "screens/library.slint";
-import { PlaylistsScreen } from "screens/playlists.slint";
+import { LibraryScreen, LibraryUi, SortSheet, AddSheet } from "screens/library.slint";
 import { SearchScreen, SearchState } from "screens/search.slint";
 import { SettingsScreen, SettingsState, FoldersSheet } from "screens/settings.slint";
 import { SyncScreen } from "screens/settings-sync.slint";
 import { TrackListScreen } from "screens/track-list.slint";
 import { NowPlayingScreen } from "screens/now-playing.slint";
 import { QueueScreen } from "screens/queue.slint";
+import { SplashScreen } from "screens/splash.slint";
 
 // Vus de Rust (`crate::generated`).
-export { Theme, Themes, Appearance, Palette, Gesture }
-export { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState, HomeState }
-export { TrackRow, AlbumCell, AlbumRow, PlaylistItem, QueueRow }
-export { SettingsState }
-export { Activity, GroupRow, LibraryUi, SearchState }
+export { Gesture, Activity }
+export { Tabs, NavState, LibraryState, PlayerState, QueueState, SyncUi, ToastState }
+export { HomeState, LibraryUi, SearchState, SettingsState }
+export { TrackRow, AlbumCell, CollectionRow, LyricLine, QueueRow }
 
 export component MobileWindow inherits Window {
     title: "onde";
     preferred-width: 393px;
     preferred-height: 852px;
-    background: Theme.bg-bottom;
+    background: Theme.bg;
     default-font-size: 15px;
 
     // ---- État fourni par Rust. Chaque propriété est la même valeur que celle du global
@@ -54,8 +52,6 @@ export component MobileWindow inherits Window {
     in-out property status-text <=> NavState.status-text;
     in-out property empty-library <=> NavState.empty-library;
     in-out property tracks <=> LibraryState.tracks;
-    in-out property album-rows <=> LibraryState.album-rows;
-    in-out property playlists <=> LibraryState.playlists;
     in-out property query <=> LibraryState.query;
     in-out property tracks-scroll <=> LibraryState.tracks-scroll;
 
@@ -77,9 +73,6 @@ export component MobileWindow inherits Window {
     in-out property player-open <=> PlayerState.open;
     in-out property speed-enabled <=> PlayerState.speed-enabled;
     in-out property speed <=> PlayerState.speed;
-    in-out property lyrics-open <=> PlayerState.lyrics-open;
-    in-out property lyrics-state <=> PlayerState.lyrics-state;
-    in-out property lyrics-lines <=> PlayerState.lyrics-lines;
 
     in-out property sync-paired <=> SyncUi.paired;
     in-out property sync-pc <=> SyncUi.pc;
@@ -104,8 +97,6 @@ export component MobileWindow inherits Window {
     // `PlayerState.toggle-play`...), branchés dans `main.rs`. Restent ici ceux que la fenêtre
     // émet elle-même.
     callback player-opened(bool);
-    callback lyrics-opened(bool);
-    callback layout-changed();
 
     // Hauteur des zones réservées par le système (encoche / Dynamic Island, barre d'accueil).
     // `test-safe-*` : fenêtre de test sur PC, pour reproduire les marges d'un iPhone
@@ -117,45 +108,36 @@ export component MobileWindow inherits Window {
     // Hauteur couverte en bas par les barres flottantes : le contenu des écrans passe dessous.
     property <length> tab-bar-height: Theme.tab-bar-height + root.safe-bottom;
     property <length> bottom-inset: root.tab-bar-height + (PlayerState.has-now ? Theme.mini-height + 2 * Theme.mini-gap : 0px);
-    // Largeur disponible, pour le nombre d'albums par ligne.
-    out property <length> content-width: self.width;
 
-    changed content-width => { root.layout-changed(); }
+    // « Lecture en cours » recouvre tout l'écran (montée, ni tirée ni en train de descendre).
+    property <bool> player-covers;
+
     changed player-open => { root.player-opened(root.player-open); }
-    changed lyrics-open => { root.lyrics-opened(root.lyrics-open); }
-
-    // Fond : dégradé vertical du thème.
-    Rectangle { background: Theme.background; }
 
     // Reçoit le focus pour refermer le clavier (changement d'onglet).
     blur := FocusScope { width: 0px; height: 0px; }
 
     // ---- Écrans des onglets (un seul existe à la fois). Brancher un écran = une ligne ici.
     if !NavState.detail && NavState.tab == Tabs.home: HomeScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
-    if !NavState.detail && NavState.tab == Tabs.library: LibraryScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
-    if !NavState.detail && NavState.tab == Tabs.playlists: PlaylistsScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
     if !NavState.detail && NavState.tab == Tabs.search: SearchScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
-    if !NavState.detail && NavState.tab == Tabs.settings: SettingsScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+    if !NavState.detail && NavState.tab == Tabs.library: LibraryScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
     // Vue détail (album, playlist, favoris), par-dessus n'importe quel onglet.
     if NavState.detail: TrackListScreen { safe-top: root.safe-top; bottom-inset: root.bottom-inset; }
+
+    // Le contenu s'éteint avant d'atteindre les barres du bas.
+    Rectangle {
+        y: root.height - root.bottom-inset - 18px;
+        height: root.bottom-inset - root.tab-bar-height + 18px;
+        background: @linear-gradient(180deg, #05050500 0%, #050505e6 45%, #050505 100%);
+    }
 
     // ---- Mini-lecteur flottant, au-dessus de la barre d'onglets. Retiré pendant que « Lecture
     // en cours » le recouvre : sa barre de progression ferait redessiner sa zone, cachée, à
     // chaque avancée de la lecture.
-    if PlayerState.has-now && !PlayerState.open: MiniPlayer {
-        x: Theme.page-margin;
+    if PlayerState.has-now && !root.player-covers: MiniPlayer {
+        x: Theme.mini-margin;
         y: root.height - root.tab-bar-height - Theme.mini-gap - self.height;
-        width: root.width - 2 * Theme.page-margin;
-        opacity: 0;
-        animate opacity { duration: Motion.normal; easing: Motion.ease; }
-        init => { self.opacity = 1; }
-    }
-
-    // ---- Lecture en cours : par-dessus les écrans, la barre d'onglets reste visible
-    if PlayerState.open: NowPlayingScreen {
-        height: root.height - root.tab-bar-height;
-        safe-top: root.safe-top;
-        closed => { PlayerState.open = false; }
+        width: root.width - 2 * Theme.mini-margin;
     }
 
     TabBar {
@@ -164,15 +146,7 @@ export component MobileWindow inherits Window {
         current: NavState.tab;
         selected(tab) => {
             blur.focus();
-            if (PlayerState.open) {
-                // L'écran « Lecture en cours » redescend ; l'onglet d'où l'on vient reste.
-                PlayerState.dismiss = true;
-                if (tab != NavState.tab) {
-                    NavState.select-tab(tab);
-                }
-            } else {
-                NavState.select-tab(tab);
-            }
+            NavState.select-tab(tab);
         }
     }
 
@@ -203,9 +177,61 @@ export component MobileWindow inherits Window {
         }
     }
 
-    // ---- Réglages : feuille « Dossiers de musique » et sous-page de synchronisation
-    if SettingsState.folders-open: FoldersSheet {
+    // ---- Menu « ··· » d'une collection (favoris, playlist, album, artiste, dossier)
+    if LibraryState.collection-menu: ActionSheet {
+        property <CollectionRow> target: LibraryState.menu-collection;
+        title: self.target.title;
+        subtitle: self.target.subtitle;
         bottom-margin: root.bottom-inset + Theme.space-s;
+        dismissed => { LibraryState.collection-menu = false; }
+        SheetAction {
+            glyph: Icons.play;
+            text: "Lire";
+            clicked => {
+                LibraryState.collection-menu = false;
+                LibraryState.play-collection(parent.target.kind, parent.target.id, false);
+            }
+        }
+        SheetAction {
+            glyph: Icons.shuffle;
+            text: "Lecture aléatoire";
+            clicked => {
+                LibraryState.collection-menu = false;
+                LibraryState.play-collection(parent.target.kind, parent.target.id, true);
+            }
+        }
+        SheetAction {
+            glyph: Icons.queue-add;
+            text: "Ajouter à la file d'attente";
+            clicked => {
+                LibraryState.collection-menu = false;
+                LibraryState.queue-collection(parent.target.kind, parent.target.id);
+            }
+        }
+    }
+    // ---- Menus de la Bibliothèque : tri, « + »
+    if LibraryUi.sort-menu: SortSheet { bottom-margin: root.bottom-inset + Theme.space-s; }
+    if LibraryUi.add-menu: AddSheet { bottom-margin: root.bottom-inset + Theme.space-s; }
+
+    // ---- Lecture en cours (plein écran)
+    if PlayerState.open: NowPlayingScreen {
+        height: root.height;
+        safe-top: root.safe-top;
+        safe-bottom: root.safe-bottom;
+        closed => { PlayerState.open = false; }
+        changed settled => { root.player-covers = self.settled && !self.closing; }
+        changed closing => { root.player-covers = false; }
+        changed pulling => { root.player-covers = !self.pulling && self.settled && !self.closing; }
+    }
+
+    // ---- Réglages, et leurs sous-écrans : synchronisation, « Dossiers de musique »
+    if SettingsState.open: SettingsScreen {
+        safe-top: root.safe-top;
+        safe-bottom: root.safe-bottom;
+        closed => { SettingsState.open = false; }
+    }
+    if SettingsState.folders-open: FoldersSheet {
+        bottom-margin: root.safe-bottom + Theme.space-l;
         dismissed => { SettingsState.folders-open = false; }
     }
     if SettingsState.sync-open: SyncScreen {
@@ -213,8 +239,6 @@ export component MobileWindow inherits Window {
         safe-bottom: root.safe-bottom;
         closed => { SettingsState.sync-open = false; }
     }
-    // ---- Menu du bouton de tri de l'onglet Bibliothèque
-    if LibraryUi.sort-menu: SortSheet { bottom-margin: root.bottom-inset + Theme.space-s; }
 
     // ---- File d'attente (plein cadre, par-dessus tout)
     if QueueState.open: QueueScreen {
@@ -230,6 +254,11 @@ export component MobileWindow inherits Window {
         x: (root.width - self.width) / 2;
         y: root.height - root.bottom-inset - Theme.space-m - self.height;
     }
+
+    // ---- Lancement
+    property <bool> launching: true;
+    in property <bool> skip-splash;
+    if root.launching && !root.skip-splash: SplashScreen { finished => { root.launching = false; } }
 
     // Doit rester le dernier élément (tout devant).
     GestureShield { }

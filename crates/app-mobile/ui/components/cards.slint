@@ -1,98 +1,37 @@
-// Cartes de collection (maquette Accueil, « Vos playlists ») : icône au trait, nom, nombre de
-// titres, sur une carte de verre. `CollectionGrid` les range sur deux colonnes.
+// Carte d'une collection sur l'Accueil (maquette, « Playlists ») : une image sombre, le nom en
+// bas à gauche. L'image vient de Rust (motif calculé par `src/art.rs`).
 import { Theme } from "../theme.slint";
-import { Glyph, Icons } from "../icons.slint";
-import { PlaylistItem } from "../types.slint";
-import { GlassCard } from "glass.slint";
-import { Icon } from "icon.slint";
+import { CollectionRow } from "../types.slint";
+import { Cover } from "cover.slint";
 
-export component CollectionCard inherits GlassCard {
-    in property <Glyph> glyph;
-    in property <string> title;
-    in property <string> subtitle;
-    // Icône à l'encre du texte (favoris) plutôt qu'à la couleur des emblèmes.
-    in property <bool> dark-icon;
+export component CollectionCard inherits Rectangle {
+    in property <CollectionRow> item;
     callback clicked;
-    height: 98px;
-    pressed: ta.pressed;
-    // Boîte de 30 points : le dessin en fait 22, comme sur la maquette.
-    Icon {
-        x: 18px;
-        y: 12px;
-        size: 30px;
-        weight: 1.6;
-        glyph: root.glyph;
-        tint: root.dark-icon ? Theme.text : Theme.emblem;
+    height: 117px;
+    opacity: ta.pressed ? 0.75 : 1;
+    Cover {
+        width: parent.width;
+        height: parent.height;
+        radius: 18px;
+        source: root.item.cover;
+        loaded: root.item.has-cover;
+    }
+    // Voile du bas, pour que le nom reste lisible.
+    Rectangle {
+        border-radius: 18px;
+        background: @linear-gradient(180deg, #00000000 45%, #000000b3 100%);
     }
     Text {
-        x: 22px;
-        y: 46px;
-        width: parent.width - 34px;
+        x: 15px;
+        y: parent.height - 33px;
+        width: parent.width - 30px;
         height: 22px;
-        text: root.title;
+        text: root.item.title;
         color: Theme.text;
         font-size: Theme.font-body;
         font-weight: Theme.weight-semibold;
         vertical-alignment: center;
         overflow: elide;
     }
-    Text {
-        x: 22px;
-        y: 69px;
-        width: parent.width - 34px;
-        height: 20px;
-        text: root.subtitle;
-        color: Theme.text-secondary;
-        font-size: Theme.font-small + 0.5px;
-        vertical-alignment: center;
-        overflow: elide;
-    }
     ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// Les favoris puis les playlists, sur deux colonnes. `limit` : nombre maximal de cartes
-// (0 : toutes).
-export component CollectionGrid inherits Rectangle {
-    in property <[PlaylistItem]> playlists;
-    in property <int> favorites-count;
-    in property <int> limit;
-    // Les favoris en premier (onglet Playlists) plutôt qu'en dernier (Accueil, maquette).
-    in property <bool> favorites-first;
-    callback open-favorites();
-    callback open-playlist(int);
-    property <length> gap-x: 9px;
-    property <length> gap-y: 10px;
-    property <length> cell: (self.width - root.gap-x) / 2;
-    property <int> shown: root.limit > 0 ? min(root.limit - 1, root.playlists.length) : root.playlists.length;
-    pure function titles(n: int) -> string {
-        return n + (n > 1 ? " titres" : " titre");
-    }
-    pure function emblem(id: int) -> Glyph {
-        return mod(id, 4) == 0 ? Icons.waves : (mod(id, 4) == 1 ? Icons.sun : (mod(id, 4) == 2 ? Icons.moon : Icons.notes));
-    }
-    height: ceil((root.shown + 1) / 2) * (98px + root.gap-y) - root.gap-y;
-    // Rang de la carte des favoris, et décalage des playlists quand elle passe devant.
-    property <int> favorites-at: root.favorites-first ? 0 : root.shown;
-    property <int> shift: root.favorites-first ? 1 : 0;
-    for p[i] in root.playlists: CollectionCard {
-        visible: i < root.shown;
-        x: mod(i + root.shift, 2) * (root.cell + root.gap-x);
-        y: floor((i + root.shift) / 2) * (98px + root.gap-y);
-        width: root.cell;
-        glyph: root.emblem(p.id);
-        title: p.name;
-        subtitle: root.titles(p.count);
-        clicked => { root.open-playlist(p.id); }
-    }
-    // Les favoris ferment la marche, comme sur la maquette (sauf `favorites-first`).
-    CollectionCard {
-        x: mod(root.favorites-at, 2) * (root.cell + root.gap-x);
-        y: floor(root.favorites-at / 2) * (98px + root.gap-y);
-        width: root.cell;
-        glyph: Icons.heart;
-        dark-icon: true;
-        title: "Favoris";
-        subtitle: root.titles(root.favorites-count);
-        clicked => { root.open-favorites(); }
-    }
 }

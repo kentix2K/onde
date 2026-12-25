@@ -6,9 +6,9 @@ import { Gesture } from "../gesture.slint";
 import { Icons } from "../icons.slint";
 import { QueueRow } from "../types.slint";
 import { PlayerState, QueueState } from "../state.slint";
-import { Overlay, SectionHeader } from "../components/screen.slint";
-import { GlassCard, Hairline } from "../components/glass.slint";
-import { IconButton, PillButton } from "../components/buttons.slint";
+import { Overlay, OverlayHeader, SectionHeader } from "../components/screen.slint";
+import { Card, Hairline } from "../components/surface.slint";
+import { PillButton } from "../components/buttons.slint";
 import { Icon } from "../components/icon.slint";
 import { Cover } from "../components/cover.slint";
 import { ListView, SwipeRow } from "../components/lists.slint";
@@ -18,7 +18,7 @@ component QueueItem inherits Rectangle {
     in property <QueueRow> item;
     in property <bool> lifted;
     HorizontalLayout {
-        padding-left: Theme.page-margin;
+        padding-left: Theme.wide-margin;
         padding-right: Theme.space-l;
         spacing: Theme.space-m;
         VerticalLayout {
@@ -28,9 +28,9 @@ component QueueItem inherits Rectangle {
             Text { text: root.item.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
             Text { text: root.item.artist + "  ·  " + root.item.duration; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
         }
-        Icon { y: (parent.height - self.height) / 2; glyph: Icons.drag-handle; tint: root.lifted ? Theme.accent-ink : Theme.text-faint; }
+        Icon { y: (parent.height - self.height) / 2; glyph: Icons.drag-handle; tint: root.lifted ? Theme.accent : Theme.text-faint; }
     }
-    if !root.lifted: Hairline { x: Theme.page-margin; y: parent.height - 1px; width: parent.width - 2 * Theme.page-margin; }
+    if !root.lifted: Hairline { x: Theme.wide-margin; y: parent.height - 1px; width: parent.width - 2 * Theme.wide-margin; }
 }
 
 export component QueueScreen inherits Overlay {
@@ -55,35 +55,21 @@ export component QueueScreen inherits Overlay {
     VerticalLayout {
         padding-top: root.safe-top;
         padding-bottom: root.safe-bottom;
-        HorizontalLayout {
-            height: Theme.header-height;
-            padding-left: 6px;
-            padding-right: Theme.page-margin;
-            spacing: Theme.space-xs;
-            IconButton { y: (parent.height - self.height) / 2; glyph: Icons.down; weight: 2.2; clicked => { root.dismiss(); } }
-            Text {
-                horizontal-stretch: 1;
-                text: "File d'attente";
-                font-size: Theme.font-title;
-                font-weight: Theme.weight-bold;
-                color: Theme.text;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+        OverlayHeader {
+            title: "File d'attente";
+            down => { root.dismiss(); }
             if root.count > 0: PillButton { y: (parent.height - self.height) / 2; text: "Tout vider"; clicked => { QueueState.clear(); } }
         }
 
         // ---- En cours
         Rectangle {
             height: 76px;
-            GlassCard {
-                x: Theme.page-margin;
+            Card {
+                x: Theme.wide-margin;
                 y: 2px;
                 width: parent.width - 2 * self.x;
                 height: 68px;
                 border-radius: Theme.radius-m + 2px;
-                tinted: true;
-                elevated: false;
                 HorizontalLayout {
                     padding-left: 3px + Theme.space-s;
                     padding-right: Theme.space-l;
@@ -96,15 +82,16 @@ export component QueueScreen inherits Overlay {
                         Text { text: PlayerState.title; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; overflow: elide; }
                         Text { text: PlayerState.artist; color: Theme.text-secondary; font-size: Theme.font-small; overflow: elide; }
                     }
-                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.bars; size: 20px; tint: Theme.accent-ink; }
+                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.bars; size: 20px; tint: Theme.accent; }
                 }
             }
         }
         Rectangle {
             height: 44px;
             SectionHeader {
-                x: Theme.page-margin;
-                width: parent.width - 2 * Theme.page-margin;
+                x: Theme.wide-margin;
+                width: parent.width - 2 * Theme.wide-margin;
+                size: Theme.font-heading;
                 text: root.count > 0 ? "À suivre  ·  " + root.count : "À suivre";
             }
         }
@@ -162,10 +149,10 @@ export component QueueScreen inherits Overlay {
                 height: root.row-height;
                 border-radius: Theme.radius-m;
                 border-width: Theme.border;
-                border-color: Theme.glass-border;
-                background: Theme.bg-top;
-                drop-shadow-blur: Theme.shadow-blur;
-                drop-shadow-offset-y: Theme.shadow-y;
+                border-color: Theme.outline;
+                background: Theme.sheet;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 6px;
                 drop-shadow-color: Theme.shadow;
                 QueueItem {
                     x: -6px;

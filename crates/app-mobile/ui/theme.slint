@@ -1,408 +1,56 @@
-// Jetons de design de l'appli téléphone : couleurs, rayons, espacements, typographie, ombres,
-// flou, durées. AUCUNE couleur ni taille « en dur » dans les écrans : tout passe par `Theme`.
+// Jetons de design de l'appli téléphone : couleurs, rayons, espacements, typographie, durées.
+// AUCUNE couleur ni taille « en dur » dans les écrans quand un jeton existe.
 //
-// Organisation :
-//   - `Palette`  : ce qui change d'un thème à l'autre (une valeur par thème, dans `Themes`) ;
-//   - `Themes`   : les palettes disponibles (« Minuit », « Glace ») ;
-//   - `Theme`    : le thème courant (`palette`) et tous les jetons que lisent les composants ;
-//   - `Motion`   : durées et courbes des animations.
-// Ajouter un thème = ajouter une palette dans `Themes` (voir RESUME.md, section 9 quinquies).
-//
-// Les valeurs de chaque thème sont RELEVÉES sur ses maquettes (`docs/design/`), pixel par pixel
-// pour les couleurs, à la règle pour les tailles (Glace : 1 point = 0,83 pixel de la planche ;
-// Minuit : 1 point = 1 pixel environ). Un détail qui n'existe que dans un thème (liseré violet
-// de la première carte de Minuit, panneau teinté sous le titre de Glace...) est un jeton de la
-// palette : les composants ne testent jamais le nom du thème.
-
-export struct Palette {
-    name: string,
-    // Fond sombre ? (sert à choisir la couleur du texte de la barre d'état d'iOS, côté Rust)
-    dark: bool,
-    // Fond de l'appli : dégradé vertical.
-    bg-top: color,
-    bg-bottom: color,
-    // Surfaces « verre » : dégradé vertical (plus clair en haut) et liseré clair. Couleurs
-    // OPAQUES, telles qu'on les relève sur la maquette (un verre blanc à ~40 % posé sur le
-    // fond) : une ombre portée sous une surface translucide se verrait au travers et la
-    // grisait. Seules les barres flottantes, qui recouvrent du contenu, sont translucides.
-    // `glass` : cartes ; `glass-strong` : champs de saisie, éléments mis en avant ;
-    // `chip` : pastilles et boutons de verre (plus clair en haut, légèrement ombré en bas).
-    glass-top: color,
-    glass-bottom: color,
-    glass-strong-top: color,
-    glass-strong-bottom: color,
-    chip-top: color,
-    chip-bottom: color,
-    glass-border: color,
-    // Bouton carré de verre (tri) ; carte « en creux » (Stockage) ; reflet sur la tranche
-    // gauche d'une carte de verre (transparent : pas de reflet).
-    button-top: color,
-    button-bottom: color,
-    well-top: color,
-    well-bottom: color,
-    glass-edge: color,
-    // Carrousels de pochettes : liseré des cartes et son épaisseur ; liseré, lueur, largeur
-    // de la première carte du carrousel « Écoutés récemment », hauteur de ce carrousel et
-    // espace laissé dessous.
-    card-rim: color,
-    rim-width: length,
-    lead-rim: color,
-    lead-glow: color,
-    lead-width: length,
-    lead-height: length,
-    lead-below: length,
-    // Pastille du thème choisi (Réglages) : fond de sa carte, épaisseur et diamètre de
-    // l'anneau, diamètre du disque à l'intérieur.
-    choice-top: color,
-    choice-bottom: color,
-    ring-width: length,
-    ring-size: length,
-    ring-disc: length,
-    // Barres flottantes : voile translucide quand le flou d'arrière-plan est actif, et repli
-    // opaque sans flou (ce qui défile dessous ne doit pas brouiller le texte).
-    // `bar-*` : mini-lecteur (dégradé) ; `tab-*` : barre d'onglets.
-    bar-blurred-top: color,
-    bar-blurred-bottom: color,
-    bar-flat-top: color,
-    bar-flat-bottom: color,
-    tab-blurred: color,
-    tab-flat: color,
-    // Encre : textes, du plus foncé au plus discret.
-    text: color,
-    text-soft: color,
-    text-secondary: color,
-    text-faint: color,
-    // Accent : sélection (pastille active, onglet actif), interrupteurs, progression.
-    accent: color,
-    accent-bright: color,
-    accent-tint: color,
-    on-accent: color,
-    // Accent posé directement sur le fond (et non en aplat) : icônes (onglet actif, barres du
-    // morceau en cours), textes (libellé de l'onglet actif, du thème choisi), lettres de
-    // l'index A–Z ; lueur sous une pastille sélectionnée. Sur fond sombre, ils sont plus
-    // clairs que l'aplat.
-    accent-ink: color,
-    accent-text: color,
-    accent-glow: color,
-    index: color,
-    // Icône d'une carte de playlist ; lien « Tout voir » d'un titre de section ; libellé d'une
-    // pastille non sélectionnée.
-    emblem: color,
-    link: color,
-    chip-text: color,
-    // Couleur principale : commandes de l'écran « Lecture en cours » (rond lecture / pause,
-    // barre de progression) ; `contrast` : rond lecture / pause du mini-lecteur.
-    primary: color,
-    primary-pressed: color,
-    on-primary: color,
-    contrast: color,
-    on-contrast: color,
-    // Écran « Lecture en cours » : titre de l'écran, artiste, temps écoulé et durée, icônes
-    // des commandes (précédent / suivant, puis les commandes secondaires), partie remplie et
-    // bouton de la progression, panneau sous le titre du morceau.
-    np-heading: color,
-    np-artist: color,
-    np-elapsed: color,
-    np-total: color,
-    transport: color,
-    transport-soft: color,
-    progress: color,
-    progress-knob: color,
-    progress-rail: color,
-    title-panel: color,
-    // Mention « Hors ligne » du même écran ; chevron d'une rangée de réglages.
-    note: color,
-    chevron: color,
-    // Divers : onglet inactif, filet entre deux lignes, rail d'un curseur (et sa version
-    // discrète), voile d'un élément pressé, bouton d'un curseur, action destructrice, ombre.
-    tab-inactive: color,
-    separator: color,
-    rail: color,
-    rail-soft: color,
-    pressed: color,
-    knob: color,
-    danger: color,
-    on-danger: color,
-    shadow: color,
-    // Voile sombre derrière un menu posé par-dessus l'écran, et fond (opaque) de ce menu.
-    scrim: color,
-    sheet: color,
-    // Écart-type du flou d'arrière-plan des barres flottantes (0 : pas de flou).
-    blur: length,
-    // Facteur des rayons d'angle (1 : normal ; 0 : angles vifs, pour un thème « brutal »).
-    rounding: float,
-}
-
-export global Themes {
-    // Glace : verre dépoli clair sur fond bleu pâle, encre bleu nuit, accent bleu roi.
-    out property <Palette> glace: {
-        name: "Glace",
-        dark: false,
-        bg-top: #dbe8f9,
-        bg-bottom: #d1dff3,
-        glass-top: #e2ecfb,
-        glass-bottom: #d8e6f8,
-        glass-strong-top: #e9f1fd,
-        glass-strong-bottom: #deeafa,
-        chip-top: #e0eafc,
-        chip-bottom: #cddcf1,
-        glass-border: #ffffff73,
-        button-top: #c9d7ec,
-        button-bottom: #aec2db,
-        well-top: #e2ecfb,
-        well-bottom: #d8e6f8,
-        glass-edge: transparent,
-        card-rim: #ffffffd9,
-        rim-width: 2px,
-        lead-rim: #ffffffd9,
-        lead-glow: #4a6fa52e,
-        lead-width: 112px,
-        lead-height: 121px,
-        lead-below: 29px,
-        choice-top: #e9f1fd,
-        choice-bottom: #deeafa,
-        ring-width: 2px,
-        ring-size: 44.5px,
-        ring-disc: 32.6px,
-        bar-blurred-top: #ffffff61,
-        bar-blurred-bottom: #ffffff2e,
-        bar-flat-top: #e4ecfb,
-        bar-flat-bottom: #dae7f8,
-        tab-blurred: #ffffff33,
-        tab-flat: #dbe8f9,
-        text: #0a1128,
-        text-soft: #1f2b42,
-        text-secondary: #56657f,
-        text-faint: #7b8aa8,
-        accent: #0050b0,
-        accent-bright: #1574e6,
-        accent-tint: #5aa2f02b,
-        on-accent: #ffffff,
-        accent-ink: #0050b0,
-        accent-text: #0050b0,
-        accent-glow: #4a6fa52e,
-        index: #234a75,
-        emblem: #0050b0,
-        link: #7b8aa8,
-        chip-text: #0a1128,
-        primary: #234a75,
-        primary-pressed: #1a3a5e,
-        on-primary: #ffffff,
-        contrast: #08132f,
-        on-contrast: #ffffff,
-        np-heading: #0a1128,
-        np-artist: #1f2b42,
-        np-elapsed: #1f2b42,
-        np-total: #1f2b42,
-        transport: #234a75,
-        transport-soft: #234a75,
-        progress: #234a75,
-        progress-knob: #234a75,
-        progress-rail: #234a7538,
-        title-panel: #5aa2f02b,
-        note: #56657f,
-        chevron: #40526b,
-        tab-inactive: #40526b,
-        separator: #234a7514,
-        rail: #234a7538,
-        rail-soft: #234a751c,
-        pressed: #234a7518,
-        knob: #fbfdfc,
-        danger: #d6455d,
-        on-danger: #ffffff,
-        shadow: #4a6fa52e,
-        scrim: #0a112840,
-        sheet: #e9f1fcfa,
-        blur: 22px,
-        rounding: 1.0,
-    };
-    // Minuit : verre sombre sur fond presque noir, à peine violacé ; encre blanche, accent
-    // violet. Maquettes : `docs/design/minuit-accueil-bibliotheque-reglages.png` et le premier
-    // écran de `explorations-6-themes-v2.png` (« Lecture en cours »).
-    out property <Palette> minuit: {
-        name: "Minuit",
-        dark: true,
-        bg-top: #10121c,
-        bg-bottom: #0a0c11,
-        glass-top: #1e2033,
-        glass-bottom: #1b1d2c,
-        glass-strong-top: #27283e,
-        glass-strong-bottom: #222436,
-        chip-top: #212235,
-        chip-bottom: #1b1c2b,
-        glass-border: #ffffff0f,
-        button-top: #171826,
-        button-bottom: #151722,
-        well-top: #111219,
-        well-bottom: #0f1016,
-        glass-edge: #b4acff38,
-        card-rim: transparent,
-        rim-width: 1.5px,
-        lead-rim: #7a55d8,
-        lead-glow: #6f45e08c,
-        lead-width: 238px,
-        lead-height: 134px,
-        lead-below: 22px,
-        choice-top: #171728,
-        choice-bottom: #151524,
-        ring-width: 4px,
-        ring-size: 42px,
-        ring-disc: 34px,
-        bar-blurred-top: #262839cc,
-        bar-blurred-bottom: #1b1d2ccc,
-        bar-flat-top: #212334,
-        bar-flat-bottom: #1a1c2a,
-        tab-blurred: #10111ad9,
-        tab-flat: #10111a,
-        text: #ffffff,
-        text-soft: #d2d3df,
-        text-secondary: #bfc0ce,
-        text-faint: #8e8f9c,
-        accent: #9e4df6,
-        accent-bright: #9d4cf9,
-        accent-tint: #1e1b3a,
-        on-accent: #2b0c66,
-        accent-ink: #b975f1,
-        accent-text: #c9a8f0,
-        accent-glow: #9e4df64d,
-        index: #ae93da,
-        emblem: #ffffff,
-        link: #e9eaf6,
-        chip-text: #d3d4e6,
-        primary: #866ecb,
-        primary-pressed: #7460b4,
-        on-primary: #0c0420,
-        contrast: #e4e6f2,
-        on-contrast: #0a0c1b,
-        np-heading: #b6b6be,
-        np-artist: #a3a3ac,
-        np-elapsed: #8e8d96,
-        np-total: #e6e6ea,
-        transport: #e9e8ef,
-        transport-soft: #b9b9c2,
-        progress: #de92fb,
-        progress-knob: #9673d8,
-        progress-rail: #ffffff38,
-        title-panel: transparent,
-        note: #dcdce2,
-        chevron: #e6e8f4,
-        tab-inactive: #aeaebf,
-        separator: #ffffff14,
-        rail: #b4b8ff28,
-        rail-soft: #b4b8ff1c,
-        pressed: #ffffff14,
-        knob: #f3f2fb,
-        danger: #f0506e,
-        on-danger: #ffffff,
-        shadow: #00000066,
-        scrim: #00000080,
-        sheet: #1c1e2efa,
-        blur: 22px,
-        rounding: 1.0,
-    };
-    // Thèmes prévus par la planche `docs/design/explorations-6-themes-v2.png`, à ajouter ici :
-    // Papier, Synthwave, Forêt, Brutal (une palette chacun, et une ligne dans `named`).
-
-    // Palette d'un thème d'après son nom (thème inconnu : Glace). Appelée par Rust.
-    public pure function named(name: string) -> Palette {
-        return name == "Minuit" ? self.minuit : self.glace;
-    }
-}
-
-// Réglages d'apparence demandés par l'interface ; Rust (`src/appearance.rs`) les applique à
-// `Theme` et les garde d'un lancement à l'autre.
-export global Appearance {
-    callback set-blur(bool);
-    // Nom d'une palette de `Themes` (« Glace »...).
-    callback set-theme(string);
-}
-
+// Une seule direction artistique, « Obsidienne » : noir mat, anthracite, accent orange. Tout est
+// OPAQUE (ni flou d'arrière-plan, ni voile translucide sous les barres) : c'est le style voulu,
+// et c'est aussi ce qui coûte le moins à dessiner. Valeurs relevées sur la maquette
+// `docs/design/obsidienne-5-ecrans.png` (0,95 pixel de la planche = 1 point).
 export global Theme {
-    // ---- Thème courant (posé par Rust : `src/appearance.rs`).
-    in-out property <Palette> palette: Themes.glace;
-    // Flou d'arrière-plan des barres flottantes (`backdrop-blur` de Slint). Coûteux : il relit
-    // et filtre les pixels dessous à chaque redessin de sa zone, donc réservé à la barre
-    // d'onglets et au mini-lecteur.
-    //   - `blur-supported` : le moteur de rendu sait le dessiner (Skia = iPhone ; la fenêtre
-    //     de test sur PC, en rendu logiciel, le met à faux) ;
-    //   - `blur-enabled`   : choix de l'utilisateur (Réglages → Verre dépoli) ;
-    //   - `glass-blur`     : le jeton lu par `GlassBar`. À 0 : repli en aplat presque opaque.
-    in-out property <bool> blur-supported: true;
-    in-out property <bool> blur-enabled: true;
-    out property <length> glass-blur: self.blur-supported && self.blur-enabled ? self.palette.blur : 0px;
-
     // ---- Fonds et surfaces
-    out property <brush> background: @linear-gradient(180deg, self.palette.bg-top 0%, self.palette.bg-bottom 100%);
-    out property <color> bg-top: self.palette.bg-top;
-    out property <color> bg-bottom: self.palette.bg-bottom;
-    out property <brush> glass: @linear-gradient(180deg, self.palette.glass-top 0%, self.palette.glass-bottom 100%);
-    out property <brush> glass-strong: @linear-gradient(180deg, self.palette.glass-strong-top 0%, self.palette.glass-strong-bottom 100%);
-    out property <brush> chip: @linear-gradient(180deg, self.palette.chip-top 0%, self.palette.chip-bottom 100%);
-    out property <color> glass-border: self.palette.glass-border;
-    out property <brush> well: @linear-gradient(180deg, self.palette.well-top 0%, self.palette.well-bottom 100%);
-    // Reflet sur la tranche gauche d'une carte de verre (et, plus faible, sur la droite).
-    out property <bool> edge-lit: self.palette.glass-edge.alpha > 0;
-    out property <color> glass-edge: self.palette.glass-edge;
-    out property <length> edge-width: 46px;
-    out property <brush> bar: self.glass-blur > 0
-        ? @linear-gradient(180deg, self.palette.bar-blurred-top 0%, self.palette.bar-blurred-bottom 100%)
-        : @linear-gradient(180deg, self.palette.bar-flat-top 0%, self.palette.bar-flat-bottom 100%);
-    out property <color> tab-bar: self.glass-blur > 0 ? self.palette.tab-blurred : self.palette.tab-flat;
+    out property <color> bg: #050505;
+    // Carte (mini-lecteur, cartes des réglages) : anthracite, un rien plus clair en haut.
+    out property <brush> card: @linear-gradient(180deg, #1c1c1b 0%, #141413 100%);
+    // Champ de saisie, élément posé sur une carte.
+    out property <color> field: #191918;
+    out property <color> chip: #181817;
+    // Feuille des paroles (elle dépasse en bas de « Lecture en cours ») et menus.
+    out property <color> lyrics-sheet: #121211;
+    out property <color> sheet: #1a1a19;
+    // Liseré des surfaces.
+    out property <color> outline: #ffffff14;
 
     // ---- Couleurs
-    out property <color> text: self.palette.text;
-    out property <color> text-soft: self.palette.text-soft;
-    out property <color> text-secondary: self.palette.text-secondary;
-    out property <color> text-faint: self.palette.text-faint;
-    out property <color> accent: self.palette.accent;
-    out property <color> accent-bright: self.palette.accent-bright;
-    out property <color> accent-tint: self.palette.accent-tint;
-    out property <color> on-accent: self.palette.on-accent;
-    out property <color> accent-ink: self.palette.accent-ink;
-    out property <color> accent-text: self.palette.accent-text;
-    out property <color> accent-glow: self.palette.accent-glow;
-    out property <color> index: self.palette.index;
-    out property <color> emblem: self.palette.emblem;
-    out property <color> link: self.palette.link;
-    out property <color> chip-text: self.palette.chip-text;
-    out property <color> primary: self.palette.primary;
-    out property <color> primary-pressed: self.palette.primary-pressed;
-    out property <color> on-primary: self.palette.on-primary;
-    out property <color> contrast: self.palette.contrast;
-    out property <color> on-contrast: self.palette.on-contrast;
-    out property <color> np-heading: self.palette.np-heading;
-    out property <color> np-artist: self.palette.np-artist;
-    out property <color> np-elapsed: self.palette.np-elapsed;
-    out property <color> np-total: self.palette.np-total;
-    out property <color> transport: self.palette.transport;
-    out property <color> transport-soft: self.palette.transport-soft;
-    out property <color> progress: self.palette.progress;
-    out property <color> progress-knob: self.palette.progress-knob;
-    out property <color> progress-rail: self.palette.progress-rail;
-    out property <color> title-panel: self.palette.title-panel;
-    out property <color> note: self.palette.note;
-    out property <color> chevron: self.palette.chevron;
-    out property <color> tab-inactive: self.palette.tab-inactive;
-    out property <color> separator: self.palette.separator;
-    out property <color> rail: self.palette.rail;
-    out property <color> rail-soft: self.palette.rail-soft;
-    out property <color> pressed: self.palette.pressed;
-    out property <color> knob: self.palette.knob;
-    out property <color> danger: self.palette.danger;
-    out property <color> on-danger: self.palette.on-danger;
-    out property <color> shadow: self.palette.shadow;
-    out property <color> scrim: self.palette.scrim;
-    out property <color> sheet: self.palette.sheet;
+    out property <color> text: #f6f6f5;
+    out property <color> text-soft: #d2d2d0;
+    out property <color> text-secondary: #8b8b8d;
+    out property <color> text-faint: #626264;
+    out property <color> accent: #ff7a36;
+    out property <color> accent-pressed: #d9622a;
+    out property <color> on-accent: #0a0a0a;
+    // Fond du morceau en cours dans une liste, d'un élément choisi.
+    out property <color> selected: #1a1918;
+    out property <color> tab-inactive: #8f8f91;
+    out property <color> separator: #ffffff12;
+    out property <color> rail: #3d3d3c;
+    out property <color> pressed: #ffffff14;
+    out property <color> knob: #f6f6f5;
+    out property <color> danger: #e5484d;
+    out property <color> on-danger: #ffffff;
+    out property <color> shadow: #00000080;
+    // Voile derrière un menu posé par-dessus l'écran.
+    out property <color> scrim: #000000a6;
+    // Barres de la forme d'onde pas encore jouées.
+    out property <color> wave-idle: #4d4d4c;
 
     // ---- Rayons d'angle
-    out property <length> radius-xs: 8px * self.palette.rounding;    // petites vignettes
-    out property <length> radius-s: 12px * self.palette.rounding;    // pochettes des lignes
-    out property <length> radius-m: 16px * self.palette.rounding;    // champs, lignes surlignées
-    out property <length> radius-l: 22px * self.palette.rounding;    // cartes, mini-lecteur
-    out property <length> radius-xl: 27px * self.palette.rounding;   // grandes pochettes
+    out property <length> radius-xs: 8px;     // petits boutons
+    out property <length> radius-s: 12px;     // pochettes des lignes
+    out property <length> radius-m: 16px;     // lignes surlignées, champs secondaires
+    out property <length> radius-l: 24px;     // cartes, champ de recherche
+    out property <length> radius-xl: 32px;    // grande pochette
     // Rayon d'une pilule ou d'un rond de hauteur `h`.
     pure public function pill(h: length) -> length {
-        return h / 2 * self.palette.rounding;
+        return h / 2;
     }
 
     // ---- Espacements
@@ -411,79 +59,50 @@ export global Theme {
     out property <length> space-m: 12px;
     out property <length> space-l: 16px;
     out property <length> space-xl: 24px;
-    // Marge latérale des écrans.
-    out property <length> page-margin: 22px;
+    // Marge latérale des textes et des listes ; marge des grandes surfaces (carte, champ).
+    out property <length> page-margin: 30px;
+    out property <length> wide-margin: 18px;
 
     // ---- Tailles de référence (points iOS, relevées sur la maquette)
     out property <length> touch: 44px;            // zone tactile minimale (recommandation d'Apple)
-    out property <length> row-height: 67px;       // ligne de morceau
+    out property <length> row-height: 66px;       // ligne de morceau
     out property <length> cover-row: 52px;        // pochette d'une ligne de morceau
-    out property <length> chip-height: 36px;      // pastilles, contrôle segmenté
-    out property <length> field-height: 41px;     // champ de recherche
-    out property <length> header-height: 62px;    // en-tête d'écran (sans sous-titre)
+    out property <length> chip-height: 40px;      // pastilles
+    out property <length> field-height: 52px;     // champ de recherche
+    out property <length> header-height: 62px;    // en-tête d'un écran plein cadre
     out property <length> tab-bar-height: 61px;   // barre d'onglets (hors zone système)
-    out property <length> mini-height: 70px;      // mini-lecteur
-    out property <length> mini-gap: 9px;          // écart mini-lecteur / barre d'onglets
-    out property <length> border: 1px;            // liseré des surfaces de verre
+    out property <length> mini-height: 74px;      // mini-lecteur
+    out property <length> mini-gap: 6px;          // écart mini-lecteur / barre d'onglets
+    out property <length> mini-margin: 15px;      // marge latérale du mini-lecteur
+    out property <length> border: 1px;            // liseré des surfaces
 
     // ---- Typographie (police du système : SF Pro sur iPhone)
-    out property <length> font-display: 28px;     // titre d'écran
-    out property <length> font-title: 22px;       // en-tête d'une vue détail
-    out property <length> font-heading: 18px;     // titre de section
+    out property <length> font-display: 33px;     // titre d'écran
+    out property <length> font-title: 22px;       // en-tête d'une vue détail, titre de section
+    out property <length> font-heading: 18px;     // titre de section des réglages
     out property <length> font-row: 17px;         // titre d'une ligne de morceau
     out property <length> font-body: 16px;        // texte courant, libellé d'un réglage
-    out property <length> font-label: 15px;       // pastilles, boutons, sous-titre d'écran, durée
+    out property <length> font-label: 15px;       // boutons, sous-titre d'écran, durée
     out property <length> font-small: 14px;       // artiste d'une ligne, texte secondaire
-    out property <length> font-caption: 11.5px;   // onglets, légendes
+    out property <length> font-caption: 12.5px;   // onglets, légendes
     out property <int> weight-regular: 400;
     out property <int> weight-medium: 500;
     out property <int> weight-semibold: 600;
     out property <int> weight-bold: 700;
-    out property <int> weight-heavy: 800;
 
-    // ---- Ombre douce sous les surfaces de verre et les pochettes
-    out property <length> shadow-blur: 16px;
-    out property <length> shadow-y: 6px;
-
-    // ---- Écrans Accueil et Bibliothèque (relevés sur la maquette, comme le reste)
-    // Carrousel de pochettes de l'Accueil : cartes un peu plus hautes que larges.
-    out property <length> carousel-width: 112px;
-    out property <length> carousel-height: 121px;
-    out property <length> carousel-gap: 8px;
-    out property <length> carousel-radius: 17px * self.palette.rounding;
-    // Liseré franc autour d'une carte du carrousel (2 points). La première carte du carrousel
-    // « Écoutés récemment » peut être mise en avant : plus large, liseré et lueur à elle.
-    out property <color> card-rim: self.palette.card-rim;
-    out property <length> rim-width: self.palette.rim-width;
-    out property <color> lead-rim: self.palette.lead-rim;
-    out property <color> lead-glow: self.palette.lead-glow;
-    out property <length> lead-width: self.palette.lead-width;
-    out property <length> lead-height: self.palette.lead-height;
-    out property <length> lead-below: self.palette.lead-below;
-    // Pastille du thème choisi (Réglages).
-    out property <brush> choice: @linear-gradient(180deg, self.palette.choice-top 0%, self.palette.choice-bottom 100%);
-    out property <length> ring-width: self.palette.ring-width;
-    out property <length> ring-size: self.palette.ring-size;
-    out property <length> ring-disc: self.palette.ring-disc;
-    // Index alphabétique A–Z : pas entre deux lettres, taille des lettres, et place qu'il
-    // prend à droite d'une liste (le surlignage du morceau en cours s'arrête avant lui).
+    // ---- Index alphabétique A–Z : pas entre deux lettres, taille des lettres, et place qu'il
+    // prend à droite d'une liste.
     out property <length> index-pitch: 14.13px;
     out property <length> font-index: 11.3px;
-    out property <length> index-gutter: 12px;
-    // Bouton carré à droite d'un champ (tri) : côté, rayon, et verre plus soutenu que les
-    // pastilles.
-    out property <length> square-button: 40px;
-    out property <length> radius-button: 13px * self.palette.rounding;
-    out property <brush> chip-deep: @linear-gradient(180deg, self.palette.button-top 0%, self.palette.button-bottom 100%);
+    out property <length> index-gutter: 14px;
 }
 
-// Animations : courtes (200 à 300 ms), courbes douces. Jamais d'animation qui tourne au
-// repos, jamais d'animation qui retient une interaction. (Global à part, non exporté vers
-// Rust : le type `easing` n'y est pas exposable.)
+// Animations : très courtes, presque instantanées, courbes qui démarrent vite. Jamais
+// d'animation qui tourne au repos, jamais d'animation qui retient une interaction.
 export global Motion {
-    out property <duration> fast: 120ms;      // retour d'un appui, changement de couleur
-    out property <duration> normal: 220ms;    // fondu d'un écran, pastille, interrupteur
-    out property <duration> slow: 280ms;      // écran plein cadre qui monte ou descend
+    out property <duration> fast: 90ms;       // retour d'un appui, changement de couleur, onglet
+    out property <duration> normal: 150ms;    // pastille, interrupteur, menu
+    out property <duration> slow: 240ms;      // écran plein cadre ou feuille qui glisse
     out property <easing> ease: cubic-bezier(0.25, 0.1, 0.25, 1);
     out property <easing> ease-out: cubic-bezier(0.16, 1, 0.3, 1);
     // Pas de l'égaliseur animé du morceau en cours (un peu plus de 3 changements par seconde : voir

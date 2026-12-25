@@ -1,0 +1,47 @@
+// Surfaces du thème.
+//   - `Card`     : carte anthracite mate (dégradé à peine visible, liseré) ;
+//   - `Hill`     : la colline du fond de la maquette (lancement, Recherche), dessinée une fois
+//                  pour toutes : rien n'y bouge ;
+//   - `Hairline` : filet de séparation.
+import { Theme } from "../theme.slint";
+
+export component Card inherits Rectangle {
+    // Voile quand la carte est pressée (pour une carte cliquable : `pressed: ta.pressed`).
+    in property <bool> pressed;
+    border-radius: Theme.radius-l;
+    border-width: Theme.border;
+    border-color: Theme.outline;
+    background: Theme.card;
+    if root.pressed: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.pressed;
+    }
+    @children
+}
+
+export component Hill inherits Rectangle {
+    // Le relief : anthracite à la crête, fondu dans le noir du fond vers le bas et la gauche.
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 393;
+        viewbox-height: 300;
+        commands: "M0 236 C70 214 128 188 184 142 C240 96 292 30 393 14 V300 H0 Z";
+        fill: @linear-gradient(195deg, #191918 0%, #0c0c0c 38%, #050505 78%);
+    }
+    // La crête accroche un peu de lumière.
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 393;
+        viewbox-height: 300;
+        commands: "M0 236 C70 214 128 188 184 142 C240 96 292 30 393 14";
+        stroke: @linear-gradient(90deg, #05050500 0%, #1c1c1b 45%, #4a4a49 100%);
+        stroke-width: 1px;
+    }
+}
+
+export component Hairline inherits Rectangle {
+    height: 1px;
+    background: Theme.separator;
+}

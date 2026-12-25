@@ -77,15 +77,27 @@ impl LyricsPane {
         }
     }
 
-    /// Lignes à afficher (`2 × RADIUS + 1`, la ligne en cours au milieu) **si la ligne en
-    /// cours a changé** depuis le dernier appel ; `None` sinon (rien à redessiner).
-    pub fn update(&mut self, pos_ms: u32) -> Option<Vec<String>> {
-        let lyrics = self.lyrics.as_ref()?;
-        let line = lyrics.line_at(pos_ms);
+    /// Les paroles chargées, pour qui les affiche toutes (téléphone).
+    pub fn lyrics(&self) -> Option<&Lyrics> {
+        self.lyrics.as_ref()
+    }
+
+    /// Ligne en cours (`Some(None)` : avant la première) **si elle a changé** depuis le dernier
+    /// appel ; `None` sinon.
+    pub fn line_changed(&mut self, pos_ms: u32) -> Option<Option<usize>> {
+        let line = self.lyrics.as_ref()?.line_at(pos_ms);
         if self.shown == Some(line) {
             return None;
         }
         self.shown = Some(line);
+        Some(line)
+    }
+
+    /// Lignes à afficher (`2 × RADIUS + 1`, la ligne en cours au milieu) **si la ligne en
+    /// cours a changé** depuis le dernier appel ; `None` sinon (rien à redessiner).
+    pub fn update(&mut self, pos_ms: u32) -> Option<Vec<String>> {
+        let line = self.line_changed(pos_ms)?;
+        let lyrics = self.lyrics.as_ref()?;
         let center = line.map_or(-1, |l| l as i64);
         let radius = RADIUS as i64;
         Some(

@@ -60,19 +60,19 @@ Réseau : `std::net` uniquement (TCP bloquant, un thread par connexion) ; pas de
 
 | Crate | Version | Cible | Pourquoi | Pur Rust ? |
 |---|---|---|---|---|
-| `slint` (`unstable-winit-030`) | 1.19.0 | iOS | Accès à la fenêtre winit pour la couleur du texte de la barre d'état (`src/platform.rs`). Une feature, aucune crate en plus (winit est déjà là) | Oui |
+| `slint` (`unstable-winit-030`) | 1.19.0 | Tous | Accès à winit : doigt posé ou levé (page « Lecture en cours »), couleur du texte de la barre d'état d'iOS (`src/platform.rs`). Une feature, aucune crate en plus (winit est déjà là) | Oui |
 | `slint` (`renderer-skia`) | 1.19.0 | iOS | Rendu Metal par Skia : **dépendance C++ acceptée par l'utilisateur pour iOS seulement** (2026-11-22) | Non (Skia) |
 | `slint` (`renderer-software`) | 1.19.0 | PC | Fenêtre de test au format téléphone | Oui |
 | `objc2` | 0.6.5 | iOS | Appels aux API Objective-C d'Apple | Bindings |
 | `block2` | 0.6.2 | iOS | Blocs (rappels) des API d'Apple | Bindings |
-| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications ; feature `NSFileManager` (capacité de l'appareil pour la carte « Stockage » des Réglages : `attributesOfFileSystemForPath` → `NSFileSystemSize`, `src/storage.rs`) ; feature `NSTimeZone` (fuseau horaire du téléphone pour « Bonjour » / « Bonsoir », `NSTimeZone.localTimeZone`, `secondsFromGMT`) : aucune crate en plus (`bitflags` 2.x était déjà dans `Cargo.lock`) | Bindings |
+| `objc2-foundation` | 0.3.2 | iOS | NSString, NSURL, notifications ; feature `NSFileManager` (capacité de l'appareil pour la carte « Stockage » des Réglages : `attributesOfFileSystemForPath` → `NSFileSystemSize`, `src/storage.rs`) : aucune crate en plus (`bitflags` 2.x était déjà dans `Cargo.lock`) | Bindings |
 | `objc2-av-foundation` | 0.3.2 | iOS | `AVQueuePlayer` (lecture par le système, décodage matériel) | Bindings |
 | `objc2-avf-audio` | 0.3.2 | iOS | `AVAudioSession` (lecture en arrière-plan, interruptions) | Bindings |
 | `objc2-media-player` | 0.3.2 | iOS | Écran verrouillé, Centre de contrôle, boutons du casque | Bindings |
 | `objc2-ui-kit` | 0.3.2 | iOS | Notifications premier plan / arrière-plan ; retour haptique des gestes (`UIImpactFeedbackGenerator` : features `UIFeedbackGenerator` et `UIImpactFeedbackGenerator`, aucune crate en plus) | Bindings |
 | `objc2-core-media` | 0.3.2 | iOS | `CMTime` (position, seek) | Bindings |
 | `onde-audio` | — | PC | Lecture dans la fenêtre de test | Oui |
-| `windows-sys` | 0.61.2 | Windows | Heure locale de la fenêtre de test (`GetLocalTime`, `src/clock.rs`) : la bibliothèque standard ne donne que l'heure UTC. Features `Win32_Foundation`, `Win32_System_SystemInformation`. Crate déjà dans l'arbre (winit, cpal, `app-desktop`) : rien de plus à télécharger ni à compiler | Bindings |
+| `onde-waveform` | — | Tous | Forme d'onde du morceau (`crates/waveform`) : `symphonia` 0.6.1 seul, déjà utilisé par `onde-audio` sur PC (nouveau dans l'app iPhone, pur Rust) ; `hound` 3.5.1 pour ses tests | Oui |
 
 ### CLI (`crates/cli`)
 

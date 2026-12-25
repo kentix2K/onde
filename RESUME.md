@@ -117,13 +117,15 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
 - Icône de l'exe : `assets/onde.res` (généré par `tools/make-icon`) lié par `build.rs` (MSVC).
 
 ### 3.4 Appli iPhone (`crates/app-mobile`)
-- `ui/` : thème « Glace » (voir **9 quinquies**) : `mobile.slint` (composition), `theme.slint`
-  (jetons), `state.slint` (globaux d'état), `components/`, `screens/`. Onglets Accueil / Bibliothèque /
-  Playlists / Recherche / Réglages, mini-lecteur flottant, « Lecture en cours », file d'attente, zones
-  de sécurité (`safe-area-insets`). 393 × 852 points (iPhone 15 Pro). Gestes : voir 9 quater.
-- `src/app/nav.rs` : navigation. `src/app/queue_view.rs` : écran File d'attente. `src/app/home.rs`,
-  `library_view.rs`, `search_view.rs`, `src/browse.rs` : écrans Accueil, Bibliothèque, Recherche et leur
-  thread de calcul (voir **9 septies**). `src/appearance.rs` : thème et flou. `src/art.rs` : pochettes calculées. `src/platform.rs` : haptique, barre d'état.
+- `ui/` : interface « Obsidienne » (voir **9 undecies**) : `mobile.slint` (composition), `theme.slint`
+  (couleurs et mesures), `state.slint` (globaux d'état), `components/`, `screens/`. Trois onglets
+  (Accueil / Recherche / Bibliothèque), mini-lecteur, « Lecture en cours » avec les paroles dessous,
+  file d'attente, Réglages (roue dentée de l'Accueil). 393 × 852 points (iPhone 15 Pro). Gestes : 9 quater.
+- `src/app/nav.rs` : navigation. `src/app/queue_view.rs` : file d'attente. `src/app/home.rs`,
+  `library_view.rs`, `search_view.rs`, `src/browse.rs` : écrans et leur thread de calcul.
+  `src/collections.rs` : lignes et cartes « collection » (favoris, playlists, albums, artistes, dossiers).
+  `src/art.rs` : images calculées. `src/waveform.rs` + `crates/waveform` : forme d'onde.
+  `src/relocate.rs` : données retrouvées après une mise à jour. `src/platform.rs` : haptique, doigt posé.
 - `src/playback/` : même interface sur deux plateformes.
   - `ios.rs` : `AVQueuePlayer` (le système décode, l'app ne se réveille qu'en fin de morceau),
     `AVAudioSession` « playback » (lecture écran verrouillé, activée à la première lecture),
@@ -160,7 +162,8 @@ Même chose (`library.bin`, `covers/`, `playlists/`, `favorites.m3u8`) + `music/
 `<clé>.<ext>`, `covers/<clé>.jpg`, `lyrics/<clé>.lrc`, `manifest.tsv` = dernière liste reçue, qui donne
 titres et artistes au scan), `sync.txt` (adresse, jeton, nom du PC, dernière synchro), `sync-pending.txt` (favoris et
 écoutes à envoyer au PC), `plays.tsv` (écoutes faites sur le téléphone : carrousel « Écoutés récemment »),
-`library-view.txt` (vue et tris de l'onglet Bibliothèque).
+`library-view.txt` (vue et tris de l'onglet Bibliothèque), `recent-searches.txt` (« Récents » de la
+Recherche, un chemin par ligne), `waves.bin` (formes d'onde déjà calculées). `appearance.txt` n'est plus lu.
 
 ---
 
@@ -712,6 +715,42 @@ bibliothèque du PC (liste vide).
   `crates/sync/tests/recovery.rs`. Essai réel (PC + appli iPhone en fenêtre, `ONDE_USB_DIRECT`) :
   synchro, PC vide refusé, récupération (7 fichiers), resynchro sans rien retélécharger.
 - Non testé : vrai iPhone, vrai câble.
+
+## 9 undecies. iPhone « Obsidienne » (0.3.0, 25 décembre 2026)
+
+Refonte complète d'après la maquette de l'utilisateur, `docs/design/obsidienne-5-ecrans.png`. Elle
+**remplace** Glace et Minuit sur iPhone (9 quinquies à septies : historique, sauf la mécanique des
+gestes, inchangée). L'appli PC n'a pas bougé. Un seul thème, noir mat et orange : plus de choix de
+thème ni de flou (`appearance.rs` et `clock.rs` supprimés).
+
+- **Demandes de l'utilisateur** : sur « Lecture en cours », glisser vers le haut descend aux paroles
+  (comme Spotify) ; en haut à droite, la file d'attente (et non « ··· »).
+- **Écarts voulus avec la maquette** : pastilles Titres / Artistes / Dossiers en plus ; « + » ouvre
+  Synchroniser / Dossiers (une playlist créée sur le téléphone serait effacée par la synchro) ;
+  carrousels « Écoutés / Ajoutés récemment » gardés sous les playlists de l'Accueil.
+- **`screens/now-playing.slint`** : une seule page (`Flickable`) = lecteur + feuille « Paroles ».
+  Elle ne s'arrête jamais entre les deux (`settle`), attend que le doigt se lève
+  (`Gesture.touching`, relevé par Rust sur les événements winit : Slint ne le dit pas), suit la
+  ligne chantée, et laisse la main 3,5 s après un défilement. Toucher une ligne y va. Glisser vers
+  le bas tout en haut ferme l'écran.
+- **Pièges** : `Timer.restart()` est sans effet sur un minuteur arrêté (passer par `running`) ; une
+  zone de réglage posée dans la page doit utiliser `ScrubArea` (horizontal seulement), sinon un
+  défilement parti de la forme d'onde déplace la lecture ; `Path` garde les proportions de sa boîte.
+- **Forme d'onde** : `crates/waveform` décode quelques paquets par seconde de musique, sur un thread,
+  seulement lecteur ouvert ; résultat gardé dans `waves.bin`. Barres plates en attendant.
+- **Images** : `art.rs` dessine les motifs des playlists (vagues, planète, braise, soie, montagne),
+  `tools/make-icon` la sphère (lancement et icône de l'app iPhone).
+- **Données perdues de vue à chaque mise à jour (corrigé)** : iOS change le dossier de l'app à chaque
+  installation, et favoris, écoutes et playlists sont enregistrés en chemins complets. `relocate.rs`
+  les réécrit au démarrage. Sur une copie des données de l'utilisateur : favoris retrouvés 2 → 169
+  sur 174 lignes, écoutes 27 / 109 → 105 / 105 (doublons fusionnés), playlists 0 → toutes. Test :
+  `ONDE_RELOCATE_COPY=<copie> cargo test -p onde-mobile relocate -- --nocapture`.
+- **Cache de pochettes** : clé indépendante de ce dossier (`covers::cache_key`), et `covers::prune`
+  retire les miniatures orphelines (38 600 fichiers, 411 Mo sur l'iPhone de l'utilisateur).
+- **Dépôt distant** : `origin` est devenu **public** et son historique a été réécrit avec l'adresse
+  GitHub anonyme ; l'historique local garde l'ancienne adresse. Pour publier, reposer les commits sur
+  `origin/main` avec l'adresse anonyme (mêmes contenus), jamais pousser les branches locales telles quelles.
+- **Non testé** : vrai iPhone (rendu Skia, élan du défilement, fluidité à 120 Hz, haptique, clavier).
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

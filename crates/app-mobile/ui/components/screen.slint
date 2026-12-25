@@ -1,6 +1,7 @@
 // Ossature commune des écrans (positions relevées sur les maquettes).
 //   - `Screen`        : base de tout écran d'onglet (marges du système, fondu d'apparition) ;
 //   - `Overlay`       : écran plein cadre qui monte du bas (Lecture en cours, File d'attente) ;
+//   - `OverlayHeader` : en-tête d'un écran plein cadre secondaire (chevron, titre) ;
 //   - `ScreenHeader`  : grand titre, sous-titre, bouton retour, actions à droite ;
 //   - `ScrollPage`    : contenu défilant (non virtualisé) qui passe sous les barres flottantes ;
 //   - `SectionHeader` : titre de section, avec action facultative à droite (« Tout voir ») ;
@@ -31,19 +32,29 @@ export component Overlay inherits Rectangle {
     in property <length> safe-top;
     in property <length> safe-bottom;
     out property <bool> closing;
+    // L'écran a fini de monter : le contenu lourd qui n'est pas visible tout de suite peut
+    // attendre ce moment, pour ne pas gêner l'animation.
+    out property <bool> settled;
+    // Écran tiré vers le bas par le doigt : il suit le doigt sans animation.
+    in-out property <length> pull;
+    in-out property <bool> pulling;
+    property <bool> up;
     callback closed();
     public function dismiss() {
-        if (!root.closing) {
-            root.closing = true;
-            self.y = self.height;
-        }
+        root.pulling = false;
+        root.closing = true;
     }
-    y: self.height;
-    background: Theme.background;
-    animate y { duration: Motion.slow; easing: Motion.ease-out; }
-    init => { self.y = 0px; }
+    y: root.closing || !root.up ? self.height : root.pull;
+    background: Theme.bg;
+    animate y { duration: root.pulling ? 0ms : Motion.slow; easing: Motion.ease-out; }
+    init => { root.up = true; }
     // Absorbe les touchers (les écrans dessous ne doivent pas réagir).
     TouchArea { enabled: !root.closing; }
+    Timer {
+        interval: Motion.slow;
+        running: !root.settled && !root.closing;
+        triggered => { root.settled = true; }
+    }
     // Un seul coup, à la fin de la descente.
     Timer {
         interval: Motion.slow;
@@ -56,26 +67,47 @@ export component Overlay inherits Rectangle {
     @children
 }
 
+// En-tête d'un écran plein cadre secondaire (Réglages, File d'attente...) : chevron, titre.
+export component OverlayHeader inherits HorizontalLayout {
+    in property <string> title;
+    callback down();
+    height: Theme.header-height;
+    padding-left: 10px;
+    padding-right: Theme.wide-margin;
+    spacing: Theme.space-xs;
+    IconButton { y: (parent.height - self.height) / 2; glyph: Icons.down; weight: 2; clicked => { root.down(); } }
+    Text {
+        horizontal-stretch: 1;
+        text: root.title;
+        font-size: Theme.font-title;
+        font-weight: Theme.weight-bold;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    @children
+}
+
 export component ScreenHeader inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     // Vue détail : bouton retour et titre plus petit.
     in property <bool> back;
     callback back-clicked();
-    // Titre centré 30 points sous la zone système, sous-titre 30 points plus bas.
-    height: root.subtitle != "" ? 80px : 59px;
+    // Titre centré 40 points sous la zone système (maquette), sous-titre 27 points plus bas.
+    height: root.subtitle != "" ? 86px : 69px;
     if root.back: IconButton {
-        x: Theme.page-margin - 16px;
-        y: 9px;
+        x: Theme.page-margin - 20px;
+        y: 18px;
         glyph: Icons.back;
-        weight: 2.2;
+        weight: 2;
         clicked => { root.back-clicked(); }
     }
     Text {
-        x: root.back ? Theme.page-margin + 30px : Theme.page-margin;
-        y: 11px;
+        x: root.back ? Theme.page-margin + 26px : Theme.page-margin;
+        y: 19px;
         width: parent.width - self.x - Theme.page-margin - actions.width;
-        height: 36px;
+        height: 42px;
         text: root.title;
         color: Theme.text;
         font-size: root.back ? Theme.font-title : Theme.font-display;
@@ -84,9 +116,9 @@ export component ScreenHeader inherits Rectangle {
         overflow: elide;
     }
     if root.subtitle != "": Text {
-        x: root.back ? Theme.page-margin + 30px : Theme.page-margin;
-        y: 50px;
-        width: parent.width - self.x - Theme.page-margin;
+        x: root.back ? Theme.page-margin + 26px : Theme.page-margin;
+        y: 57px;
+        width: parent.width - self.x - Theme.page-margin - actions.width;
         height: 20px;
         text: root.subtitle;
         color: Theme.text-secondary;
@@ -94,14 +126,14 @@ export component ScreenHeader inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    // Actions à droite, dans une bande de 44 points centrée sur le titre (pour les y centrer :
-    // `y: (Theme.touch - self.height) / 2`).
+    // Actions à droite, dans une bande de 44 points centrée sur le titre. Une icône de 24
+    // points dans sa zone tactile de 44 tombe ainsi sur la marge de la maquette.
     actions := HorizontalLayout {
-        x: parent.width - self.width - Theme.page-margin;
-        y: 9px;
+        x: parent.width - self.width - 20px;
+        y: 18px;
         width: self.preferred-width;
         height: 44px;
-        spacing: Theme.space-s;
+        spacing: Theme.space-xs;
         @children
     }
 }
@@ -109,7 +141,7 @@ export component ScreenHeader inherits Rectangle {
 export component ScrollPage inherits Flickable {
     in property <length> bottom-inset;
     in property <length> spacing: Theme.space-l;
-    in property <length> margin: Theme.page-margin;
+    in property <length> margin: Theme.wide-margin;
     interactive: !Gesture.busy;
     mouse-drag-pan-enabled: Gesture.pan-with-mouse;
     content-width: self.width;
@@ -129,14 +161,15 @@ export component SectionHeader inherits Rectangle {
     // Action à droite (« Tout voir ») : texte vide = pas d'action.
     in property <string> action;
     callback action-clicked();
-    height: 24px;
+    in property <length> size: Theme.font-title;
+    height: 28px;
     Text {
         x: 0px;
         width: parent.width - (root.action != "" ? link.width : 0px);
         text: root.text;
         color: Theme.text;
-        font-size: Theme.font-heading;
-        font-weight: Theme.weight-bold;
+        font-size: root.size;
+        font-weight: Theme.weight-semibold;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -148,11 +181,11 @@ export component SectionHeader inherits Rectangle {
             spacing: 3px;
             Text {
                 text: root.action;
-                color: Theme.link;
+                color: Theme.text-secondary;
                 font-size: Theme.font-small;
                 vertical-alignment: center;
             }
-            Icon { y: (parent.height - self.height) / 2; glyph: Icons.forward; size: 17px; weight: 2.5; tint: Theme.link; }
+            Icon { y: (parent.height - self.height) / 2; glyph: Icons.forward; size: 17px; weight: 2.5; tint: Theme.text-secondary; }
         }
         TouchArea {
             y: -10px;

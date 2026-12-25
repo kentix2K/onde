@@ -5,9 +5,9 @@
 import { Theme } from "../theme.slint";
 import { Icons } from "../icons.slint";
 import { SyncUi } from "../state.slint";
-import { Overlay, ScrollPage } from "../components/screen.slint";
-import { GlassCard } from "../components/glass.slint";
-import { IconButton, PrimaryButton, TextButton } from "../components/buttons.slint";
+import { Overlay, OverlayHeader, ScrollPage } from "../components/screen.slint";
+import { Card } from "../components/surface.slint";
+import { PrimaryButton, TextButton } from "../components/buttons.slint";
 import { ProgressBar, TextField } from "../components/inputs.slint";
 import { Icon } from "../components/icon.slint";
 
@@ -15,26 +15,11 @@ export component SyncScreen inherits Overlay {
     VerticalLayout {
         padding-top: root.safe-top;
         padding-bottom: root.safe-bottom;
-        HorizontalLayout {
-            height: Theme.header-height;
-            padding-left: 6px;
-            padding-right: Theme.page-margin;
-            spacing: Theme.space-xs;
-            IconButton { y: (parent.height - self.height) / 2; glyph: Icons.down; weight: 2.2; clicked => { root.dismiss(); } }
-            Text {
-                horizontal-stretch: 1;
-                text: "Synchroniser avec le PC";
-                font-size: Theme.font-title;
-                font-weight: Theme.weight-bold;
-                color: Theme.text;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
+        OverlayHeader { title: "Synchroniser avec le PC"; down => { root.dismiss(); } }
         ScrollPage {
             vertical-stretch: 1;
             bottom-inset: 0px;
-            GlassCard {
+            Card {
                 VerticalLayout {
                     padding: Theme.space-l;
                     spacing: Theme.space-m + 2px;
@@ -45,8 +30,8 @@ export component SyncScreen inherits Overlay {
                             width: 44px;
                             height: 44px;
                             border-radius: Theme.radius-s;
-                            background: Theme.accent-tint;
-                            Icon { glyph: Icons.computer; size: 24px; tint: Theme.accent-ink; }
+                            background: Theme.selected;
+                            Icon { glyph: Icons.computer; size: 24px; tint: Theme.accent; }
                         }
                         VerticalLayout {
                             alignment: center;
@@ -56,7 +41,7 @@ export component SyncScreen inherits Overlay {
                             Text { text: "Associé · même Wi-Fi requis"; color: Theme.text-secondary; font-size: Theme.font-small; }
                         }
                     }
-                    if SyncUi.usb != "": Text { text: SyncUi.usb; color: Theme.accent-text; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
+                    if SyncUi.usb != "": Text { text: SyncUi.usb; color: Theme.accent; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
                     if SyncUi.status != "": Text { text: SyncUi.status; color: Theme.text-secondary; font-size: Theme.font-label; wrap: word-wrap; }
                     if SyncUi.busy: ProgressBar { value: SyncUi.progress; }
                     if SyncUi.erase-blocked && !SyncUi.busy: TextButton {
@@ -95,17 +80,15 @@ export component SyncScreen inherits Overlay {
                     }
                     if !SyncUi.paired && SyncUi.found.length > 0: VerticalLayout {
                         spacing: 6px;
-                        for pc[i] in SyncUi.found: GlassCard {
+                        for pc[i] in SyncUi.found: Card {
                             height: 52px;
                             border-radius: Theme.radius-m;
-                            strong: true;
-                            tinted: SyncUi.chosen == i;
-                            border-color: SyncUi.chosen == i ? Theme.accent : Theme.glass-border;
+                            border-color: SyncUi.chosen == i ? Theme.accent : Theme.outline;
                             HorizontalLayout {
                                 padding-left: 14px;
                                 padding-right: 14px;
                                 spacing: 10px;
-                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.computer; tint: SyncUi.chosen == i ? Theme.accent-ink : Theme.text-secondary; }
+                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.computer; tint: SyncUi.chosen == i ? Theme.accent : Theme.text-secondary; }
                                 Text { text: pc; color: Theme.text; font-size: Theme.font-body; vertical-alignment: center; overflow: elide; }
                             }
                             TouchArea { clicked => { SyncUi.chosen = i; } }

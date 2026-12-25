@@ -5,10 +5,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use onde_library::{AlbumId, Library, TrackId};
-use slint::{Model, ModelNotify, ModelRc, ModelTracker, SharedString, VecModel};
+use slint::{Model, ModelNotify, ModelTracker, SharedString};
 
 use crate::covers_ui::{CoverUi, SMALL};
-use crate::generated::{AlbumCell, AlbumRow, TrackRow};
+use crate::generated::TrackRow;
 
 pub fn fmt_duration(ms: u32) -> SharedString {
     let s = ms / 1000;
@@ -25,6 +25,28 @@ pub fn or_unknown(s: &str, unknown: &str) -> SharedString {
     } else {
         s.into()
     }
+}
+
+/// « 10 007 » : milliers séparés par une espace insécable, comme on l'écrit en français.
+pub fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('\u{a0}');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// « 3 titres », « 1 titre », « 10 007 titres ».
+pub fn titles(n: usize) -> String {
+    format!(
+        "{} {}",
+        thousands(n),
+        if n > 1 { "titres" } else { "titre" }
+    )
 }
 
 /// Liste de morceaux. `fav` : favori de chaque morceau (indexé par `TrackId`). Les pochettes
@@ -123,74 +145,19 @@ impl Model for TracksModel {
     }
 }
 
-/// Grille d'albums : chaque ligne de la liste contient `per_row` albums.
-pub struct AlbumGridModel {
-    pub lib: RefCell<Arc<Library>>,
-    pub albums: RefCell<Vec<AlbumId>>,
-    pub per_row: Cell<usize>,
-    covers: Rc<RefCell<CoverUi>>,
-    notify: ModelNotify,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl AlbumGridModel {
-    pub fn new(lib: Arc<Library>, covers: Rc<RefCell<CoverUi>>) -> Self {
-        AlbumGridModel {
-            lib: RefCell::new(lib),
-            albums: RefCell::new(Vec::new()),
-            per_row: Cell::new(2),
-            covers,
-            notify: ModelNotify::default(),
-        }
-    }
-
-    pub fn set(&self, lib: &Arc<Library>, albums: Vec<AlbumId>) {
-        *self.lib.borrow_mut() = lib.clone();
-        *self.albums.borrow_mut() = albums;
-        self.notify.reset();
-    }
-
-    pub fn album_changed(&self, album: AlbumId) {
-        if let Some(i) = self.albums.borrow().iter().position(|&a| a == album) {
-            self.notify.row_changed(i / self.per_row.get());
-        }
-    }
-
-    pub fn reset(&self) {
-        self.notify.reset();
-    }
-}
-
-impl Model for AlbumGridModel {
-    type Data = AlbumRow;
-    fn row_count(&self) -> usize {
-        self.albums.borrow().len().div_ceil(self.per_row.get())
-    }
-    fn row_data(&self, row: usize) -> Option<AlbumRow> {
-        let per = self.per_row.get();
-        let albums = self.albums.borrow();
-        let lib = self.lib.borrow();
-        let start = row * per;
-        let slice = albums.get(start..(start + per).min(albums.len()))?;
-        let mut covers = self.covers.borrow_mut();
-        let cells: Vec<AlbumCell> = slice
-            .iter()
-            .filter_map(|&a| {
-                let rec = lib.album(a)?;
-                let img = covers.get(&lib, a, 256);
-                Some(AlbumCell {
-                    id: a as i32,
-                    title: or_unknown(lib.str(rec.title), "Titres divers"),
-                    artist: or_unknown(lib.str(rec.artist), "Artiste inconnu"),
-                    has_cover: img.is_some(),
-                    cover: img.unwrap_or_default(),
-                })
-            })
-            .collect();
-        Some(AlbumRow {
-            cells: ModelRc::new(VecModel::from(cells)),
-        })
-    }
-    fn model_tracker(&self) -> &dyn ModelTracker {
-        &self.notify
+    #[test]
+    fn numbers_read_like_french() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1248), "1\u{a0}248");
+        assert_eq!(thousands(10_007), "10\u{a0}007");
+        assert_eq!(thousands(1_234_567), "1\u{a0}234\u{a0}567");
+        assert_eq!(titles(1), "1 titre");
+        assert_eq!(titles(0), "0 titre");
+        assert_eq!(titles(1248), "1\u{a0}248 titres");
     }
 }

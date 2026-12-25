@@ -1,4 +1,4 @@
-// Index alphabétique A–Z posé sur le bord droit d'une liste triée (maquette Bibliothèque).
+// Index alphabétique A–Z posé sur le bord droit d'une liste triée .
 // Toucher une lettre, ou glisser le doigt le long de l'index, appelle `picked` avec le numéro
 // de la lettre (0 pour A) : à l'appelant de faire sauter sa liste à la section. Un léger
 // retour haptique marque chaque changement de lettre.
@@ -21,13 +21,13 @@ export component AlphaIndex inherits Rectangle {
     height: 26 * root.pitch;
 
     for letter[i] in root.letters: Text {
-        // Lettres centrées à 21 points du bord droit, comme sur la maquette.
+        // Lettres centrées à 21 points du bord droit.
         x: 0px;
         y: i * root.pitch;
         width: 22px;
         height: root.pitch;
         text: letter;
-        color: Theme.index;
+        color: Theme.text-faint;
         font-size: min(Theme.font-index, root.pitch * 0.8);
         font-weight: Theme.weight-bold;
         horizontal-alignment: center;

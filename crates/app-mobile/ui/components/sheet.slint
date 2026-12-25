@@ -6,7 +6,7 @@
 import { Theme, Motion } from "../theme.slint";
 import { Glyph } from "../icons.slint";
 import { Icon } from "icon.slint";
-import { Hairline } from "glass.slint";
+import { Hairline } from "surface.slint";
 
 export component SheetAction inherits Rectangle {
     in property <Glyph> glyph;
@@ -21,7 +21,7 @@ export component SheetAction inherits Rectangle {
         padding-left: 14px;
         padding-right: 14px;
         spacing: 14px;
-        Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 22px; weight: 2; tint: root.active ? Theme.accent-ink : Theme.text-soft; }
+        Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 22px; weight: 2; tint: root.active ? Theme.accent : Theme.text-soft; }
         Text {
             horizontal-stretch: 1;
             text: root.text;
@@ -52,13 +52,13 @@ export component ActionSheet inherits Rectangle {
     TouchArea { clicked => { root.dismissed(); } }
     // Carte : monte de quelques points en apparaissant.
     Rectangle {
-        x: Theme.page-margin - 8px;
+        x: Theme.wide-margin - 3px;
         y: root.height - root.bottom-margin - self.height + 24px;
         width: parent.width - 2 * self.x;
         height: content.preferred-height;
         border-radius: Theme.radius-l;
         border-width: Theme.border;
-        border-color: Theme.glass-border;
+        border-color: Theme.outline;
         background: Theme.sheet;
         drop-shadow-blur: 24px;
         drop-shadow-offset-y: 8px;

@@ -8,30 +8,24 @@
 //! `home.rs`, `library_view.rs` et `search_view.rs`.
 
 use onde_library::{AlbumId, TrackId};
-use slint::{ComponentHandle, SharedString};
+use slint::SharedString;
 
-use super::library_view::titles;
-use super::{App, with_app};
-use crate::generated::{LibraryState, MobileWindow};
-use crate::models::or_unknown;
+use super::App;
+use crate::models::{or_unknown, titles};
 
 /// Onglets de la barre du bas (mêmes numéros que `Tabs` dans `ui/state.slint`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
-    Library,
-    Playlists,
     Search,
-    Settings,
+    Library,
 }
 
 impl Tab {
     fn from_index(i: i32) -> Tab {
         match i {
-            1 => Tab::Library,
-            2 => Tab::Playlists,
-            3 => Tab::Search,
-            4 => Tab::Settings,
+            1 => Tab::Search,
+            2 => Tab::Library,
             _ => Tab::Home,
         }
     }
@@ -39,10 +33,8 @@ impl Tab {
     pub(super) fn index(self) -> i32 {
         match self {
             Tab::Home => 0,
-            Tab::Library => 1,
-            Tab::Playlists => 2,
-            Tab::Search => 3,
-            Tab::Settings => 4,
+            Tab::Search => 1,
+            Tab::Library => 2,
         }
     }
 }
@@ -61,24 +53,9 @@ pub(super) enum Detail {
     History,
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n > 1 { many } else { one })
-}
-
-/// Branche les actions de navigation qui n'existent que dans les globaux de l'interface
-/// (les autres passent par les rappels historiques de `MobileWindow`, voir `main.rs`).
-pub(super) fn wire(ui: &MobileWindow) {
-    let library = ui.global::<LibraryState>();
-    library.on_open_favorites(|| with_app(|a| a.open_favorites()));
-}
-
 impl App {
     pub fn select_tab(&mut self, tab: i32) {
-        let tab = Tab::from_index(tab);
-        if self.tab == Tab::Home && tab != Tab::Home {
-            self.leave_home();
-        }
-        self.tab = tab;
+        self.tab = Tab::from_index(tab);
         self.detail = None;
         self.refresh_list();
     }
@@ -106,29 +83,8 @@ impl App {
         self.open_detail(Detail::Album(id.max(0) as u32));
     }
 
-    pub fn open_playlist(&mut self, id: i32) {
-        self.open_detail(Detail::Playlist(id.max(0) as u64));
-    }
-
-    /// Les favoris : une vue détail comme une playlist (ouverte depuis Playlists ou l'Accueil).
-    pub fn open_favorites(&mut self) {
-        self.open_detail(Detail::Favorites);
-    }
-
-    pub fn layout_changed(&self) {
-        if let Some(ui) = self.ui() {
-            let w = ui.get_content_width();
-            // Au moins 2 albums par ligne ; 3 sur un écran large (iPad, paysage).
-            let per_row = if w > 600.0 { 3 } else { 2 };
-            if self.albums.per_row.replace(per_row) != per_row {
-                self.albums.reset();
-            }
-            self.search_layout_changed(per_row);
-        }
-    }
-
     /// Les favoris présents dans la bibliothèque, du plus récent au plus ancien.
-    fn favorite_tracks(&self) -> Vec<TrackId> {
+    pub(super) fn favorite_tracks(&self) -> Vec<TrackId> {
         self.user
             .favorites
             .items()
@@ -138,40 +94,38 @@ impl App {
             .collect()
     }
 
-    /// Recalcule ce que montre l'écran courant (onglet ou vue détail).
-    pub(super) fn refresh_list(&mut self) {
-        let Some(ui) = self.ui() else { return };
-        let lib = self.lib.clone();
-        // Vue détail : titre, sous-titre et morceaux, posés tout de suite.
-        let detail: Option<(SharedString, String, Vec<TrackId>)> = match self.detail {
-            Some(Detail::Album(a)) => {
+    /// Titre, sous-titre et morceaux d'une vue détail.
+    pub(super) fn detail_content(&self, detail: Detail) -> (SharedString, String, Vec<TrackId>) {
+        let lib = &self.lib;
+        match detail {
+            Detail::Album(a) => {
                 let rec = lib.album(a);
                 let ids = lib.album_tracks(a).to_vec();
-                let sub = format!(
-                    "{} · {}",
-                    or_unknown(rec.map_or("", |r| lib.str(r.artist)), "Artiste inconnu"),
-                    titles(ids.len())
-                );
-                Some((
-                    or_unknown(rec.map_or("", |r| lib.str(r.title)), "Titres divers"),
-                    sub,
-                    ids,
-                ))
+                let artist = or_unknown(rec.map_or("", |r| lib.str(r.artist)), "Artiste inconnu");
+                match rec.map(|r| lib.str(r.title)).filter(|t| !t.is_empty()) {
+                    Some(title) => (
+                        title.into(),
+                        format!("{artist} · {}", titles(ids.len())),
+                        ids,
+                    ),
+                    // Morceaux sans nom d'album : sous le nom de l'artiste.
+                    None => (artist, titles(ids.len()), ids),
+                }
             }
-            Some(Detail::Artist(a)) => {
+            Detail::Artist(a) => {
                 let rec = lib.artists().get(a as usize);
                 let ids = self.artist_tracks(a);
                 let mut sub = titles(ids.len());
                 if let Some(n) = rec.map(|r| r.album_count).filter(|&n| n > 1) {
                     sub.push_str(&format!(" · {n} albums"));
                 }
-                Some((
+                (
                     or_unknown(rec.map_or("", |r| lib.str(r.name)), "Artiste inconnu"),
                     sub,
                     ids,
-                ))
+                )
             }
-            Some(Detail::Folder(f)) => {
+            Detail::Folder(f) => {
                 let ids = self.folder_tracks(f);
                 let name = self.folder_name(f);
                 // « Artiste / Album » : le dernier dossier en titre, ce qui précède ensuite.
@@ -182,32 +136,38 @@ impl App {
                     ),
                     None => (name.clone(), titles(ids.len())),
                 };
-                Some((title.into(), sub, ids))
+                (title.into(), sub, ids)
             }
-            Some(Detail::Playlist(id)) => Some(match self.user.playlists.get(id) {
+            Detail::Playlist(id) => match self.user.playlists.get(id) {
                 Some(p) => {
                     let ids: Vec<TrackId> = p
                         .items
                         .iter()
-                        .filter_map(|path| self.path_index.get(&lib, path))
+                        .filter_map(|path| self.path_index.get(lib, path))
                         .collect();
                     (p.name.as_str().into(), titles(ids.len()), ids)
                 }
                 None => ("Playlist".into(), String::new(), Vec::new()),
-            }),
-            Some(Detail::Favorites) => {
+            },
+            Detail::Favorites => {
                 let ids = self.favorite_tracks();
-                Some(("Favoris".into(), titles(ids.len()), ids))
+                ("Favoris".into(), titles(ids.len()), ids)
             }
-            Some(Detail::History) => {
+            Detail::History => {
                 let ids = self.history_list();
-                Some(("Écoutés récemment".into(), titles(ids.len()), ids))
+                ("Écoutés récemment".into(), titles(ids.len()), ids)
             }
-            None => None,
-        };
+        }
+    }
+
+    /// Recalcule ce que montre l'écran courant (onglet ou vue détail).
+    pub(super) fn refresh_list(&mut self) {
+        let Some(ui) = self.ui() else { return };
         ui.set_tab(self.tab.index());
-        if let Some((title, subtitle, ids)) = detail {
-            self.tracks.set(&lib, ids);
+        // Vue détail : titre, sous-titre et morceaux, posés tout de suite.
+        if let Some(detail) = self.detail {
+            let (title, subtitle, ids) = self.detail_content(detail);
+            self.tracks.set(&self.lib, ids);
             self.tracks.set_playing(self.now);
             ui.set_list_title(title);
             ui.set_list_subtitle(subtitle.into());
@@ -217,21 +177,9 @@ impl App {
             match self.tab {
                 Tab::Home => self.refresh_home(),
                 Tab::Library => self.refresh_library(),
-                Tab::Playlists => ui.set_list_subtitle(
-                    plural(self.user.playlists.all().len(), "playlist", "playlists").into(),
-                ),
                 Tab::Search => self.refresh_search(),
-                Tab::Settings => {}
             }
         }
         ui.set_detail(self.detail.is_some());
-        self.refresh_counts();
-    }
-
-    /// Nombre de favoris, affiché par l'Accueil et l'onglet Playlists.
-    pub(super) fn refresh_counts(&self) {
-        let Some(ui) = self.ui() else { return };
-        ui.global::<LibraryState>()
-            .set_favorites_count(self.favorite_tracks().len() as i32);
     }
 }

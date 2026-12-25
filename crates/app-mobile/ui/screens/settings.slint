@@ -1,24 +1,21 @@
-// Onglet Réglages, d'après la troisième maquette de `docs/design/glace-accueil-bibliotheque-reglages.png`
-// (et de `minuit-accueil-bibliotheque-reglages.png`).
-// Ne figure ici que ce qui existe dans onde : les rangées de la maquette qui correspondent à des
-// fonctions absentes (importer depuis Fichiers, lecture sans interruption, fondu enchaîné,
-// normalisation du volume, égaliseur) et les pastilles des thèmes qui n'existent pas encore
-// (Papier, Synthwave, Forêt, Brutal) sont retirées, pas grisées.
+// Réglages : écran plein cadre ouvert par la roue dentée de l'Accueil. Bibliothèque (dossiers,
+// analyse, synchronisation avec le PC), mode nightcore / daycore, stockage, version.
 //
 // Les données propres à cet écran vont dans `SettingsState` (exporté par `mobile.slint`, rempli
 // côté Rust par `src/app/settings.rs`). La synchronisation avec le PC est une sous-page
 // (`settings-sync.slint`), les « Dossiers de musique » une feuille (`FoldersSheet`) : toutes deux
-// sont posées par `mobile.slint`, par-dessus les barres flottantes.
-import { Theme, Appearance } from "../theme.slint";
+// sont posées par `mobile.slint`, par-dessus.
+import { Theme } from "../theme.slint";
 import { NavState, PlayerState, SyncUi } from "../state.slint";
-import { Gesture } from "../gesture.slint";
-import { Screen, ScreenHeader, ScrollPage, SectionHeader } from "../components/screen.slint";
-import { GlassCard } from "../components/glass.slint";
+import { Overlay, OverlayHeader, ScrollPage, SectionHeader } from "../components/screen.slint";
+import { Card } from "../components/surface.slint";
 import { ProgressBar } from "../components/inputs.slint";
 import { ActionSheet } from "../components/sheet.slint";
-import { SettingsIcons, Swatches, SettingsLinkRow, SettingsSwitchRow, ThemeChoice } from "../components/settings-parts.slint";
+import { SettingsIcons, SettingsLinkRow, SettingsSwitchRow } from "../components/settings-parts.slint";
 
 export global SettingsState {
+    // Écran ouvert.
+    in-out property <bool> open;
     // Feuille « Dossiers de musique » et sous-page « Synchroniser avec le PC » ouvertes.
     in-out property <bool> folders-open;
     in-out property <bool> sync-open;
@@ -69,24 +66,28 @@ export component FoldersSheet inherits ActionSheet {
     }
 }
 
-export component SettingsScreen inherits Screen {
+export component SettingsScreen inherits Overlay {
     VerticalLayout {
         padding-top: root.safe-top;
-        ScreenHeader { title: "Réglages"; }
+        OverlayHeader { title: "Réglages"; down => { root.dismiss(); } }
         ScrollPage {
             vertical-stretch: 1;
-            bottom-inset: root.bottom-inset - Theme.space-m;
-            // 10 + 10 points entre une carte et le titre de la section suivante (maquette).
+            bottom-inset: root.safe-bottom;
             spacing: 10px;
             init => { SettingsState.opened(); }
 
-            // ---- Bibliothèque
-            SectionHeader { text: "Bibliothèque"; }
-            GlassCard {
-                height: 148px;
+            SectionHeader { text: "Bibliothèque"; size: Theme.font-heading; }
+            Card {
+                height: 3 * 54px + 4px;
                 VerticalLayout {
-                    padding-top: 3px;
-                    padding-bottom: 1px;
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+                    SettingsLinkRow {
+                        glyph: SettingsIcons.computer;
+                        text: "Synchroniser avec le PC";
+                        detail: SyncUi.busy ? "En cours…" : "";
+                        clicked => { SettingsState.sync-open = true; }
+                    }
                     SettingsLinkRow {
                         glyph: SettingsIcons.folder;
                         text: "Dossiers de musique";
@@ -96,27 +97,20 @@ export component SettingsScreen inherits Screen {
                         glyph: SettingsIcons.refresh;
                         text: "Analyser à nouveau la bibliothèque";
                         detail: SettingsState.scanning ? "En cours…" : "";
+                        last: true;
                         clicked => {
                             if (!SettingsState.scanning) {
                                 SettingsState.rescan();
                             }
                         }
                     }
-                    SettingsLinkRow {
-                        glyph: SettingsIcons.computer;
-                        text: "Synchroniser avec le PC";
-                        detail: SyncUi.busy ? "En cours…" : "";
-                        last: true;
-                        clicked => { SettingsState.sync-open = true; }
-                    }
                 }
             }
 
-            // ---- Lecture
-            Rectangle { height: 0px; }
-            SectionHeader { text: "Lecture"; }
-            GlassCard {
-                height: 44px;
+            Rectangle { height: 2px; }
+            SectionHeader { text: "Lecture"; size: Theme.font-heading; }
+            Card {
+                height: 54px;
                 SettingsSwitchRow {
                     text: "Mode nightcore / daycore";
                     checked: PlayerState.speed-enabled;
@@ -124,141 +118,49 @@ export component SettingsScreen inherits Screen {
                 }
             }
 
-            // ---- Apparence : les thèmes qui existent, dans l'ordre de la maquette (Minuit, puis
-            // Glace ; 61 points d'une pastille à la suivante). Toucher une pastille change le
-            // thème tout de suite. Le flou n'existe qu'avec le rendu Skia (iPhone) : « Verre
-            // dépoli » n'est proposé que là.
-            Rectangle { height: 0px; }
-            SectionHeader { text: "Apparence"; }
-            Rectangle {
-                height: 70.5px;
-                ThemeChoice {
-                    x: 0px;
-                    name: "Minuit";
-                    selected: Theme.palette.name == self.name;
-                    swatch: Swatches.minuit;
-                    clicked => {
-                        if (!self.selected) {
-                            Gesture.haptic();
-                            Appearance.set-theme(self.name);
-                        }
-                    }
-                    Path {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 34px;
-                        height: 34px;
-                        viewbox-width: 34;
-                        viewbox-height: 34;
-                        commands: "M0 20 C6 14 11 15 17 19 C23 23 29 20 34 15 V34 H0 Z";
-                        fill: Swatches.minuit-wave;
-                    }
-                    Path {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 34px;
-                        height: 34px;
-                        viewbox-width: 34;
-                        viewbox-height: 34;
-                        commands: "M0 27 C7 21 13 22 19 25 C25 28 30 27 34 24 V34 H0 Z";
-                        fill: Swatches.minuit-glint;
-                    }
-                }
-                ThemeChoice {
-                    x: 61px;
-                    name: "Glace";
-                    selected: Theme.palette.name == self.name;
-                    swatch: Swatches.glace;
-                    clicked => {
-                        if (!self.selected) {
-                            Gesture.haptic();
-                            Appearance.set-theme(self.name);
-                        }
-                    }
-                    Path {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 34px;
-                        height: 34px;
-                        viewbox-width: 34;
-                        viewbox-height: 34;
-                        commands: "M0 21 C6 15 11 15 17 18.5 C23 22 29 18 34 12 V19 C29 24 23 27 17 25 C11 23 6 22 0 29 Z";
-                        fill: Swatches.glace-wave;
-                    }
-                    Path {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 34px;
-                        height: 34px;
-                        viewbox-width: 34;
-                        viewbox-height: 34;
-                        commands: "M12 19.5 C18 12.5 27 11.5 34 14.5";
-                        stroke: Swatches.glace-glint;
-                        stroke-width: 1.2px;
-                        stroke-line-cap: round;
-                    }
-                }
-            }
-            if Theme.blur-supported: GlassCard {
-                height: 44px;
-                SettingsSwitchRow {
-                    text: "Verre dépoli";
-                    checked: Theme.blur-enabled;
-                    toggled => { Appearance.set-blur(!Theme.blur-enabled); }
-                }
-            }
-
-            // ---- Stockage : ce qu'onde occupe sur l'appareil, rapporté à sa capacité.
-            Rectangle { height: 0px; }
-            GlassCard {
-                height: 55px;
-                well: true;
+            // Ce qu'onde occupe sur l'appareil, rapporté à sa capacité.
+            Rectangle { height: 2px; }
+            SectionHeader { text: "Stockage"; size: Theme.font-heading; }
+            Card {
+                height: 68px;
                 Text {
-                    x: 11px;
-                    y: 8px;
-                    height: 18px;
-                    text: "Stockage";
-                    color: Theme.text;
-                    font-size: Theme.font-label;
-                    font-weight: Theme.weight-bold;
-                    vertical-alignment: center;
-                }
-                Text {
-                    x: parent.width / 2;
-                    y: 8px;
-                    width: parent.width / 2 - 11px;
-                    height: 18px;
+                    x: 17px;
+                    y: 13px;
+                    height: 20px;
+                    width: parent.width - 34px;
                     text: SettingsState.storage-text;
-                    color: Theme.text-secondary;
-                    font-size: Theme.font-small - 1px;
-                    horizontal-alignment: right;
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    font-weight: Theme.weight-medium;
                     vertical-alignment: center;
                     overflow: elide;
                 }
                 ProgressBar {
-                    x: 11px;
-                    y: 35.5px;
-                    width: parent.width - 22px;
+                    x: 17px;
+                    y: 46px;
+                    width: parent.width - 34px;
+                    height: 5px;
                     value: SettingsState.storage-ratio;
                 }
             }
 
             // ---- Pied de page
+            Rectangle { height: 6px; }
             Text {
-                height: 14px;
-                text: "Onde v" + SettingsState.version + " · 100 % hors ligne";
+                height: 16px;
+                text: "onde " + SettingsState.version + " · 100 % hors ligne";
                 color: Theme.text-secondary;
-                font-size: Theme.font-small - 1px;
+                font-size: Theme.font-small;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
             // Identifiant de la version installée (date et révision) : seulement sur une version
             // produite par la CI, discret.
             if SyncUi.build != "dev": Text {
-                height: 12px;
+                height: 14px;
                 text: SyncUi.build;
                 color: Theme.text-faint;
-                font-size: Theme.font-caption - 1.5px;
+                font-size: Theme.font-caption - 1px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }

@@ -360,3 +360,17 @@ Même protocole que le socle (fenêtre de test sur PC, rendu logiciel, 10 007 mo
   filtrée ou triée, regroupements, index alphabétique. **Non chronométrés** : dans les essais,
   la liste était à l'écran à la capture suivante (prise 0,6 s après la frappe simulée), ce
   qui ne donne qu'une borne large.
+
+## iPhone « Obsidienne » (0.3.0, 25 décembre 2026)
+
+Fenêtre de test sur PC (rendu logiciel, build release **sans LTO**), copie de 130 morceaux de
+l'utilisateur ; les chiffres ne se comparent donc pas directement à ceux des sections précédentes.
+
+| Mesure | Valeur |
+|---|---|
+| CPU, « Lecture en cours » ouvert, en lecture (6 s) | 0,26 % d'un cœur |
+| CPU, « Lecture en cours » ouvert, en pause (5 s) | 0 % |
+| Mémoire privée après un tour des écrans | 17 à 22 Mo |
+| Forme d'onde d'un morceau (`crates/waveform`, 130 fichiers MP4/AAC) | médiane 10 ms, p95 14 ms, max 26 ms |
+
+Non mesuré : vrai iPhone (images par seconde, batterie).

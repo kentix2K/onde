@@ -6,7 +6,7 @@ export struct TrackRow {
     duration: string,
     playing: bool,
     favorite: bool,
-    // Pochette de l'album (64 px) ; `has-cover` est faux tant qu'elle n'est pas chargée.
+    // Pochette de l'album (160 px) ; `has-cover` est faux tant qu'elle n'est pas chargée.
     cover: image,
     has-cover: bool,
 }
@@ -19,14 +19,21 @@ export struct AlbumCell {
     has-cover: bool,
 }
 
-export struct AlbumRow {
-    cells: [AlbumCell],
+// Une collection : favoris, playlist, album, artiste ou dossier (`kind`, voir `Kinds`).
+export struct CollectionRow {
+    kind: int,
+    id: int,
+    title: string,
+    subtitle: string,
+    cover: image,
+    has-cover: bool,
 }
 
-export struct PlaylistItem {
-    id: int,
-    name: string,
-    count: int,
+// Une ligne de paroles.
+export struct LyricLine {
+    text: string,
+    // Début de la ligne, en secondes (toucher la ligne y amène la lecture).
+    start: float,
 }
 
 // Un morceau de la file d'attente (`id` : identifiant du morceau, vérifié au retrait).
