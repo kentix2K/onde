@@ -12,6 +12,7 @@ mod paths;
 mod platform;
 mod settings;
 mod sync_host;
+mod theme_watch;
 mod workers;
 
 use std::cell::RefCell;
@@ -53,6 +54,19 @@ fn main() -> Result<(), slint::PlatformError> {
     let lib = Arc::new(onde_library::store::load(&paths.library()).unwrap_or_default());
 
     let ui = AppWindow::new()?;
+    // Thème : celui de Windows (mode clair / sombre, accent), puis suivi en direct.
+    apply_theme(&ui, theme_watch::read());
+    {
+        let weak = ui.as_weak();
+        theme_watch::spawn_watcher(move |t| {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply_theme(&ui, t);
+                }
+            });
+        });
+    }
     bench::attach(ui.window());
     // Mesures : taille de fenêtre imposée (`ONDE_WINDOW_SIZE=1920x1040`).
     if let Some((w, h)) = std::env::var("ONDE_WINDOW_SIZE")
@@ -113,7 +127,7 @@ fn main() -> Result<(), slint::PlatformError> {
         b.scroll_to = Some(Box::new(move |t: Duration| {
             if let Some(ui) = weak.upgrade() {
                 let rows = ui.get_tracks().row_count() as f32;
-                let content = rows * 32.0;
+                let content = rows * 44.0; // hauteur d'une ligne (`Theme.row-height`)
                 let view = ui.window().size().height as f32 / ui.window().scale_factor() - 200.0;
                 let max = (content - view).max(1.0);
                 let d = (t.as_secs_f32() * 24_000.0) % (2.0 * max);
@@ -196,6 +210,8 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_sync_pair(|| with_app(|a| a.sync_pair()));
     ui.on_sync_cancel_pair(|| with_app(|a| a.sync_cancel_pair()));
     ui.on_sync_forget(|n| with_app(|a| a.sync_forget(&n)));
+    ui.on_sync_recover(|| with_app(|a| a.sync_recover_dialog()));
+    ui.on_sync_cancel_recover(|| with_app(|a| a.sync_cancel_recovery()));
     ui.on_add_folder(|| {
         // Le dialogue système tourne sur son propre thread : l'UI ne bloque pas.
         let _ = std::thread::Builder::new()
@@ -212,6 +228,23 @@ fn wire_callbacks(ui: &AppWindow) {
 }
 
 /// Événements de fenêtre bruts (winit) : glisser-déposer depuis l'Explorateur, fenêtre réduite.
+/// Pose le thème de Windows sur l'interface (`Theme` de `ui/theme.slint`) : mode clair /
+/// sombre, et les sept nuances de l'accent si on a pu les lire.
+fn apply_theme(ui: &AppWindow, t: theme_watch::WinTheme) {
+    let theme = ui.global::<generated::Theme>();
+    theme.set_dark(t.dark);
+    if let Some(a) = t.accent {
+        let c = |i: usize| slint::Color::from_rgb_u8(a[i][0], a[i][1], a[i][2]);
+        theme.set_accent_light3(c(0));
+        theme.set_accent_light2(c(1));
+        theme.set_accent_light1(c(2));
+        theme.set_accent_base(c(3));
+        theme.set_accent_dark1(c(4));
+        theme.set_accent_dark2(c(5));
+        theme.set_accent_dark3(c(6));
+    }
+}
+
 fn wire_window_events(ui: &AppWindow) {
     let weak = ui.as_weak();
     let flush_timer = Rc::new(slint::Timer::default());

@@ -1,0 +1,138 @@
+// Jetons de design de l'appli PC, repris de l'appli iPhone (`crates/app-mobile/ui/theme.slint`) :
+// mode sombre = thème « Minuit » (verre sombre sur fond presque noir, encre blanche), mode
+// clair = thème « Glace » (verre clair sur fond pâle, encre bleu nuit). Mêmes rayons, mêmes
+// graisses, même hiérarchie de textes ; tailles un peu réduites pour la souris.
+//
+// Le thème suit Windows (`src/theme_watch.rs`) :
+//   - `dark` : « Mode d'application par défaut » (clair / sombre) ;
+//   - `accent-*` : les sept nuances de la couleur d'accent de Windows (`AccentPalette`), de la
+//     plus claire à la plus foncée. Elles remplacent le bleu de Glace et le violet de Minuit,
+//     et teintent légèrement le fond et les surfaces de verre, comme le violet le fait sur iPhone.
+// Valeurs par défaut (avant la lecture du registre, ou hors Windows) : Minuit et son violet.
+//
+// AUCUNE couleur ni taille en dur dans `app.slint` : tout passe par `Theme`.
+
+export global Theme {
+    // ---- Posé par Rust
+    in-out property <bool> dark: true;
+    in-out property <color> accent-light3: #e2cffb;
+    in-out property <color> accent-light2: #c9a8f0;
+    in-out property <color> accent-light1: #b975f1;
+    in-out property <color> accent-base: #9e4df6;
+    in-out property <color> accent-dark1: #7f35d6;
+    in-out property <color> accent-dark2: #5d22a6;
+    in-out property <color> accent-dark3: #2b0c66;
+
+    // ---- Fond : dégradé vertical, teinté par l'accent (Minuit : #10121c → #0a0c11 ;
+    // Glace : #dbe8f9 → #d1dff3).
+    out property <color> bg-top: root.dark ? #111217.mix(root.accent-dark3, 0.86) : #f1f3f7.mix(root.accent-light3, 0.70);
+    out property <color> bg-bottom: root.dark ? #0a0b0e.mix(root.accent-dark3, 0.92) : #e8ebf1.mix(root.accent-light3, 0.74);
+    out property <brush> background: @linear-gradient(180deg, root.bg-top 0%, root.bg-bottom 100%);
+
+    // ---- Verre : surfaces OPAQUES un peu plus claires que le fond, dégradé vertical (plus
+    // clair en haut), liseré clair. Comme sur iPhone, une ombre sous une surface translucide
+    // la grisait : seules les surfaces opaques ont une ombre.
+    out property <color> glass-top: root.dark ? #ffffff.mix(root.bg-top, 0.075) : #ffffff.mix(root.bg-top, 0.42);
+    out property <color> glass-bottom: root.dark ? #ffffff.mix(root.bg-top, 0.058) : #ffffff.mix(root.bg-top, 0.30);
+    out property <brush> glass: @linear-gradient(180deg, root.glass-top 0%, root.glass-bottom 100%);
+    out property <brush> glass-strong: root.dark
+        ? @linear-gradient(180deg, #ffffff.mix(root.bg-top, 0.11) 0%, #ffffff.mix(root.bg-top, 0.09) 100%)
+        : @linear-gradient(180deg, #ffffff.mix(root.bg-top, 0.62) 0%, #ffffff.mix(root.bg-top, 0.50) 100%);
+    // Pastilles et boutons de verre.
+    out property <brush> chip: root.dark
+        ? @linear-gradient(180deg, #ffffff.mix(root.bg-top, 0.085) 0%, #ffffff.mix(root.bg-top, 0.06) 100%)
+        : @linear-gradient(180deg, #ffffff.mix(root.bg-top, 0.45) 0%, #ffffff.mix(root.bg-top, 0.18) 100%);
+    out property <color> glass-border: root.dark ? #ffffff12 : #ffffff8c;
+    // Reflet sur la tranche gauche d'une carte de verre (Minuit seulement), à l'accent.
+    out property <bool> edge-lit: root.dark;
+    out property <color> glass-edge: root.accent-light2.with-alpha(0.20);
+    // Barre latérale : un voile à peine plus clair que le fond.
+    out property <color> sidebar: root.dark ? #ffffff.mix(root.bg-top, 0.03) : #ffffff.mix(root.bg-top, 0.22);
+
+    // ---- Encre
+    out property <color> text: root.dark ? #ffffff : #0c1220;
+    out property <color> text-soft: root.dark ? #d4d5e0 : #222a3b;
+    out property <color> text-secondary: root.dark ? #b3b4c2 : #545e74;
+    out property <color> text-faint: root.dark ? #85869a : #7a8297;
+    out property <color> icon: root.dark ? #b3b4c4 : #40495d;
+
+    // ---- Accent (Windows) : aplat (pastille choisie, interrupteurs, progression), encre posée
+    // sur le fond (icône active, morceau en cours), texte d'accent, voile de sélection, lueur.
+    // Sur fond sombre, les nuances claires ; sur fond clair, les foncées (comme Windows).
+    out property <color> accent: root.dark ? root.accent-light1 : root.accent-dark1;
+    out property <color> accent-hover: root.dark ? root.accent-light2 : root.accent-dark2;
+    out property <color> on-accent: root.dark ? root.accent-dark3.mix(#000000, 0.7) : #ffffff;
+    out property <color> accent-ink: root.dark ? root.accent-light2 : root.accent-dark1;
+    out property <color> accent-text: root.dark ? root.accent-light2 : root.accent-dark2;
+    out property <color> accent-tint: root.accent-base.with-alpha(root.dark ? 0.20 : 0.16);
+    out property <color> accent-glow: root.accent-base.with-alpha(root.dark ? 0.32 : 0.22);
+
+    // ---- Rond lecture / pause (comme le mini-lecteur d'iPhone : clair sur Minuit, foncé sur Glace)
+    out property <color> contrast: root.dark ? #e8e9f2 : #0d1424;
+    out property <color> contrast-hover: root.dark ? #ffffff : #1f283b;
+    out property <color> on-contrast: root.dark ? #0a0c1b : #ffffff;
+
+    // ---- Divers
+    out property <color> hover: root.dark ? #ffffff0d : #0c122009;
+    out property <color> pressed: root.dark ? #ffffff1a : #0c122014;
+    out property <color> separator: root.dark ? #ffffff12 : #0c122012;
+    out property <color> rail: root.dark ? #ffffff24 : #0c122024;
+    out property <color> rail-soft: root.dark ? #ffffff14 : #0c122014;
+    out property <color> knob: #fbfbfd;
+    out property <color> danger: root.dark ? #f0506e : #d6455d;
+    out property <color> danger-hover: root.dark ? #f46a84 : #c23a51;
+    out property <color> on-danger: #ffffff;
+    out property <color> shadow: root.dark ? #00000066 : #1c2a4a24;
+
+    // ---- Rayons d'angle (mêmes valeurs que l'iPhone)
+    out property <length> radius-xs: 8px;     // petites vignettes, champs de la barre latérale
+    out property <length> radius-s: 12px;     // pochettes, lignes surlignées
+    out property <length> radius-m: 16px;     // champs, cartes compactes
+    out property <length> radius-l: 22px;     // cartes, lecteur
+    out property <length> radius-cover: 17px; // pochettes de la grille (carrousel de l'iPhone)
+
+    // ---- Espacements
+    out property <length> space-xs: 4px;
+    out property <length> space-s: 8px;
+    out property <length> space-m: 12px;
+    out property <length> space-l: 16px;
+    out property <length> space-xl: 24px;
+    out property <length> page-margin: 24px;
+
+    // ---- Tailles
+    out property <length> sidebar-width: 232px;
+    out property <length> nav-height: 38px;
+    out property <length> playlist-height: 32px;
+    out property <length> row-height: 44px;     // ligne de morceau
+    out property <length> chip-height: 32px;    // pastilles, boutons texte
+    out property <length> field-height: 38px;   // champ de recherche
+    out property <length> player-height: 88px;  // lecteur du bas
+    out property <length> border: 1px;
+
+    // ---- Typographie (même échelle que l'iPhone, un cran plus petite)
+    out property <length> font-display: 28px;   // titre de la vue
+    out property <length> font-brand: 22px;     // nom de l'appli
+    out property <length> font-heading: 17px;   // titre de section
+    out property <length> font-row: 14.5px;     // titre d'une ligne
+    out property <length> font-body: 14px;
+    out property <length> font-label: 13.5px;   // pastilles, boutons, sous-titre
+    out property <length> font-small: 12.5px;   // texte secondaire
+    out property <length> font-caption: 11.5px; // en-têtes de colonnes, légendes
+    out property <int> weight-regular: 400;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+    out property <int> weight-bold: 700;
+    out property <int> weight-heavy: 800;
+
+    // ---- Ombre douce sous les surfaces de verre
+    out property <length> shadow-blur: 16px;
+    out property <length> shadow-y: 6px;
+}
+
+// Animations : courtes, courbes douces (valeurs de l'iPhone). Jamais d'animation au repos.
+export global Motion {
+    out property <duration> fast: 120ms;
+    out property <duration> normal: 220ms;
+    out property <easing> ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+    out property <easing> ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}

@@ -23,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use onde_library::Library;
-use onde_sync::manifest::{self, Snapshot};
+use onde_sync::manifest::{self, PhoneKeys, Snapshot};
+use onde_sync::recover::{Recovered, Target};
 use onde_sync::server::{Device, Provider, Server, Service};
 use onde_sync::usbmux::{self, DeviceEvent};
 use onde_sync::userdata::{PcState, PhoneChanges};
@@ -34,6 +35,13 @@ pub struct PcProvider {
     snapshot: Mutex<Option<Arc<Snapshot>>>,
     /// De quoi la construire : bibliothèque courante et dossier des pochettes.
     source: Mutex<Option<(Arc<Library>, PathBuf)>>,
+    /// Musique récupérée d'un iPhone : clés à garder (voir `manifest::build`).
+    phone_keys: Mutex<Arc<PhoneKeys>>,
+    /// Récupération demandée (bouton « Récupérer depuis l'iPhone ») : dossier de destination.
+    recovery: Mutex<Option<Target>>,
+    /// Un message a été affiché pendant la connexion USB (refus, récupération) : on ne le
+    /// remplace pas par « à jour » quand elle se termine.
+    notice: Arc<AtomicBool>,
     devices_file: PathBuf,
 }
 
@@ -65,7 +73,10 @@ impl Provider for PcProvider {
         }
         let source = lock(&self.source).clone();
         let snap = Arc::new(match source {
-            Some((lib, cover_dir)) => manifest::build(&lib, &cover_dir, &lyrics_dir(&cover_dir)),
+            Some((lib, cover_dir)) => {
+                let keys = lock(&self.phone_keys).clone();
+                manifest::build(&lib, &cover_dir, &lyrics_dir(&cover_dir), &keys)
+            }
             None => Snapshot::default(),
         });
         *lock(&self.snapshot) = Some(snap.clone());
@@ -90,6 +101,22 @@ impl Provider for PcProvider {
                 text.as_bytes().to_vec(),
             );
         }
+    }
+
+    fn recovery(&self) -> Option<Target> {
+        lock(&self.recovery).clone()
+    }
+
+    fn recovery_progress(&self, text: String) {
+        self.notice.store(true, Ordering::SeqCst);
+        post_usb_status(text);
+    }
+
+    /// Récupération terminée : on n'en attend plus, et l'appli ajoute le dossier, les favoris
+    /// et les playlists.
+    fn recovered(&self, r: Recovered) {
+        *lock(&self.recovery) = None;
+        crate::app::post(move |a| a.sync_recovered(r));
     }
 
     fn devices_changed(&self, devices: &[Device]) {
@@ -127,6 +154,8 @@ pub const USB_DEVICE: &str = "iPhone (câble USB)";
 struct UsbState {
     streams: Mutex<HashMap<u32, TcpStream>>,
     attached: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+    /// Voir `PcProvider::notice`.
+    notice: Arc<AtomicBool>,
 }
 
 pub struct SyncHost {
@@ -153,18 +182,25 @@ impl SyncHost {
             name,
             snapshot: Mutex::new(None),
             source: Mutex::new(None),
+            phone_keys: Mutex::new(Arc::new(PhoneKeys::new())),
+            recovery: Mutex::new(None),
+            notice: Arc::new(AtomicBool::new(false)),
             devices_file: data_dir.join("sync-devices.tsv"),
         });
         let devices = load_devices(&provider.devices_file);
         let paired = !devices.is_empty();
         let service = Service::new(provider.clone(), devices);
+        let usb = Arc::new(UsbState {
+            notice: provider.notice.clone(),
+            ..UsbState::default()
+        });
         let mut host = SyncHost {
             provider,
             service,
             server: None,
             error: None,
             code: None,
-            usb: Arc::new(UsbState::default()),
+            usb,
             usb_status: String::new(),
         };
         // Déjà un téléphone associé par Wi-Fi : on écoute dès le démarrage.
@@ -282,7 +318,8 @@ impl SyncHost {
             .name("onde-sync-manifest".into())
             .spawn(move || {
                 crate::platform::lower_current_thread_priority();
-                let snap = manifest::build(&lib, &cover_dir, &lyrics_dir(&cover_dir));
+                let keys = lock(&provider.phone_keys).clone();
+                let snap = manifest::build(&lib, &cover_dir, &lyrics_dir(&cover_dir), &keys);
                 let changed =
                     old.manifest_text != snap.manifest_text || old.lyrics_text != snap.lyrics_text;
                 {
@@ -298,6 +335,29 @@ impl SyncHost {
                     }
                 }
             });
+    }
+
+    /// Clés des fichiers récupérés d'un iPhone (à appeler avant `rebuild`).
+    pub fn set_phone_keys(&self, keys: Vec<(PathBuf, Option<String>)>) {
+        *lock(&self.provider.phone_keys) = Arc::new(keys.into_iter().collect());
+    }
+
+    /// Demande la récupération de la musique de l'iPhone dans `target` : l'iPhone branché (ou
+    /// le prochain) l'envoie au lieu de se synchroniser. La connexion en cours est relancée.
+    pub fn begin_recovery(&self, target: Target) {
+        *lock(&self.provider.recovery) = Some(target);
+        self.kick_usb();
+    }
+
+    pub fn cancel_recovery(&self) {
+        *lock(&self.provider.recovery) = None;
+        self.kick_usb();
+    }
+
+    pub fn recovering(&self) -> Option<PathBuf> {
+        lock(&self.provider.recovery)
+            .as_ref()
+            .map(|t| t.music.clone())
     }
 
     pub fn begin_pairing(&mut self) {
@@ -350,9 +410,10 @@ fn spawn_device(
                         }
                         post_usb_status("Câble USB : synchronisation avec l'iPhone…".into());
                         let started = std::time::Instant::now();
+                        usb.notice.store(false, Ordering::SeqCst);
                         let _ = service.serve(stream, Some(USB_DEVICE.into()));
                         lock(&usb.streams).remove(&id);
-                        if attached.load(Ordering::SeqCst) {
+                        if attached.load(Ordering::SeqCst) && !usb.notice.load(Ordering::SeqCst) {
                             post_usb_status("Câble USB : iPhone branché, à jour.".into());
                         }
                         // Petite pause avant de rouvrir (plus longue si la connexion a été

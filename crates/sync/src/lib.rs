@@ -10,6 +10,10 @@
 //! - Protocole ([`wire`]) : une ligne d'en-tête `VERBE longueur` puis la charge utile.
 //! - **Par câble USB** ([`usbmux`]) : le PC ouvre la connexion vers l'app de l'iPhone par le
 //!   service d'Apple ; ensuite, même protocole (le téléphone pose les questions, le PC répond).
+//! - **Récupération** ([`recover`]) : sur demande du PC, l'iPhone branché par câble lui envoie
+//!   sa musique (sens inverse, l'iPhone ne fait que lire).
+//! - **Garde-fous** : le PC n'envoie pas de liste vide ; le téléphone refuse une synchro qui
+//!   lui retirerait d'un coup l'essentiel de sa musique (voir [`client::SyncError::WouldErase`]).
 //!
 //! Sécurité : un jeton secret de 256 bits (tiré par le générateur du système) est remis au
 //! téléphone à l'appairage ; sans lui, le serveur ne donne rien d'autre que son nom. Les
@@ -17,6 +21,7 @@
 
 pub mod client;
 pub mod manifest;
+pub mod recover;
 pub mod server;
 pub mod usbmux;
 pub mod userdata;

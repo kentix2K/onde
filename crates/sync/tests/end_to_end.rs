@@ -123,6 +123,7 @@ fn pair_download_resume_mirror_and_exchange() {
         "iPhone",
         &phone,
         &PhoneChanges::default(),
+        false,
         &cancel,
         |_| {},
     );
@@ -142,7 +143,17 @@ fn pair_download_resume_mirror_and_exchange() {
 
     let mut changes = PhoneChanges::default();
     changes.favorite(&keys[1], true);
-    let out = client::sync(addr, &token, "iPhone", &phone, &changes, &cancel, |_| {}).unwrap();
+    let out = client::sync(
+        addr,
+        &token,
+        "iPhone",
+        &phone,
+        &changes,
+        false,
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
     assert_eq!(out.downloaded, 4);
     assert_eq!(out.pc.favorites, vec![keys[1].clone()]);
     for (k, p) in &fake.snapshot().files {
@@ -165,6 +176,7 @@ fn pair_download_resume_mirror_and_exchange() {
         "iPhone",
         &phone,
         &PhoneChanges::default(),
+        false,
         &cancel,
         |_| {},
     )
@@ -187,6 +199,7 @@ fn pair_download_resume_mirror_and_exchange() {
         "iPhone",
         &phone,
         &PhoneChanges::default(),
+        false,
         &cancel,
         |_| {},
     )

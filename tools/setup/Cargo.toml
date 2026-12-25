@@ -1,0 +1,15 @@
+[package]
+name = "onde-setup"
+description = "Installeur Windows d'onde : un seul .exe qui contient l'appli et l'installe pour l'utilisateur"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "onde-setup"
+path = "src/main.rs"
+
+[lints]
+workspace = true

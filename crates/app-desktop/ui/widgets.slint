@@ -1,0 +1,459 @@
+// Composants de l'appli PC, dans le langage visuel de l'appli iPhone (verre, pastilles, ronds,
+// icônes au trait). Adaptés à la souris : survol, curseur « main », tailles plus petites.
+//   - `Icon`, `IconButton`, `RoundButton`  : icônes et boutons ronds ;
+//   - `PillButton`                          : pilule de verre, pleine (accent) ou rouge ;
+//   - `GlassCard`, `Hairline`               : surfaces ;
+//   - `Switch`, `Bar`, `VBar`               : interrupteur, curseurs horizontal et vertical ;
+//   - `TextField`                           : champ de texte sur verre (recherche, renommage) ;
+//   - `NavItem`, `HeaderCell`               : barre latérale, en-têtes de colonnes.
+import { Theme, Motion } from "theme.slint";
+import { Glyph, Icons } from "icons.slint";
+
+export component Icon inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <color> tint: Theme.text;
+    in property <length> size: 24px;
+    // Épaisseur du trait pour une icône de 24 points (icônes au trait seulement).
+    in property <float> weight: 1.8;
+    width: root.size;
+    height: root.size;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.glyph.path;
+        fill: root.glyph.line ? transparent : root.tint;
+        fill-rule: root.glyph.holes ? evenodd : nonzero;
+        stroke: root.glyph.line ? root.tint : transparent;
+        stroke-width: root.glyph.line ? root.size / 24 * root.weight : 0px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+// Reflet sur la tranche gauche d'une surface de verre (thème sombre), comme sur iPhone.
+component EdgeLight inherits Rectangle {
+    in property <length> radius;
+    property <float> span: min(0.5, 46px / max(self.width, 1px));
+    border-radius: root.radius;
+    background: @linear-gradient(90deg, Theme.glass-edge 0%, Theme.glass-edge.with-alpha(0) root.span, Theme.glass-edge.with-alpha(0) 1 - 0.6 * root.span, Theme.glass-edge.with-alpha(Theme.glass-edge.alpha / 255 * 0.35) 100%);
+}
+
+export component GlassCard inherits Rectangle {
+    in property <bool> strong;
+    in property <bool> tinted;
+    in property <bool> elevated: true;
+    border-radius: Theme.radius-l;
+    border-width: Theme.border;
+    border-color: Theme.glass-border;
+    background: root.tinted ? Theme.accent-tint : (root.strong ? Theme.glass-strong : Theme.glass);
+    drop-shadow-blur: root.elevated ? Theme.shadow-blur : 0px;
+    drop-shadow-offset-y: root.elevated ? Theme.shadow-y : 0px;
+    drop-shadow-color: root.elevated ? Theme.shadow : transparent;
+    if Theme.edge-lit && !root.tinted: EdgeLight { radius: root.border-radius; }
+    @children
+}
+
+export component Hairline inherits Rectangle {
+    height: 1px;
+    background: Theme.separator;
+}
+
+export component IconButton inherits Rectangle {
+    in property <Glyph> glyph;
+    // Icône « allumée » (favori, aléatoire actif...) : couleur d'accent.
+    in property <bool> active;
+    in property <length> size: 32px;
+    in property <length> icon-size: 20px;
+    in property <color> tint: Theme.icon;
+    in property <float> weight: 1.8;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent);
+    animate background { duration: Motion.fast; }
+    Icon {
+        glyph: root.glyph;
+        size: root.icon-size;
+        weight: root.weight;
+        tint: root.active ? Theme.accent-ink : (ta.has-hover ? Theme.text : root.tint);
+        animate tint { duration: Motion.fast; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Rond plein (lecture / pause), comme celui du mini-lecteur de l'iPhone.
+export component RoundButton inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <length> size: 44px;
+    in property <length> icon-size: root.size * 0.55;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.pressed ? Theme.text-soft : (ta.has-hover ? Theme.contrast-hover : Theme.contrast);
+    drop-shadow-blur: 10px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.shadow;
+    animate background { duration: Motion.fast; }
+    Icon { glyph: root.glyph; size: root.icon-size; tint: Theme.on-contrast; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <Glyph> glyph;
+    in property <bool> has-icon;
+    // Pilule pleine à l'accent (action principale) ; rouge (action destructrice).
+    in property <bool> primary;
+    in property <bool> danger;
+    callback clicked;
+    property <color> ink: root.primary ? Theme.on-accent : (root.danger ? Theme.on-danger : Theme.text);
+    width: row.preferred-width;
+    height: Theme.chip-height;
+    border-radius: self.height / 2;
+    background: root.primary
+        ? (ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : (root.danger ? (ta.has-hover ? Theme.danger-hover : Theme.danger) : Theme.chip);
+    border-width: root.primary || root.danger ? 0px : Theme.border;
+    border-color: Theme.glass-border;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: root.primary ? Theme.accent-glow : Theme.shadow;
+    animate background { duration: Motion.fast; }
+    if !root.primary && !root.danger && (ta.has-hover || ta.pressed): Rectangle {
+        border-radius: root.border-radius;
+        background: ta.pressed ? Theme.pressed : Theme.hover;
+    }
+    row := HorizontalLayout {
+        padding-left: 15px;
+        padding-right: 15px;
+        spacing: 6px;
+        alignment: center;
+        if root.has-icon: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 16px; tint: root.ink; weight: 2.2; }
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.font-label;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Interrupteur (dessin de l'iPhone, un peu plus petit).
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 42px;
+    height: 25px;
+    border-radius: self.height / 2;
+    background: root.on ? Theme.accent : Theme.rail;
+    animate background { duration: Motion.normal; easing: Motion.ease; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 2px : 2px;
+        y: 2px;
+        width: 21px;
+        height: 21px;
+        border-radius: self.height / 2;
+        background: Theme.knob;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.shadow;
+        animate x { duration: Motion.normal; easing: Motion.ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+// Curseur horizontal (progression, volume, vitesse). Pendant un glisser il affiche la valeur
+// glissée au lieu de la valeur fournie, pour que la progression qui avance ne « reprenne » pas
+// le curseur. `released` donne la valeur finale.
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <float> maximum: 1;
+    in property <length> thickness: 4px;
+    out property <bool> dragging: ta.pressed;
+    out property <float> drag-value;
+    callback moved(float);
+    callback released(float);
+    property <float> shown: root.dragging ? root.drag-value : root.value;
+    property <float> ratio: clamp(root.shown / max(root.maximum, 0.0001), 0, 1);
+    property <bool> lit: ta.has-hover || root.dragging;
+    function at(x: length) -> float {
+        return clamp(x / max(root.width, 1px), 0, 1) * root.maximum;
+    }
+    min-height: 20px;
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: root.thickness;
+        border-radius: self.height / 2;
+        background: Theme.rail;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * root.ratio;
+        height: root.thickness;
+        border-radius: self.height / 2;
+        background: root.lit ? Theme.accent-hover : Theme.accent;
+    }
+    if root.lit: Rectangle {
+        x: clamp(parent.width * root.ratio - self.width / 2, -self.width / 2, parent.width - self.width / 2);
+        y: (parent.height - self.height) / 2;
+        width: root.dragging ? 16px : 13px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.knob;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.shadow;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag-value = root.at(self.mouse-x);
+                root.moved(root.drag-value);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                root.released(root.drag-value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-value = root.at(self.mouse-x);
+                root.moved(root.drag-value);
+            }
+        }
+    }
+}
+
+// Curseur vertical de l'égaliseur : de −range (bas) à +range (haut), 0 au milieu.
+export component VBar inherits Rectangle {
+    in property <float> value;
+    in property <float> range: 12;
+    in property <bool> active: true;
+    out property <bool> dragging: ta.pressed;
+    out property <float> drag-value;
+    callback moved(float);
+    callback released(float);
+    property <float> shown: root.dragging ? root.drag-value : root.value;
+    property <length> half: root.height / 2;
+    function at(y: length) -> float {
+        return clamp((0.5 - y / max(root.height, 1px)) * 2 * root.range, -root.range, root.range);
+    }
+    width: 28px;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: 5px;
+        border-radius: self.width / 2;
+        background: Theme.rail-soft;
+    }
+    Rectangle {
+        x: 4px;
+        y: root.half - 0.5px;
+        width: parent.width - 8px;
+        height: 1px;
+        background: Theme.rail;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: 5px;
+        height: abs(root.shown) / root.range * root.half;
+        y: root.shown >= 0 ? root.half - self.height : root.half;
+        border-radius: self.width / 2;
+        background: root.active ? Theme.accent : Theme.text-faint;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.half - root.shown / root.range * root.half - self.height / 2;
+        width: (ta.has-hover || root.dragging) ? 18px : 16px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.knob;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: Theme.shadow;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.drag-value = root.at(self.mouse-y);
+                root.moved(root.drag-value);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                root.released(root.drag-value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.drag-value = root.at(self.mouse-y);
+                root.moved(root.drag-value);
+            }
+        }
+    }
+}
+
+// Champ de texte sur verre (champ de recherche de la Bibliothèque de l'iPhone) : loupe
+// facultative, texte d'invite, croix pour vider.
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> has-icon;
+    in property <Glyph> glyph;
+    in property <bool> clearable;
+    callback edited(string);
+    callback accepted(string);
+    callback key-pressed(KeyEvent) -> EventResult;
+    public function select-all() {
+        input.select-all();
+    }
+    forward-focus: input;
+    height: Theme.field-height;
+    border-radius: Theme.radius-m;
+    background: Theme.glass-strong;
+    border-width: input.has-focus ? 1.5px : Theme.border;
+    border-color: input.has-focus ? Theme.accent : Theme.glass-border;
+    HorizontalLayout {
+        padding-left: root.has-icon ? 11px : 14px;
+        padding-right: 6px;
+        spacing: 8px;
+        if root.has-icon: Icon { y: (parent.height - self.height) / 2; glyph: root.glyph; size: 18px; weight: 2; tint: Theme.text-secondary; }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                x: 0px;
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text: root.text == "" && input.preedit-text == "" ? root.placeholder : "";
+                color: Theme.text-secondary;
+                font-size: Theme.font-label;
+                overflow: elide;
+            }
+            input := TextInput {
+                // Le texte plus long que le champ défile pour garder le curseur visible.
+                property <length> shift;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.shift));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: 100%;
+                single-line: true;
+                vertical-alignment: center;
+                color: Theme.text;
+                font-size: Theme.font-label;
+                selection-background-color: Theme.accent-tint;
+                selection-foreground-color: Theme.text;
+                cursor-position-changed(pos) => {
+                    if (pos.x + self.shift < 0px) {
+                        self.shift = -pos.x;
+                    } else if (pos.x + self.shift > parent.width - self.text-cursor-width) {
+                        self.shift = parent.width - pos.x - self.text-cursor-width;
+                    }
+                }
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+                key-pressed(event) => { return root.key-pressed(event); }
+            }
+        }
+        if root.clearable && root.text != "": Rectangle {
+            width: 28px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: clear-ta.has-hover ? Theme.text-faint : Theme.rail;
+                Icon { glyph: Icons.close; size: 11px; weight: 2.6; tint: Theme.text-soft; }
+            }
+            clear-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                }
+            }
+        }
+    }
+}
+
+// Entrée de la barre latérale : icône au trait (pleine et à l'accent quand l'entrée est
+// active, comme les onglets de l'iPhone) et libellé.
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <Glyph> glyph;
+    in property <Glyph> glyph-active;
+    in property <bool> has-active-glyph;
+    in property <bool> active;
+    callback clicked;
+    height: Theme.nav-height;
+    border-radius: Theme.radius-s;
+    background: root.active ? Theme.accent-tint : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : transparent));
+    animate background { duration: Motion.fast; }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 10px;
+        spacing: 11px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            size: 21px;
+            glyph: root.active && root.has-active-glyph ? root.glyph-active : root.glyph;
+            tint: root.active ? Theme.accent-ink : Theme.icon;
+            weight: root.active ? 2.1 : 1.7;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.active ? Theme.accent-text : Theme.text-soft;
+            font-size: Theme.font-body;
+            font-weight: root.active ? Theme.weight-semibold : Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component HeaderCell inherits Rectangle {
+    preferred-width: 0px;
+    min-width: 0px;
+    in property <string> text;
+    in property <int> column;
+    in property <int> sort-column;
+    in property <bool> sort-desc;
+    in property <bool> align-right;
+    callback clicked(int);
+    property <bool> sorted: root.column == root.sort-column;
+    Text {
+        width: 100%;
+        text: root.text + (root.sorted ? (root.sort-desc ? "  ↓" : "  ↑") : "");
+        color: root.sorted ? Theme.accent-text : (ta.has-hover ? Theme.text-soft : Theme.text-faint);
+        font-size: Theme.font-caption;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+        horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.column); }
+    }
+}

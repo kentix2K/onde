@@ -102,8 +102,9 @@ Règles complètes : `CLAUDE.md`. Les décisions prises **avec l'utilisateur** :
 
 ### 3.3 Appli de bureau (`crates/app-desktop`)
 - `ui/app.slint` : toute l'interface (barre latérale, listes virtualisées, grille d'albums, lecteur,
-  égaliseur, vue « iPhone »). Composants maison : `Bar` / `VBar` (curseurs roses qui affichent la
-  valeur glissée), `PillButton`, `Toggle`, `IconButton` (icônes = tracés Material Icons).
+  égaliseur, vue « iPhone »), dans le langage visuel de l'iPhone (voir **9 nonies**) : jetons dans
+  `ui/theme.slint`, composants dans `ui/widgets.slint`, icônes dans `ui/icons.slint`. Le thème suit le
+  mode clair / sombre et l'accent de Windows (`src/theme_watch.rs`).
 - `src/app.rs` : état + toutes les actions (vues, sélection, lecture, playlists, favoris, écoutes,
   synchro). `src/models.rs` : modèles Slint qui lisent l'index **sans copie** (`TracksModel` avec
   sélection et `TrackState` favori/écoutes indexé par `TrackId`). `src/workers.rs` : threads de scan
@@ -235,6 +236,7 @@ compte GitHub `kentix2K`), Python (scripts annexes). Dans Git Bash : `export PAT
 |---|---|
 | Vérifs avant commit (fmt + clippy -D warnings + tests) | `powershell -ExecutionPolicy Bypass -File check.ps1` |
 | Appli PC | `cargo build --release -p onde` → `target\release\onde.exe` |
+| Installeur Windows | `cargo build --release -p onde` **puis** `cargo build --release -p onde-setup` → `target\release\onde-setup.exe` (copie : `dist\Onde-<version>-installeur.exe`). Installe pour l'utilisateur sans droits admin dans `%LOCALAPPDATA%\Programs\Onde`, raccourci du menu Démarrer, entrée dans « Applications installées » ; désinstalleur `desinstaller.ps1` qui garde `%APPDATA%\onde`. Essais : `ONDE_SETUP_DIR`, `ONDE_SETUP_MENU`, `ONDE_SETUP_KEY`, `ONDE_SETUP_NO_PROMPT=1` (`tools/setup`) |
 | Fenêtre de test « iPhone » sur PC | `cargo build --release -p onde-mobile` puis `ONDE_MOBILE_MUSIC=… ONDE_MOBILE_DATA=… target/release/onde-mobile.exe` |
 | Vérif du code iOS sous Windows | `cargo clippy --release --target aarch64-apple-ios -p onde-mobile -- -D warnings` |
 | IPA iPhone (cloud) | `gh workflow run ios.yml` → `gh run watch <id>` → `gh run download <id> --name onde-ipa --dir <dossier neuf>` (~3 min ; dernier IPA : `target\ios-latest\onde.ipa`) |
@@ -644,6 +646,72 @@ plan). Sur l'iPhone : app Fichiers → onde → `onde-diagnostic.log`. Il est au
 synchro par câble : `%APPDATA%\onde\iphone-diagnostic.log`. **Procédure** quand un bug de lecture se
 reproduit : noter l'heure, synchroniser (ou ouvrir le fichier dans Fichiers), lire les lignes autour de
 cette heure.
+
+## 9 nonies. Appli PC : thème de l'iPhone, qui suit Windows (décembre 2026)
+
+Demande de l'utilisateur : reprendre sur PC les visuels de la refonte iPhone, et que le thème PC
+colle à son environnement Windows (son bureau maison « Astra », `C:\code\DarkShadowWindows`, pose
+lui-même le mode sombre et la couleur d'accent de Windows, par exemple orange `#FF8A3D` pour le
+thème « Coucher de soleil »). **Seuls les visuels ont changé** : mêmes propriétés et rappels de
+`AppWindow`, rien dans `app.rs`.
+
+- **Fichiers** (`crates/app-desktop/ui/`) : `theme.slint` (jetons : `Theme`, `Motion`), `icons.slint`
+  (les icônes de l'iPhone, plus quelques-unes propres au PC), `widgets.slint` (`Icon`, `GlassCard`,
+  `IconButton`, `RoundButton`, `PillButton`, `Switch`, `Bar`, `VBar`, `TextField`, `NavItem`,
+  `HeaderCell`), `app.slint` (composition). Rust : `src/theme_watch.rs`, `apply_theme` dans `main.rs`.
+- **Thèmes** : mode sombre = palette **Minuit** (verre sombre, encre blanche, reflet de tranche à
+  l'accent), mode clair = palette **Glace** (verre clair, encre bleu nuit). Mêmes rayons (12 / 16 /
+  22), graisses et hiérarchie de textes que l'iPhone, un cran plus petits pour la souris. Le violet de
+  Minuit et le bleu de Glace sont remplacés par l'**accent de Windows** : ses sept nuances
+  (`AccentPalette`), claires sur fond sombre et foncées sur fond clair, comme Windows ; le fond et le
+  verre en sont légèrement teintés (`Color.mix`). Sans registre lisible : Minuit et son violet.
+- **Suivi de Windows** : `theme_watch` lit `AppsUseLightTheme` et `AccentPalette` au démarrage
+  (quelques µs), puis un thread `onde-theme` (pile 64 Kio) dort dans `WaitForMultipleObjects` sur deux
+  événements signalés par `RegNotifyChangeKeyValue` : il ne se réveille qu'à un changement de mode ou
+  d'accent (pas de polling). Les menus contextuels et barres de défilement (widgets standard) suivent
+  par `Palette.color-scheme`. Essais : `ONDE_THEME=clair` / `sombre` impose le mode.
+- **Mise en page** : barre latérale à icônes (sections Bibliothèque, Lecture, Playlists ; entrée
+  active en voile d'accent), grand titre de 28, champ de recherche de verre, lignes de 44 (au lieu de
+  32 ; `main.rs` du mode mesure suit), filets entre les lignes, trois barres d'accent sur le morceau en
+  cours, grille d'albums en cartes à liseré (sans pochette : ciel à l'accent), égaliseur et iPhone en
+  cartes de verre, lecteur en carte flottante (rond lecture / pause clair, comme le mini-lecteur).
+  Largeur de la barre latérale et hauteur des playlists : jetons (`sidebar-width`, `playlist-height`)
+  repris par le calcul de dépôt d'un glisser. Marges de 24 : `content-width` est corrigé pour que le
+  calcul du nombre d'albums par ligne (`App::layout_changed`, 2 × 16) reste juste.
+- **Capture en DPI réel** : `tools/ui-test/shot.ps1` tourne sans conscience du DPI, et rogne la fenêtre
+  sur un écran à 125 % ; pour une capture entière, appeler `SetProcessDpiAwarenessContext(-4)` avant.
+
+## 9 decies. Garde-fous de synchro et récupération iPhone → PC (22 décembre 2026)
+
+Contexte : PC réinstallé, bibliothèque vide, la musique n'est plus que sur l'iPhone. Avant ce
+changement, une synchro avec un PC vide **effaçait toute la musique de l'iPhone** (miroir de la
+liste du PC, `client.rs`), y compris quand l'iPhone se connectait avant le chargement de la
+bibliothèque du PC (liste vide).
+
+- **Garde-fou PC** (`server.rs`, `manifest_refusal`) : `MANIFEST` refusé si la liste est vide
+  ou si une récupération est en attente. Protège aussi les **anciennes** apps iPhone.
+- **Garde-fou iPhone** (`client.rs`, `erase_check`) : avant tout téléchargement, refus
+  (`SyncError::WouldErase`) si le PC n'a plus rien ou n'a plus **plus de la moitié** des
+  morceaux reçus. Rien n'est touché. Bouton « Les retirer quand même de l'iPhone » sur l'écran
+  Synchro (lève le garde-fou pour la synchro suivante).
+- **Récupération** (`recover.rs`, câble USB seulement) : bouton « Récupérer depuis l'iPhone… »
+  de la vue iPhone du PC → dossier choisi + `Musique de l'iPhone`. Le PC l'annonce dans la
+  4e ligne de la réponse à `HELLO` (`recover`, ignorée par les anciennes versions). L'iPhone
+  envoie alors (`RLIST`, `RFILE` en flux avec reprise, `RCOVER`, `RLYRIC`, `RUSER`, `RDONE`)
+  sa musique, ses pochettes, paroles, favoris et playlists, **en lecture seule**. Le PC écrit
+  `Artiste/Album/01 Titre.ext` (`.part` puis renommage, jamais d'écrasement : ` (2)`), les
+  morceaux copiés à la main sous `Fichiers de l'iPhone/`, les pochettes sous `Pochettes/`,
+  remet la **date d'origine** des fichiers, et un index `onde-iphone.tsv` (`onde-import`,
+  `iphone.rs`) : titres pour le scan (overlay, comme eSound) et **clé du téléphone** de chaque
+  fichier. `manifest::build` réannonce ces fichiers sous cette clé (paramètre `phone_keys`) :
+  même clé + même taille + même date → la synchro suivante ne retélécharge ni ne retire rien.
+  Les fichiers copiés à la main ne sont pas renvoyés au téléphone (déjà dessus).
+- Favoris envoyés au téléphone : traduits par les clés de la liste (`sync_exchange`), plus par
+  `key_for_path`, pour rester cohérents avec ces clés imposées.
+- Test : `ONDE_RECOVER_DIR` remplace le dialogue de choix du dossier. Tests auto :
+  `crates/sync/tests/recovery.rs`. Essai réel (PC + appli iPhone en fenêtre, `ONDE_USB_DIRECT`) :
+  synchro, PC vide refusé, récupération (7 fichiers), resynchro sans rien retélécharger.
+- Non testé : vrai iPhone, vrai câble.
 
 ## 10. Limites connues et ce qui n'a pas été testé
 - **Sur le vrai iPhone, rien n'a encore été confirmé par l'utilisateur** : rendu Skia/Metal, lecture par

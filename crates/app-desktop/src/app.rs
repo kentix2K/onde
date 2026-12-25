@@ -468,6 +468,8 @@ impl App {
             LibEvent::Scanned(lib, summary, external) => {
                 self.scanning = false;
                 self.aliases = external.aliases.into_iter().collect();
+                // Musique récupérée d'un iPhone : proposée au téléphone sous ses propres clés.
+                self.sync.set_phone_keys(external.phone_keys);
                 self.migrate_duplicates();
                 self.set_library(lib);
                 let esound_playlists = external.playlists;
@@ -1817,8 +1819,114 @@ impl App {
         }
         ui.set_sync_info(info.into());
         ui.set_sync_usb(self.sync.usb_status.as_str().into());
+        ui.set_sync_recovering(
+            self.sync
+                .recovering()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+                .into(),
+        );
         let devices: Vec<SharedString> = self.sync.devices().into_iter().map(Into::into).collect();
         self.sync_devices.set_vec(devices);
+    }
+
+    /// Bouton « Récupérer depuis l'iPhone » : choix du dossier (hors du thread UI), puis
+    /// l'iPhone branché par câble y envoie sa musique.
+    pub fn sync_recover_dialog(&self) {
+        let lyrics = self.paths.lyrics();
+        // Tests sans dialogue : `ONDE_RECOVER_DIR` donne le dossier choisi.
+        if let Some(dir) = std::env::var_os("ONDE_RECOVER_DIR") {
+            let target = onde_sync::recover::Target {
+                music: PathBuf::from(dir).join("Musique de l'iPhone"),
+                lyrics,
+            };
+            post(move |a| a.sync_begin_recovery(target));
+            return;
+        }
+        let start = std::env::var_os("USERPROFILE")
+            .map(|h| PathBuf::from(h).join("Music"))
+            .filter(|p| p.is_dir());
+        let _ = std::thread::Builder::new()
+            .name("onde-dialog".into())
+            .spawn(move || {
+                let mut d = rfd::FileDialog::new()
+                    .set_title("Où ranger la musique de l'iPhone ? (un dossier « Musique de l'iPhone » y sera créé)");
+                if let Some(start) = start {
+                    d = d.set_directory(start);
+                }
+                if let Some(dir) = d.pick_folder() {
+                    let target = onde_sync::recover::Target {
+                        music: dir.join("Musique de l'iPhone"),
+                        lyrics,
+                    };
+                    post(move |a| a.sync_begin_recovery(target));
+                }
+            });
+    }
+
+    fn sync_begin_recovery(&mut self, target: onde_sync::recover::Target) {
+        self.sync.begin_recovery(target);
+        self.sync.usb_status =
+            "Récupération : branche l'iPhone par câble et ouvre onde dessus (version à jour)."
+                .into();
+        self.sync_refresh_ui();
+    }
+
+    pub fn sync_cancel_recovery(&mut self) {
+        self.sync.cancel_recovery();
+        self.sync.usb_status = "Récupération annulée.".into();
+        self.sync_refresh_ui();
+    }
+
+    /// L'iPhone a tout envoyé : le dossier rejoint la bibliothèque, avec favoris et playlists.
+    pub fn sync_recovered(&mut self, r: onde_sync::recover::Recovered) {
+        let mut fav_changed = false;
+        for p in &r.favorites {
+            fav_changed |= self.user.favorites.add(p.clone());
+        }
+        if fav_changed {
+            self.save_favorites();
+        }
+        let mut created = 0;
+        for (name, items) in r.playlists {
+            let exists = self
+                .user
+                .playlists
+                .all()
+                .iter()
+                .any(|p| p.name == name && p.items == items);
+            if items.is_empty() || exists {
+                continue;
+            }
+            let id = self.user.playlists.create(&name, items);
+            self.save_playlist(id);
+            created += 1;
+        }
+        self.refresh_playlists_model();
+        self.sync.usb_status = if r.missing == 0 {
+            format!(
+                "Récupération terminée : {} fichiers dans « {} ». Rien n'a été modifié sur l'iPhone.",
+                r.tracks,
+                r.dir.display()
+            )
+        } else {
+            format!(
+                "Récupération partielle : {} fichiers reçus, {} manquants. Rebranche l'iPhone et relance la récupération pour reprendre.",
+                r.tracks, r.missing
+            )
+        };
+        self.set_status(format!(
+            "{} récupérés de l'iPhone, {} recréée{}",
+            plural(r.tracks, "morceau", "morceaux"),
+            plural(created, "playlist", "playlists"),
+            pl_s(created)
+        ));
+        if self.roots.contains(&r.dir) {
+            self.start_scan();
+        } else {
+            self.add_roots(vec![r.dir]);
+        }
+        self.sync_refresh_ui();
     }
 
     pub fn sync_usb_status(&mut self, status: String) {
@@ -1839,12 +1947,6 @@ impl App {
     pub fn sync_forget(&mut self, name: &str) {
         self.sync.forget(name);
         self.sync_refresh_ui();
-    }
-
-    fn key_of_id(&self, id: TrackId) -> Option<String> {
-        self.lib
-            .path(id)
-            .map(|p| onde_sync::key_for_path(&p.to_string_lossy()))
     }
 
     /// Un téléphone se synchronise : on applique ses favoris et écoutes, puis on lui renvoie
@@ -1888,11 +1990,23 @@ impl App {
             self.refresh_view_keep_scroll();
             self.refresh_now_playing();
         }
+        // Clés telles que la liste les annonce (un fichier récupéré de l'iPhone garde celle du
+        // téléphone) : chemin → clé, d'après la liste envoyée.
+        let key_of: std::collections::HashMap<&str, &str> = snap
+            .paths
+            .iter()
+            .map(|(k, p)| (p.as_str(), k.as_str()))
+            .collect();
         let to_keys = |paths: &[String]| -> Vec<String> {
             paths
                 .iter()
                 .filter_map(|p| self.path_index.get(&self.lib, p))
-                .filter_map(|id| self.key_of_id(id))
+                .filter_map(|id| self.lib.path(id))
+                .filter_map(|p| {
+                    key_of
+                        .get(p.to_string_lossy().as_ref())
+                        .map(|k| k.to_string())
+                })
                 .collect()
         };
         let state = onde_sync::userdata::PcState {

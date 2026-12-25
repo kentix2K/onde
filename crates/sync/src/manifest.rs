@@ -57,22 +57,8 @@ impl Manifest {
         s.push_str(HEADER);
         s.push('\n');
         for e in &self.entries {
-            s.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-                e.key,
-                escape(&e.ext),
-                e.size,
-                e.mtime_ns,
-                e.duration_ms,
-                e.track_no,
-                e.disc_no,
-                e.year,
-                e.cover,
-                escape(&e.title),
-                escape(&e.artist),
-                escape(&e.album),
-                escape(&e.album_artist),
-            ));
+            s.push_str(&e.to_line());
+            s.push('\n');
         }
         s
     }
@@ -83,39 +69,63 @@ impl Manifest {
         if lines.next()? != HEADER {
             return None;
         }
-        let entries = lines
-            .filter_map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
-                if f.len() != 13 || !crate::is_key(f[0]) {
-                    return None;
-                }
-                let ext = unescape(f[1]);
-                // L'extension sert à construire un nom de fichier : lettres et chiffres seulement.
-                if ext.len() > 8 || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                    return None;
-                }
-                let cover = f[8].to_string();
-                if !cover.is_empty() && !crate::is_key(&cover) {
-                    return None;
-                }
-                Some(Entry {
-                    key: f[0].to_string(),
-                    ext,
-                    size: f[2].parse().ok()?,
-                    mtime_ns: f[3].parse().ok()?,
-                    duration_ms: f[4].parse().ok()?,
-                    track_no: f[5].parse().ok()?,
-                    disc_no: f[6].parse().ok()?,
-                    year: f[7].parse().ok()?,
-                    cover,
-                    title: unescape(f[9]),
-                    artist: unescape(f[10]),
-                    album: unescape(f[11]),
-                    album_artist: unescape(f[12]),
-                })
-            })
-            .collect();
-        Some(Manifest { entries })
+        Some(Manifest {
+            entries: lines.filter_map(Entry::from_line).collect(),
+        })
+    }
+}
+
+impl Entry {
+    /// Une ligne de la liste (sans retour à la ligne).
+    pub fn to_line(&self) -> String {
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            self.key,
+            escape(&self.ext),
+            self.size,
+            self.mtime_ns,
+            self.duration_ms,
+            self.track_no,
+            self.disc_no,
+            self.year,
+            self.cover,
+            escape(&self.title),
+            escape(&self.artist),
+            escape(&self.album),
+            escape(&self.album_artist),
+        )
+    }
+
+    /// Lit une ligne ; `None` si elle est mal formée ou dangereuse.
+    pub fn from_line(l: &str) -> Option<Entry> {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() != 13 || !crate::is_key(f[0]) {
+            return None;
+        }
+        let ext = unescape(f[1]);
+        // L'extension sert à construire un nom de fichier : lettres et chiffres seulement.
+        if ext.len() > 8 || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        let cover = f[8].to_string();
+        if !cover.is_empty() && !crate::is_key(&cover) {
+            return None;
+        }
+        Some(Entry {
+            key: f[0].to_string(),
+            ext,
+            size: f[2].parse().ok()?,
+            mtime_ns: f[3].parse().ok()?,
+            duration_ms: f[4].parse().ok()?,
+            track_no: f[5].parse().ok()?,
+            disc_no: f[6].parse().ok()?,
+            year: f[7].parse().ok()?,
+            cover,
+            title: unescape(f[9]),
+            artist: unescape(f[10]),
+            album: unescape(f[11]),
+            album_artist: unescape(f[12]),
+        })
     }
 }
 
@@ -133,9 +143,20 @@ pub struct Snapshot {
     pub lyrics: HashMap<String, PathBuf>,
 }
 
+/// Clés imposées par les dossiers récupérés d'un iPhone : chemin → clé du fichier sur le
+/// téléphone (`None` : fichier à ne pas proposer, il est déjà sur le téléphone).
+pub type PhoneKeys = HashMap<PathBuf, Option<String>>;
+
 /// Construit la liste à partir de l'index du PC. Fait des `stat` (pochettes) : à appeler hors
 /// du thread UI. `lyrics_dir` : dossier des paroles (`<clé>.lrc`), lu une seule fois.
-pub fn build(lib: &Library, cover_dir: &std::path::Path, lyrics_dir: &std::path::Path) -> Snapshot {
+/// `phone_keys` : musique récupérée d'un iPhone, proposée sous la clé qu'elle a sur le
+/// téléphone (qui la reconnaît sans rien retélécharger).
+pub fn build(
+    lib: &Library,
+    cover_dir: &std::path::Path,
+    lyrics_dir: &std::path::Path,
+    phone_keys: &PhoneKeys,
+) -> Snapshot {
     // Paroles présentes sur le PC : clé → taille.
     let mut lrc: HashMap<String, u64> = HashMap::new();
     for e in std::fs::read_dir(lyrics_dir)
@@ -166,7 +187,14 @@ pub fn build(lib: &Library, cover_dir: &std::path::Path, lyrics_dir: &std::path:
             continue;
         };
         let text = path.to_string_lossy().into_owned();
-        let key = key_for_path(&text);
+        // Clé du PC (paroles) et clé annoncée au téléphone (celle qu'il connaît déjà, pour un
+        // fichier récupéré de l'iPhone).
+        let pc_key = key_for_path(&text);
+        let key = match phone_keys.get(&path) {
+            Some(None) => continue,
+            Some(Some(k)) if crate::is_key(k) => k.clone(),
+            _ => pc_key.clone(),
+        };
         if !seen.insert(key.clone()) {
             continue; // collision d'empreintes (improbable) : le second fichier est ignoré
         }
@@ -208,9 +236,9 @@ pub fn build(lib: &Library, cover_dir: &std::path::Path, lyrics_dir: &std::path:
             album: album.map_or("", |a| lib.str(a.title)).to_string(),
             album_artist: lib.str(t.album_artist).to_string(),
         });
-        if let Some(size) = lrc.get(&key) {
+        if let Some(size) = lrc.get(&pc_key) {
             lyrics_text.push_str(&format!("{key} {size}\n"));
-            lyrics.insert(key.clone(), lyrics_dir.join(format!("{key}.lrc")));
+            lyrics.insert(key.clone(), lyrics_dir.join(format!("{pc_key}.lrc")));
         }
         files.insert(key.clone(), path);
         paths.insert(key, text);

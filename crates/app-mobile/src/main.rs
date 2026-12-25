@@ -120,6 +120,7 @@ fn main() -> Result<(), slint::PlatformError> {
     sync.on_search(|manual| with_app(|a| a.sync_search(manual.to_string())));
     sync.on_pair(|i, code| with_app(|a| a.sync_pair(i, code.to_string())));
     sync.on_forget(|| with_app(|a| a.sync_forget()));
+    sync.on_allow_removal(|| with_app(|a| a.sync_allow_removal()));
     // Gestes des listes : retour haptique (les actions de l'écran File d'attente sont
     // branchées par `app/queue_view.rs`).
     platform::wire_gestures(&ui);

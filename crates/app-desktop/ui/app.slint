@@ -1,5 +1,13 @@
-// Interface d'onde (phase 3, MVP). Tout le texte est en français ; la logique est en Rust.
-import { ListView, LineEdit, Palette, ScrollView } from "std-widgets.slint";
+// Interface d'onde sur PC. Tout le texte est en français ; la logique est en Rust.
+// Langage visuel repris de l'appli iPhone (thèmes Glace et Minuit, voir `theme.slint`) ; le
+// thème suit le mode clair / sombre et la couleur d'accent de Windows.
+import { ListView, Palette } from "std-widgets.slint";
+import { Theme, Motion } from "theme.slint";
+import { Glyph, Icons } from "icons.slint";
+import { Icon, GlassCard, Hairline, IconButton, RoundButton, PillButton, Switch, Bar, VBar, TextField, NavItem, HeaderCell } from "widgets.slint";
+
+// Rust pose le thème (`src/theme_watch.rs`).
+export { Theme }
 
 export struct TrackRow {
     title: string,
@@ -43,22 +51,6 @@ export struct QueueRow {
     current: bool,
 }
 
-export global Theme {
-    out property <color> bg: #0c0c0e;
-    out property <color> panel: #121215;
-    out property <color> raised: #1c1c21;
-    out property <color> hover: #232329;
-    // Accent rose de la marque (voir le logo).
-    out property <color> accent: #ff5c9d;
-    out property <color> accent-soft: #ff5c9db0;
-    out property <color> accent-tint: #ff5c9d1f;
-    out property <color> rail: #2c2c33;
-    out property <color> text: #ececf1;
-    out property <color> text-dim: #a2a2ad;
-    out property <color> text-faint: #70707a;
-    out property <length> row-height: 32px;
-}
-
 // Indices des vues (gardés en phase avec `View` côté Rust).
 export global Views {
     out property <int> tracks: 0;
@@ -74,273 +66,26 @@ export global Views {
     out property <int> lyrics: 10;
 }
 
-component NavItem inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    callback clicked;
-    height: 34px;
-    border-radius: 6px;
-    background: active ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
-    Text {
-        x: 12px;
-        text: root.text;
-        color: root.active ? Theme.text : Theme.text-dim;
-        vertical-alignment: center;
-        height: parent.height;
-        font-weight: root.active ? 600 : 400;
-    }
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
+// Titre de section de la barre latérale (« Vos playlists » de l'Accueil de l'iPhone, en petit).
+component SideHeading inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.font-small;
+    font-weight: Theme.weight-bold;
+    vertical-alignment: center;
 }
 
-// Tracés d'icônes (Material Icons, Google, licence Apache-2.0), boîte de 24 × 24.
-export global Icons {
-    out property <string> play: "M8 5v14l11-7z";
-    out property <string> pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
-    out property <string> next: "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z";
-    out property <string> previous: "M6 6h2v12H6zm3.5 6l8.5 6V6z";
-    out property <string> shuffle: "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z";
-    out property <string> repeat: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z";
-    out property <string> repeat-one: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4zm-4-2V9h-1l-2 1v1h1.5v4H13z";
-    out property <string> volume: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
-    out property <string> up: "M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z";
-    out property <string> down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
-    out property <string> close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
-    out property <string> favorite: "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z";
-    out property <string> favorite-border: "M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z";
-    out property <string> add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
-    out property <string> import: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z";
-    out property <string> export: "M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z";
-    out property <string> edit: "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z";
-    out property <string> delete: "M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z";
+// Titre de section d'une carte (Réglages de l'iPhone).
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-heading;
+    font-weight: Theme.weight-bold;
 }
 
-// Bouton texte (avec icône facultative) de l'en-tête des vues.
-component PillButton inherits Rectangle {
-    in property <string> text;
-    in property <string> icon;
-    in property <bool> primary;
-    in property <bool> danger;
-    callback clicked;
-    height: 32px;
-    border-radius: 16px;
-    background: root.primary ? (ta.has-hover ? #ff79b0 : Theme.accent) : (root.danger ? (ta.has-hover ? #c2185b : #a3164d) : (ta.has-hover ? Theme.hover : Theme.raised));
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 6px;
-        if root.icon != "": Path {
-            width: 16px;
-            height: 16px;
-            y: (parent.height - self.height) / 2;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: root.icon;
-            fill: root.primary ? #000000 : Theme.text;
-        }
-        Text {
-            text: root.text;
-            color: root.primary ? #000000 : Theme.text;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component IconButton inherits Rectangle {
-    in property <string> icon;
-    in property <bool> active;
-    in property <length> size: 32px;
-    in property <length> icon-size: 20px;
-    callback clicked;
-    width: size;
-    height: size;
-    border-radius: size / 2;
-    background: ta.pressed ? Theme.raised : (ta.has-hover ? Theme.hover : transparent);
-    Path {
-        width: root.icon-size;
-        height: root.icon-size;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.icon;
-        fill: root.active ? Theme.accent : Theme.text;
-    }
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-    }
-}
-
-// Curseur horizontal maison (progression, volume) : couleur rose, et pendant un glisser il
-// affiche la valeur glissée au lieu de la valeur fournie, pour que la progression qui avance
-// ne « reprenne » pas le curseur. `released` donne la valeur finale.
-component Bar inherits Rectangle {
-    in property <float> value;
-    in property <float> maximum: 1;
-    out property <bool> dragging: ta.pressed;
-    out property <float> drag-value;
-    callback moved(float);
-    callback released(float);
-    property <float> shown: root.dragging ? root.drag-value : root.value;
-    property <float> ratio: clamp(root.shown / max(root.maximum, 0.0001), 0, 1);
-    function at(x: length) -> float {
-        return clamp(x / max(root.width, 1px), 0, 1) * root.maximum;
-    }
-    min-height: 20px;
-    Rectangle {
-        y: (parent.height - self.height) / 2;
-        height: 4px;
-        border-radius: 2px;
-        background: Theme.rail;
-    }
-    Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: parent.width * root.ratio;
-        height: 4px;
-        border-radius: 2px;
-        background: (ta.has-hover || root.dragging) ? Theme.accent : Theme.accent-soft;
-    }
-    if ta.has-hover || root.dragging: Rectangle {
-        x: clamp(parent.width * root.ratio - 6px, -6px, parent.width - 6px);
-        y: (parent.height - self.height) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: #ffffff;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.drag-value = root.at(self.mouse-x);
-                root.moved(root.drag-value);
-            }
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
-                root.released(root.drag-value);
-            }
-        }
-        moved => {
-            if (self.pressed) {
-                root.drag-value = root.at(self.mouse-x);
-                root.moved(root.drag-value);
-            }
-        }
-    }
-}
-
-// Curseur vertical de l'égaliseur : de −range (bas) à +range (haut), 0 au milieu.
-component VBar inherits Rectangle {
-    in property <float> value;
-    in property <float> range: 12;
-    in property <bool> active: true;
-    out property <bool> dragging: ta.pressed;
-    out property <float> drag-value;
-    callback moved(float);
-    callback released(float);
-    property <float> shown: root.dragging ? root.drag-value : root.value;
-    property <length> half: root.height / 2;
-    function at(y: length) -> float {
-        return clamp((0.5 - y / max(root.height, 1px)) * 2 * root.range, -root.range, root.range);
-    }
-    width: 28px;
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        width: 4px;
-        border-radius: 2px;
-        background: Theme.rail;
-    }
-    Rectangle {
-        x: 2px;
-        y: root.half - 0.5px;
-        width: parent.width - 4px;
-        height: 1px;
-        background: Theme.text-faint;
-    }
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        width: 4px;
-        height: abs(root.shown) / root.range * root.half;
-        y: root.shown >= 0 ? root.half - self.height : root.half;
-        border-radius: 2px;
-        background: root.active ? Theme.accent : Theme.text-faint;
-    }
-    Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: root.half - root.shown / root.range * root.half - self.height / 2;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        background: (ta.has-hover || root.dragging) ? #ffffff : #d8d8de;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                root.drag-value = root.at(self.mouse-y);
-                root.moved(root.drag-value);
-            }
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
-                root.released(root.drag-value);
-            }
-        }
-        moved => {
-            if (self.pressed) {
-                root.drag-value = root.at(self.mouse-y);
-                root.moved(root.drag-value);
-            }
-        }
-    }
-}
-
-// Interrupteur marche / arrêt.
-component Toggle inherits Rectangle {
-    in property <bool> on;
-    callback toggled;
-    width: 40px;
-    height: 22px;
-    border-radius: 11px;
-    background: root.on ? Theme.accent : Theme.rail;
-    animate background { duration: 120ms; }
-    Rectangle {
-        x: root.on ? parent.width - self.width - 3px : 3px;
-        y: 3px;
-        width: 16px;
-        height: 16px;
-        border-radius: 8px;
-        background: #ffffff;
-        animate x { duration: 120ms; }
-    }
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.toggled(); }
-    }
-}
-
-component HeaderCell inherits Rectangle {
-    preferred-width: 0px;
-    min-width: 0px;
-    in property <string> text;
-    in property <int> column;
-    in property <int> sort-column;
-    in property <bool> sort-desc;
-    in property <bool> align-right;
-    callback clicked(int);
-    Text {
-        width: 100%;
-        text: root.text + (root.column == root.sort-column ? (root.sort-desc ? " ↓" : " ↑") : "");
-        color: root.column == root.sort-column ? Theme.text : Theme.text-faint;
-        vertical-alignment: center;
-        horizontal-alignment: root.align-right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
-        overflow: elide;
-    }
-    TouchArea {
-        clicked => { root.clicked(root.column); }
-    }
+// Texte d'explication.
+component Note inherits Text {
+    color: Theme.text-secondary;
+    font-size: Theme.font-label;
+    wrap: word-wrap;
 }
 
 export component AppWindow inherits Window {
@@ -348,9 +93,9 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/logo-64.png");
     preferred-width: 1280px;
     preferred-height: 800px;
-    min-width: 820px;
-    min-height: 520px;
-    background: Theme.bg;
+    min-width: 860px;
+    min-height: 540px;
+    background: Theme.background;
     default-font-size: 14px;
 
     // ---- État fourni par Rust
@@ -377,7 +122,7 @@ export component AppWindow inherits Window {
     in-out property <length> drag-y;
     in property <string> drag-label;
     in-out property <int> drop-row: -1;
-    out property <int> drop-playlist: (root.dragging && root.drag-x < 210px && root.drag-y >= pl-list.absolute-position.y && root.drag-y < pl-list.absolute-position.y + pl-list.height) ? floor((root.drag-y - pl-list.absolute-position.y - pl-list.content-y) / 30px) : -1;
+    out property <int> drop-playlist: (root.dragging && root.drag-x < Theme.sidebar-width && root.drag-y >= pl-list.absolute-position.y && root.drag-y < pl-list.absolute-position.y + pl-list.height) ? floor((root.drag-y - pl-list.absolute-position.y - pl-list.content-y) / Theme.playlist-height) : -1;
     property <bool> reorderable: root.view == Views.playlists && root.sort-column < 0;
     in property <int> sort-column: -1;
     in property <bool> sort-desc;
@@ -407,6 +152,8 @@ export component AppWindow inherits Window {
     in property <string> sync-address;
     in property <string> sync-info;
     in property <string> sync-usb;
+    // Récupération en attente : dossier de destination (vide : aucune).
+    in property <string> sync-recovering;
 
     // Égaliseur
     in property <bool> eq-enabled;
@@ -424,8 +171,10 @@ export component AppWindow inherits Window {
     }
     property <[string]> eq-labels: ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
 
-    // Largeur de la zone principale (pour calculer le nombre d'albums par ligne).
-    out property <length> content-width: main.width;
+    // Largeur de la zone principale (pour calculer le nombre d'albums par ligne). Rust retire
+    // 2 × 16 px de marges ; les marges sont maintenant de 2 × `page-margin` : on lui donne la
+    // largeur qui fait tomber son calcul juste.
+    out property <length> content-width: main.width - 2 * (Theme.page-margin - 16px);
 
     // ---- Actions vers Rust
     callback navigate(int);
@@ -480,6 +229,8 @@ export component AppWindow inherits Window {
     callback sync-pair();
     callback sync-cancel-pair();
     callback sync-forget(string);
+    callback sync-recover();
+    callback sync-cancel-recover();
 
     // Passe l'en-tête en mode « renommer » (champ prérempli et sélectionné).
     public function begin-rename(name: string) {
@@ -508,8 +259,14 @@ export component AppWindow inherits Window {
 
     changed content-width => { root.layout-changed(); }
 
+    // Menus contextuels et barres de défilement (widgets standard) : même mode que le thème.
+    property <bool> theme-dark: Theme.dark;
+    changed theme-dark => { Palette.color-scheme = root.theme-dark ? ColorScheme.dark : ColorScheme.light; }
+
+    property <bool> track-view: root.view == Views.tracks || root.view == Views.detail || root.view == Views.playlists || root.view == Views.favorites || root.view == Views.recent;
+
     init => {
-        Palette.color-scheme = ColorScheme.dark;
+        Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
         keys.focus();
     }
 
@@ -551,92 +308,120 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 // ---- Barre latérale
                 Rectangle {
-                    width: 210px;
-                    background: Theme.panel;
+                    width: Theme.sidebar-width;
+                    background: Theme.sidebar;
+                    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.separator; }
                     VerticalLayout {
-                        padding: 12px;
-                        spacing: 4px;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 14px;
+                        padding-bottom: 12px;
+                        spacing: 2px;
                         HorizontalLayout {
-                            height: 44px;
+                            height: 48px;
+                            padding-left: 8px;
                             spacing: 10px;
                             alignment: start;
-                            Image { width: 28px; height: 28px; y: (parent.height - self.height) / 2; source: @image-url("../assets/logo-64.png"); }
+                            Image { width: 30px; height: 30px; y: (parent.height - self.height) / 2; source: @image-url("../assets/logo-64.png"); }
                             Text {
-                                text: "onde";
-                                font-size: 22px;
-                                font-weight: 700;
+                                text: "Onde";
+                                font-size: Theme.font-brand;
+                                font-weight: Theme.weight-heavy;
                                 color: Theme.text;
                                 vertical-alignment: center;
                             }
                         }
-                        NavItem { text: "Morceaux"; active: root.view == Views.tracks; clicked => { root.navigate(Views.tracks); } }
-                        NavItem { text: "Albums"; active: root.view == Views.albums; clicked => { root.navigate(Views.albums); } }
-                        NavItem { text: "Artistes"; active: root.view == Views.artists; clicked => { root.navigate(Views.artists); } }
-                        NavItem { text: "Récemment ajoutés"; active: root.view == Views.recent; clicked => { root.navigate(Views.recent); } }
-                        NavItem { text: "Favoris"; active: root.view == Views.favorites; clicked => { root.navigate(Views.favorites); } }
-                        NavItem { text: "File d'attente"; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
-                        NavItem { text: "Paroles"; active: root.view == Views.lyrics; clicked => { root.navigate(Views.lyrics); } }
-                        NavItem { text: "Égaliseur"; active: root.view == Views.equalizer; clicked => { root.navigate(Views.equalizer); } }
-                        NavItem { text: "iPhone"; active: root.view == Views.sync; clicked => { root.navigate(Views.sync); } }
+                        Rectangle { height: 6px; }
+                        HorizontalLayout { padding-left: 11px; height: 26px; SideHeading { text: "Bibliothèque"; } }
+                        NavItem { text: "Morceaux"; glyph: Icons.notes; glyph-active: Icons.notes-fill; has-active-glyph: true; active: root.view == Views.tracks; clicked => { root.navigate(Views.tracks); } }
+                        NavItem { text: "Albums"; glyph: Icons.disc; active: root.view == Views.albums; clicked => { root.navigate(Views.albums); } }
+                        NavItem { text: "Artistes"; glyph: Icons.person; active: root.view == Views.artists; clicked => { root.navigate(Views.artists); } }
+                        NavItem { text: "Récemment ajoutés"; glyph: Icons.clock; active: root.view == Views.recent; clicked => { root.navigate(Views.recent); } }
+                        NavItem { text: "Favoris"; glyph: Icons.heart; glyph-active: Icons.heart-fill; has-active-glyph: true; active: root.view == Views.favorites; clicked => { root.navigate(Views.favorites); } }
+                        Rectangle { height: 8px; }
+                        HorizontalLayout { padding-left: 11px; height: 26px; SideHeading { text: "Lecture"; } }
+                        NavItem { text: "File d'attente"; glyph: Icons.list; active: root.view == Views.queue; clicked => { root.navigate(Views.queue); } }
+                        NavItem { text: "Paroles"; glyph: Icons.lines; active: root.view == Views.lyrics; clicked => { root.navigate(Views.lyrics); } }
+                        NavItem { text: "Égaliseur"; glyph: Icons.equalizer; active: root.view == Views.equalizer; clicked => { root.navigate(Views.equalizer); } }
+                        NavItem { text: "iPhone"; glyph: Icons.phone; active: root.view == Views.sync; clicked => { root.navigate(Views.sync); } }
                         HorizontalLayout {
-                            height: 36px;
+                            height: 38px;
                             padding-top: 8px;
-                            padding-left: 12px;
-                            spacing: 2px;
-                            Text { horizontal-stretch: 1; text: "PLAYLISTS"; color: Theme.text-faint; font-size: 11px; font-weight: 700; vertical-alignment: center; }
-                            IconButton { icon: Icons.import; size: 26px; icon-size: 16px; clicked => { root.import-playlist(); } }
-                            IconButton { icon: Icons.add; size: 26px; icon-size: 18px; clicked => { root.new-playlist(); } }
+                            padding-left: 11px;
+                            spacing: 0px;
+                            SideHeading { horizontal-stretch: 1; text: "Playlists"; }
+                            IconButton { y: (parent.height - self.height) / 2; glyph: Icons.import; size: 28px; icon-size: 17px; clicked => { root.import-playlist(); } }
+                            IconButton { y: (parent.height - self.height) / 2; glyph: Icons.plus; size: 28px; icon-size: 18px; weight: 2.1; clicked => { root.new-playlist(); } }
                         }
                         pl-list := ListView {
                             vertical-stretch: 1;
                             for p[k] in root.playlists: Rectangle {
-                                height: 30px;
-                                border-radius: 6px;
-                                background: root.drop-playlist == k ? Theme.accent-tint : (p.id == root.current-playlist && root.view == Views.playlists ? Theme.raised : (pl-ta.has-hover ? Theme.hover : transparent));
-                                border-width: root.drop-playlist == k ? 1px : 0px;
+                                property <bool> current: p.id == root.current-playlist && root.view == Views.playlists;
+                                height: Theme.playlist-height;
+                                border-radius: Theme.radius-xs;
+                                background: root.drop-playlist == k || self.current ? Theme.accent-tint : (pl-ta.has-hover ? Theme.hover : transparent);
+                                border-width: root.drop-playlist == k ? 1.5px : 0px;
                                 border-color: Theme.accent;
                                 HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 8px;
-                                    spacing: 6px;
-                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 1; text: p.name; color: p.id == root.current-playlist && root.view == Views.playlists ? Theme.text : Theme.text-dim; vertical-alignment: center; overflow: elide; }
-                                    Text { text: p.count; color: Theme.text-faint; font-size: 11px; vertical-alignment: center; }
+                                    padding-left: 13px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    Icon { y: (parent.height - self.height) / 2; glyph: Icons.note; size: 16px; weight: 1.9; tint: current ? Theme.accent-ink : Theme.text-faint; }
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 1; text: p.name; color: current ? Theme.accent-text : Theme.text-soft; font-size: Theme.font-label; font-weight: current ? Theme.weight-semibold : Theme.weight-regular; vertical-alignment: center; overflow: elide; }
+                                    Text { text: p.count; color: Theme.text-faint; font-size: Theme.font-caption; vertical-alignment: center; }
                                 }
-                                pl-ta := TouchArea { clicked => { root.open-playlist(p.id); } }
+                                pl-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-playlist(p.id); } }
                             }
                         }
-                        Text {
+                        if root.status-text != "": Text {
+                            x: 11px;
+                            width: parent.width - 22px;
                             text: root.status-text;
                             color: Theme.text-faint;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             wrap: word-wrap;
                         }
+                        Rectangle { height: 6px; }
                         Rectangle {
-                            height: 36px;
-                            border-radius: 6px;
-                            background: add-ta.has-hover ? Theme.hover : Theme.raised;
-                            Text { text: "+ Ajouter un dossier"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
-                            add-ta := TouchArea { clicked => { root.add-folder(); } }
+                            height: 38px;
+                            border-radius: Theme.radius-m;
+                            border-width: Theme.border;
+                            border-color: Theme.glass-border;
+                            background: Theme.chip;
+                            if add-ta.has-hover || add-ta.pressed: Rectangle {
+                                border-radius: parent.border-radius;
+                                background: add-ta.pressed ? Theme.pressed : Theme.hover;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.folder; size: 18px; tint: Theme.text-soft; }
+                                Text { text: "Ajouter un dossier"; color: Theme.text; font-size: Theme.font-label; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                            }
+                            add-ta := TouchArea { mouse-cursor: pointer; clicked => { root.add-folder(); } }
                         }
                     }
                 }
 
                 // ---- Zone principale
                 main := VerticalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    padding-top: 12px;
-                    spacing: 8px;
+                    padding-left: Theme.page-margin;
+                    padding-right: Theme.page-margin;
+                    padding-top: 22px;
+                    spacing: 14px;
+                    // En-tête : grand titre et sous-titre (comme « Bibliothèque » sur l'iPhone),
+                    // actions de la vue, champ de recherche.
                     HorizontalLayout {
                         spacing: 12px;
-                        height: 40px;
+                        height: 58px;
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;
-                            Text { visible: !root.renaming; text: root.view-title; font-size: 20px; font-weight: 700; color: Theme.text; overflow: elide; }
-                            rename-edit := LineEdit {
+                            spacing: 2px;
+                            Text { visible: !root.renaming; height: root.renaming ? 0px : self.preferred-height; text: root.view-title; font-size: Theme.font-display; font-weight: Theme.weight-bold; color: Theme.text; overflow: elide; }
+                            rename-edit := TextField {
                                 visible: root.renaming;
-                                height: root.renaming ? 32px : 0px;
+                                height: root.renaming ? Theme.field-height : 0px;
                                 accepted(t) => { root.renaming = false; root.rename-playlist(t); keys.focus(); }
                                 key-pressed(event) => {
                                     if (event.text == Key.Escape) {
@@ -647,22 +432,24 @@ export component AppWindow inherits Window {
                                     reject
                                 }
                             }
-                            Text { text: root.view-subtitle; font-size: 12px; color: Theme.text-faint; overflow: elide; }
+                            if root.view-subtitle != "": Text { text: root.view-subtitle; font-size: Theme.font-label; color: Theme.text-secondary; overflow: elide; }
                         }
-                        if root.view == Views.tracks || root.view == Views.detail || root.view == Views.playlists || root.view == Views.favorites || root.view == Views.recent: HorizontalLayout {
-                            spacing: 8px;
+                        if root.track-view: HorizontalLayout {
+                            spacing: 6px;
                             alignment: end;
-                            padding-top: 4px;
-                            padding-bottom: 4px;
-                            PillButton { text: "Lire"; icon: Icons.play; primary: true; clicked => { root.play-all(); } }
-                            if root.view == Views.playlists: IconButton { icon: Icons.edit; size: 32px; icon-size: 18px; clicked => { root.begin-rename(root.view-title); } }
-                            if root.view == Views.playlists: IconButton { icon: Icons.export; size: 32px; icon-size: 18px; clicked => { root.export-playlist(); } }
-                            if root.view == Views.playlists && !root.confirm-delete: IconButton { icon: Icons.delete; size: 32px; icon-size: 18px; clicked => { root.confirm-delete = true; } }
-                            if root.view == Views.playlists && root.confirm-delete: PillButton { text: "Supprimer la playlist ?"; danger: true; clicked => { root.confirm-delete = false; root.delete-playlist(); } }
+                            PillButton { y: (parent.height - self.height) / 2; text: "Lire"; glyph: Icons.play; has-icon: true; primary: true; clicked => { root.play-all(); } }
+                            if root.view == Views.playlists: IconButton { y: (parent.height - self.height) / 2; glyph: Icons.edit; size: 34px; icon-size: 19px; clicked => { root.begin-rename(root.view-title); } }
+                            if root.view == Views.playlists: IconButton { y: (parent.height - self.height) / 2; glyph: Icons.export; size: 34px; icon-size: 19px; clicked => { root.export-playlist(); } }
+                            if root.view == Views.playlists && !root.confirm-delete: IconButton { y: (parent.height - self.height) / 2; glyph: Icons.trash; size: 34px; icon-size: 19px; clicked => { root.confirm-delete = true; } }
+                            if root.view == Views.playlists && root.confirm-delete: PillButton { y: (parent.height - self.height) / 2; text: "Supprimer la playlist ?"; danger: true; clicked => { root.confirm-delete = false; root.delete-playlist(); } }
                         }
-                        search := LineEdit {
-                            width: 320px;
-                            placeholder-text: "Rechercher (Ctrl+K)";
+                        search := TextField {
+                            y: (parent.height - self.height) / 2;
+                            width: 300px;
+                            has-icon: true;
+                            glyph: Icons.search;
+                            clearable: true;
+                            placeholder: "Rechercher (Ctrl+K)";
                             text <=> root.query;
                             edited(t) => { root.search-changed(t); }
                             accepted => { root.search-accepted(); }
@@ -679,28 +466,35 @@ export component AppWindow inherits Window {
                     }
 
                     // -- Vue « morceaux » (aussi utilisée pour un album, un artiste, une recherche)
-                    if root.view == Views.tracks || root.view == Views.detail || root.view == Views.playlists || root.view == Views.favorites || root.view == Views.recent: VerticalLayout {
+                    if root.track-view: VerticalLayout {
                         Rectangle {
-                            height: 28px;
+                            height: 30px;
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                spacing: 12px;
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 14px;
+                                Rectangle { width: 18px; }
                                 HeaderCell { horizontal-stretch: 4; text: "Titre"; column: 0; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
                                 HeaderCell { horizontal-stretch: 3; text: "Artiste"; column: 1; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
                                 HeaderCell { horizontal-stretch: 3; text: "Album"; column: 2; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
-                                Rectangle { width: 20px; }
-                                HeaderCell { width: 56px; text: "Écoutes"; column: 4; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
-                                HeaderCell { width: 56px; text: "Durée"; column: 3; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                Rectangle { width: 22px; }
+                                HeaderCell { width: 60px; text: "Écoutes"; column: 4; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
+                                HeaderCell { width: 52px; text: "Durée"; column: 3; align-right: true; sort-column: root.sort-column; sort-desc: root.sort-desc; clicked(c) => { root.sort-by(c); } }
                             }
+                            Hairline { y: parent.height - 1px; }
                         }
                         ListView {
                             vertical-stretch: 1;
                             content-y <=> root.tracks-scroll;
                             for row[i] in root.tracks: Rectangle {
                                 height: Theme.row-height;
-                                border-radius: 4px;
-                                background: row.selected ? Theme.accent-tint : (row-ta.has-hover ? Theme.hover : (mod(i, 2) == 0 ? transparent : #15151a));
+                                // Filet entre deux lignes (pas autour d'une ligne surlignée).
+                                if !row.selected && !row.playing: Hairline { x: 14px; y: parent.height - 1px; width: parent.width - 28px; }
+                                // Surlignage : sélection, morceau en cours (comme sur l'iPhone), survol.
+                                Rectangle {
+                                    border-radius: Theme.radius-s;
+                                    background: row.selected ? Theme.accent-tint : (row.playing ? Theme.accent-tint.with-alpha(Theme.accent-tint.alpha / 255 * 0.6) : (row-ta.has-hover ? Theme.hover : transparent));
+                                }
                                 ContextMenuArea {
                                     Menu {
                                         MenuItem { title: "Lire"; activated => { root.play-track(i); } }
@@ -742,7 +536,7 @@ export component AppWindow inherits Window {
                                                     root.drag-x = self.absolute-position.x + self.mouse-x;
                                                     root.drag-y = self.absolute-position.y + self.mouse-y;
                                                     // Ligne d'insertion : les lignes ont toutes la même hauteur.
-                                                    root.drop-row = root.reorderable && root.drag-x >= 210px ? max(0, min(root.tracks.length, i + round(self.mouse-y / Theme.row-height))) : -1;
+                                                    root.drop-row = root.reorderable && root.drag-x >= Theme.sidebar-width ? max(0, min(root.tracks.length, i + round(self.mouse-y / Theme.row-height))) : -1;
                                                 }
                                             }
                                         }
@@ -750,66 +544,84 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 // Repère d'insertion pendant un glisser dans une playlist.
-                                if root.dragging && root.drop-row == i: Rectangle { y: 0; height: 2px; background: Theme.accent; }
-                                if root.dragging && root.drop-row == root.tracks.length && i == root.tracks.length - 1: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+                                if root.dragging && root.drop-row == i: Rectangle { y: 0; height: 2px; border-radius: 1px; background: Theme.accent; }
+                                if root.dragging && root.drop-row == root.tracks.length && i == root.tracks.length - 1: Rectangle { y: parent.height - 2px; height: 2px; border-radius: 1px; background: Theme.accent; }
                                 HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    spacing: 12px;
-                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: (row.playing ? "▶ " : "") + row.title; color: row.playing ? Theme.accent : Theme.text; vertical-alignment: center; overflow: elide; }
-                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.artist; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
-                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.album; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 14px;
+                                    // Morceau en cours : les trois barres de l'iPhone, à l'accent.
                                     Rectangle {
-                                        width: 20px;
+                                        width: 18px;
+                                        if row.playing: Icon { glyph: Icons.bars; size: 18px; tint: Theme.accent-ink; }
+                                    }
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: row.title; color: row.playing ? Theme.accent-text : Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.artist; color: Theme.text-secondary; font-size: Theme.font-label; vertical-alignment: center; overflow: elide; }
+                                    Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: row.album; color: Theme.text-secondary; font-size: Theme.font-label; vertical-alignment: center; overflow: elide; }
+                                    Rectangle {
+                                        width: 22px;
                                         // Cœur : plein si favori ; contour au survol de la ligne.
-                                        if row.favorite || row-ta.has-hover: Text {
-                                            text: row.favorite ? "♥" : "♡";
-                                            color: row.favorite ? Theme.accent : (heart-ta.has-hover ? Theme.text : Theme.text-faint);
-                                            font-size: 15px;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        if row.favorite || row-ta.has-hover: Icon {
+                                            glyph: row.favorite ? Icons.heart-fill : Icons.heart;
+                                            size: 17px;
+                                            weight: 1.9;
+                                            tint: row.favorite ? Theme.accent-ink : (heart-ta.has-hover ? Theme.text : Theme.text-faint);
                                         }
                                         heart-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-favorite(i); } }
                                     }
-                                    Text { width: 56px; text: row.plays > 0 ? row.plays : ""; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
-                                    Text { width: 56px; text: row.duration; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
+                                    Text { width: 60px; text: row.plays > 0 ? row.plays : ""; color: Theme.text-faint; font-size: Theme.font-label; vertical-alignment: center; horizontal-alignment: right; }
+                                    Text { width: 52px; text: row.duration; color: Theme.text-soft; font-size: Theme.font-label; font-weight: Theme.weight-medium; vertical-alignment: center; horizontal-alignment: right; }
                                 }
                             }
                         }
                     }
 
-                    // -- Vue « albums » : grille virtualisée (une ligne de la liste = plusieurs albums)
+                    // -- Vue « albums » : grille virtualisée (une ligne de la liste = plusieurs albums).
+                    // Cartes du carrousel de l'iPhone : pochette arrondie à liseré clair.
                     if root.view == Views.albums: ListView {
                         vertical-stretch: 1;
                         for arow in root.album-rows: HorizontalLayout {
-                            height: 236px;
+                            height: 240px;
                             spacing: 16px;
                             alignment: start;
                             for cell in arow.cells: Rectangle {
                                 width: 176px;
-                                border-radius: 8px;
-                                background: cell-ta.has-hover ? Theme.hover : transparent;
+                                border-radius: Theme.radius-l;
+                                background: cell-ta.pressed ? Theme.pressed : (cell-ta.has-hover ? Theme.hover : transparent);
                                 VerticalLayout {
                                     padding: 8px;
-                                    spacing: 4px;
+                                    spacing: 3px;
                                     Rectangle {
                                         width: 160px;
                                         height: 160px;
-                                        border-radius: 6px;
-                                        background: Theme.raised;
-                                        clip: true;
-                                        if cell.has-cover: Image {
-                                            width: 160px;
-                                            height: 160px;
-                                            source: cell.cover;
-                                            image-fit: cover;
+                                        border-radius: Theme.radius-cover;
+                                        // Sans pochette : un ciel à l'accent, comme les pochettes calculées de l'iPhone.
+                                        background: @linear-gradient(160deg, Theme.accent-light1 0%, Theme.accent-dark2 100%);
+                                        drop-shadow-blur: cell-ta.has-hover ? Theme.shadow-blur : 8px;
+                                        drop-shadow-offset-y: cell-ta.has-hover ? Theme.shadow-y : 3px;
+                                        drop-shadow-color: Theme.shadow;
+                                        if !cell.has-cover: Icon { glyph: Icons.disc; size: 56px; weight: 1.3; tint: #ffffffb0; }
+                                        Rectangle {
+                                            border-radius: Theme.radius-cover;
+                                            clip: true;
+                                            if cell.has-cover: Image {
+                                                width: 160px;
+                                                height: 160px;
+                                                source: cell.cover;
+                                                image-fit: cover;
+                                            }
                                         }
-                                        if !cell.has-cover: Text { text: "♪"; font-size: 48px; color: Theme.text-faint; horizontal-alignment: center; vertical-alignment: center; }
+                                        Rectangle {
+                                            border-radius: Theme.radius-cover;
+                                            border-width: 1.5px;
+                                            border-color: Theme.glass-border;
+                                        }
                                     }
-                                    Text { text: cell.title; color: Theme.text; overflow: elide; font-weight: 600; }
-                                    Text { text: cell.artist; color: Theme.text-dim; overflow: elide; font-size: 12px; }
+                                    Rectangle { height: 6px; }
+                                    Text { text: cell.title; color: Theme.text; overflow: elide; font-size: Theme.font-label; font-weight: Theme.weight-semibold; }
+                                    Text { text: cell.artist; color: Theme.text-secondary; overflow: elide; font-size: Theme.font-small; }
                                 }
-                                cell-ta := TouchArea { clicked => { root.open-album(cell.id); } }
+                                cell-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-album(cell.id); } }
                             }
                         }
                     }
@@ -818,142 +630,164 @@ export component AppWindow inherits Window {
                     if root.view == Views.artists: ListView {
                         vertical-stretch: 1;
                         for a in root.artists: Rectangle {
-                            height: 40px;
-                            border-radius: 4px;
-                            background: art-ta.has-hover ? Theme.hover : transparent;
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
-                                Text { horizontal-stretch: 1; text: a.name; color: Theme.text; vertical-alignment: center; overflow: elide; }
-                                Text { text: a.info; color: Theme.text-faint; vertical-alignment: center; }
+                            height: 52px;
+                            Hairline { x: 14px; y: parent.height - 1px; width: parent.width - 28px; }
+                            Rectangle {
+                                border-radius: Theme.radius-s;
+                                background: art-ta.pressed ? Theme.pressed : (art-ta.has-hover ? Theme.hover : transparent);
                             }
-                            art-ta := TouchArea { clicked => { root.open-artist(a.id); } }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 14px;
+                                spacing: 14px;
+                                Rectangle {
+                                    y: (parent.height - self.height) / 2;
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 18px;
+                                    background: Theme.chip;
+                                    border-width: Theme.border;
+                                    border-color: Theme.glass-border;
+                                    Icon { glyph: Icons.person; size: 20px; tint: Theme.accent-ink; }
+                                }
+                                Text { horizontal-stretch: 1; text: a.name; color: Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
+                                Text { text: a.info; color: Theme.text-secondary; font-size: Theme.font-label; vertical-alignment: center; }
+                                Icon { y: (parent.height - self.height) / 2; glyph: Icons.forward; size: 16px; weight: 2.4; tint: Theme.text-faint; }
+                            }
+                            art-ta := TouchArea { mouse-cursor: pointer; clicked => { root.open-artist(a.id); } }
                         }
                     }
 
-                    // -- Égaliseur : préréglages à gauche, 10 bandes à droite
+                    // -- Égaliseur : préréglages à gauche, bandes et vitesse à droite (cartes de
+                    // verre, comme les Réglages de l'iPhone).
                     if root.view == Views.equalizer: HorizontalLayout {
                         vertical-stretch: 1;
-                        spacing: 32px;
-                        padding-top: 8px;
+                        spacing: 18px;
+                        padding-bottom: 4px;
+                        alignment: start;
                         VerticalLayout {
-                            width: 190px;
-                            spacing: 2px;
                             alignment: start;
-                            HorizontalLayout {
-                                height: 40px;
-                                spacing: 10px;
-                                alignment: start;
-                                Toggle { y: (parent.height - self.height) / 2; on: root.eq-enabled; toggled => { root.eq-toggle(); } }
-                                Text { text: root.eq-enabled ? "Activé" : "Désactivé"; color: Theme.text; vertical-alignment: center; }
-                            }
-                            Text { text: "Préréglages"; color: Theme.text-faint; font-size: 12px; height: 26px; vertical-alignment: center; }
-                            for name[i] in root.eq-presets: Rectangle {
-                                height: 30px;
-                                border-radius: 6px;
-                                background: i == root.eq-preset ? Theme.accent-tint : (pre-ta.has-hover ? Theme.hover : transparent);
-                                Text {
-                                    x: 12px;
-                                    height: parent.height;
-                                    text: name;
-                                    color: i == root.eq-preset ? Theme.accent : Theme.text-dim;
-                                    font-weight: i == root.eq-preset ? 600 : 400;
-                                    vertical-alignment: center;
+                            GlassCard {
+                                width: 220px;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 2px;
+                                    HorizontalLayout {
+                                        height: 44px;
+                                        padding-left: 8px;
+                                        padding-right: 6px;
+                                        Text { horizontal-stretch: 1; text: root.eq-enabled ? "Activé" : "Désactivé"; color: Theme.text; font-size: Theme.font-body; font-weight: Theme.weight-semibold; vertical-alignment: center; }
+                                        Switch { y: (parent.height - self.height) / 2; on: root.eq-enabled; toggled => { root.eq-toggle(); } }
+                                    }
+                                    Hairline { }
+                                    HorizontalLayout { padding-left: 8px; Text { text: "Préréglages"; color: Theme.text-faint; font-size: Theme.font-small; font-weight: Theme.weight-bold; height: 30px; vertical-alignment: center; } }
+                                    for name[i] in root.eq-presets: Rectangle {
+                                        height: 32px;
+                                        border-radius: Theme.radius-xs;
+                                        background: i == root.eq-preset ? Theme.accent-tint : (pre-ta.has-hover ? Theme.hover : transparent);
+                                        Text {
+                                            x: 10px;
+                                            height: parent.height;
+                                            text: name;
+                                            color: i == root.eq-preset ? Theme.accent-text : Theme.text-soft;
+                                            font-size: Theme.font-label;
+                                            font-weight: i == root.eq-preset ? Theme.weight-semibold : Theme.weight-regular;
+                                            vertical-alignment: center;
+                                        }
+                                        pre-ta := TouchArea { mouse-cursor: pointer; clicked => { root.eq-select-preset(i); } }
+                                    }
                                 }
-                                pre-ta := TouchArea { clicked => { root.eq-select-preset(i); } }
                             }
                         }
                         VerticalLayout {
                             horizontal-stretch: 1;
                             alignment: start;
-                            spacing: 10px;
-                            Text {
-                                text: root.eq-preset < 0 ? "Réglage personnalisé" : "Préréglage : " + root.eq-presets[root.eq-preset];
-                                color: Theme.text-dim;
-                                height: 40px;
-                                vertical-alignment: center;
-                            }
-                            HorizontalLayout {
-                                alignment: start;
-                                spacing: 14px;
-                                for g[i] in root.eq-gains: VerticalLayout {
-                                    width: 46px;
-                                    spacing: 8px;
-                                    Text {
-                                        text: (g > 0 ? "+" : "") + round(g * 10) / 10;
-                                        color: g == 0 ? Theme.text-faint : Theme.text;
-                                        font-size: 12px;
-                                        horizontal-alignment: center;
-                                    }
+                            spacing: 18px;
+                            GlassCard {
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 12px;
+                                    SectionTitle { text: root.eq-preset < 0 ? "Réglage personnalisé" : "Préréglage : " + root.eq-presets[root.eq-preset]; }
                                     HorizontalLayout {
-                                        alignment: center;
-                                        VBar {
-                                            height: 260px;
-                                            value: g;
-                                            active: root.eq-enabled;
-                                            moved(v) => { root.eq-band(i, v); }
-                                            released(v) => { root.eq-band(i, v); root.eq-commit(); }
+                                        alignment: start;
+                                        spacing: 12px;
+                                        for g[i] in root.eq-gains: VerticalLayout {
+                                            width: 46px;
+                                            spacing: 8px;
+                                            Text {
+                                                text: (g > 0 ? "+" : "") + round(g * 10) / 10;
+                                                color: g == 0 ? Theme.text-faint : Theme.text;
+                                                font-size: Theme.font-small;
+                                                font-weight: Theme.weight-medium;
+                                                horizontal-alignment: center;
+                                            }
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                VBar {
+                                                    height: 240px;
+                                                    value: g;
+                                                    active: root.eq-enabled;
+                                                    moved(v) => { root.eq-band(i, v); }
+                                                    released(v) => { root.eq-band(i, v); root.eq-commit(); }
+                                                }
+                                            }
+                                            Text { text: root.eq-labels[i]; color: Theme.text-faint; font-size: Theme.font-small; horizontal-alignment: center; }
                                         }
                                     }
-                                    Text { text: root.eq-labels[i]; color: Theme.text-faint; font-size: 12px; horizontal-alignment: center; }
+                                    Note { text: "Gains de −12 à +12 dB. Quand une bande monte, le volume général baisse d'autant pour éviter la saturation. Un réglage s'entend après environ 0,4 s."; }
                                 }
                             }
-                            Text {
-                                text: "Gains de −12 à +12 dB. Quand une bande monte, le volume général baisse d'autant pour éviter la saturation. Un réglage s'entend après environ 0,4 s.";
-                                color: Theme.text-faint;
-                                font-size: 12px;
-                                wrap: word-wrap;
-                            }
-                            Rectangle { height: 12px; }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                alignment: start;
-                                Toggle { y: (parent.height - self.height) / 2; on: root.speed-enabled; toggled => { root.speed-toggle(); } }
-                                Text { text: "Vitesse nightcore / daycore"; color: Theme.text; font-weight: 600; vertical-alignment: center; }
-                                Text {
-                                    text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : root.speed);
-                                    color: root.speed-enabled ? Theme.accent : Theme.text-faint;
-                                    vertical-alignment: center;
+                            GlassCard {
+                                VerticalLayout {
+                                    padding: 20px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        alignment: start;
+                                        SectionTitle { text: "Vitesse nightcore / daycore"; vertical-alignment: center; }
+                                        Switch { y: (parent.height - self.height) / 2; on: root.speed-enabled; toggled => { root.speed-toggle(); } }
+                                        Text {
+                                            text: root.speed-label(speed-bar.dragging ? speed-bar.drag-value + 0.7 : root.speed);
+                                            color: root.speed-enabled ? Theme.accent-text : Theme.text-faint;
+                                            font-size: Theme.font-label;
+                                            font-weight: Theme.weight-semibold;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: "daycore"; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; }
+                                        speed-bar := Bar {
+                                            width: 400px;
+                                            maximum: 0.7;
+                                            value: root.speed - 0.7;
+                                            released(v) => { root.speed-set(v + 0.7); }
+                                        }
+                                        Text { text: "nightcore"; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; }
+                                        PillButton { y: (parent.height - self.height) / 2; text: "×1"; clicked => { root.speed-set(1.0); } }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    Note { text: "Plus vite et plus aigu (nightcore), ou plus lent et plus grave (daycore), comme un disque dont on change la vitesse. S'applique au relâchement du curseur."; }
                                 }
-                            }
-                            HorizontalLayout {
-                                spacing: 10px;
-                                Text { text: "daycore"; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
-                                speed-bar := Bar {
-                                    width: 420px;
-                                    maximum: 0.7;
-                                    value: root.speed - 0.7;
-                                    released(v) => { root.speed-set(v + 0.7); }
-                                }
-                                Text { text: "nightcore"; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
-                                PillButton { text: "×1"; clicked => { root.speed-set(1.0); } }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                            Text {
-                                text: "Plus vite et plus aigu (nightcore), ou plus lent et plus grave (daycore), comme un disque dont on change la vitesse. S'applique au relâchement du curseur.";
-                                color: Theme.text-faint;
-                                font-size: 12px;
-                                wrap: word-wrap;
                             }
                         }
                     }
 
-                    // -- Synchronisation avec le téléphone
                     // -- Paroles synchronisées : la ligne chantée au milieu, en grand
                     if root.view == Views.lyrics: Rectangle {
                         vertical-stretch: 1;
                         clip: true;
                         if root.lyrics-state == 1: VerticalLayout {
                             alignment: center;
-                            spacing: 16px;
+                            spacing: 18px;
                             padding: 24px;
                             for line[i] in root.lyrics-lines: Text {
                                 text: i == 3 && line == "" ? "· · ·" : line;
                                 horizontal-alignment: center;
                                 wrap: word-wrap;
                                 font-size: i == 3 ? 30px : 19px;
-                                font-weight: i == 3 ? 800 : 500;
-                                color: i == 3 ? Theme.text : (abs(i - 3) == 1 ? Theme.text-dim : Theme.text-faint);
+                                font-weight: i == 3 ? Theme.weight-heavy : Theme.weight-semibold;
+                                color: i == 3 ? Theme.text : (abs(i - 3) == 1 ? Theme.text-secondary : Theme.text-faint);
                             }
                         }
                         if root.lyrics-state != 1: Text {
@@ -968,59 +802,82 @@ export component AppWindow inherits Window {
                         }
                     }
 
+                    // -- Synchronisation avec le téléphone
                     if root.view == Views.sync: VerticalLayout {
                         vertical-stretch: 1;
-                        spacing: 14px;
+                        spacing: 16px;
                         alignment: start;
-                        padding-top: 8px;
-                        Text {
-                            text: "L'app onde de ton iPhone se synchronise avec ce PC : musique (sans les doublons), noms, pochettes, playlists, favoris et écoutes. Rien ne passe par Internet.";
-                            color: Theme.text-dim;
-                            wrap: word-wrap;
-                        }
-                        Text { text: "Par câble USB"; color: Theme.text; font-weight: 700; font-size: 16px; }
-                        Text {
-                            text: "Branche l'iPhone et ouvre onde dessus : la synchronisation démarre toute seule, et reprend à chaque changement tant qu'il reste branché. Aucune association nécessaire.";
-                            color: Theme.text-dim;
-                            wrap: word-wrap;
-                        }
-                        if root.sync-usb != "": Text { text: root.sync-usb; color: Theme.accent; wrap: word-wrap; }
-                        Text { text: "Par le Wi-Fi de la maison"; color: Theme.text; font-weight: 700; font-size: 16px; }
-                        if !root.sync-pairing: HorizontalLayout {
-                            alignment: start;
-                            PillButton { text: "Associer un iPhone"; primary: true; clicked => { root.sync-pair(); } }
-                        }
-                        if root.sync-pairing: Rectangle {
-                            height: 150px;
-                            border-radius: 12px;
-                            background: Theme.raised;
+                        Note { text: "L'app onde de ton iPhone se synchronise avec ce PC : musique (sans les doublons), noms, pochettes, playlists, favoris et écoutes. Rien ne passe par Internet."; }
+                        GlassCard {
                             VerticalLayout {
-                                padding: 18px;
-                                spacing: 6px;
-                                Text { text: "Sur l'iPhone : onde → Synchro → Rechercher mon PC, puis entre ce code :"; color: Theme.text-dim; }
-                                Text { text: root.sync-code; font-size: 44px; font-weight: 800; letter-spacing: 8px; color: Theme.accent; }
+                                padding: 20px;
+                                spacing: 8px;
+                                SectionTitle { text: "Par câble USB"; }
+                                Note { text: "Branche l'iPhone et ouvre onde dessus : la synchronisation démarre toute seule, et reprend à chaque changement tant qu'il reste branché. Aucune association nécessaire."; }
+                                if root.sync-usb != "": Text { text: root.sync-usb; color: Theme.accent-text; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
+                            }
+                        }
+                        GlassCard {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 10px;
+                                SectionTitle { text: "Récupérer la musique de l'iPhone"; }
+                                Note { text: root.sync-recovering == ""
+                                    ? "Après une réinstallation du PC : l'iPhone renvoie par câble sa musique (noms, pochettes, paroles), ses playlists et ses favoris vers un dossier de ce PC. L'iPhone ne fait que lire : rien n'y est modifié ni supprimé."
+                                    : "En attente de l'iPhone : branche-le par câble et ouvre onde dessus (version à jour). Destination : " + root.sync-recovering; }
                                 HorizontalLayout {
-                                    spacing: 10px;
                                     alignment: start;
-                                    Text { text: "Valable 5 minutes."; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
-                                    PillButton { text: "Annuler"; clicked => { root.sync-cancel-pair(); } }
+                                    if root.sync-recovering == "": PillButton { text: "Récupérer depuis l'iPhone…"; glyph: Icons.import; has-icon: true; clicked => { root.sync-recover(); } }
+                                    if root.sync-recovering != "": PillButton { text: "Annuler la récupération"; clicked => { root.sync-cancel-recover(); } }
                                 }
                             }
                         }
-                        if root.sync-address != "": Text { text: "Partage actif (port " + root.sync-address + "). Si Windows demande d'autoriser onde sur le réseau, accepte pour les réseaux privés."; color: Theme.text-faint; font-size: 12px; wrap: word-wrap; }
-                        Text { text: root.sync-devices.length > 0 ? "iPhone associés" : "Aucun iPhone associé pour l'instant."; color: Theme.text; font-weight: 600; }
-                        for d in root.sync-devices: Rectangle {
-                            height: 44px;
-                            border-radius: 8px;
-                            background: Theme.panel;
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 8px;
-                                Text { horizontal-stretch: 1; text: d; color: Theme.text; vertical-alignment: center; }
-                                PillButton { y: (parent.height - self.height) / 2; text: "Oublier"; clicked => { root.sync-forget(d); } }
+                        GlassCard {
+                            VerticalLayout {
+                                padding: 20px;
+                                spacing: 12px;
+                                SectionTitle { text: "Par le Wi-Fi de la maison"; }
+                                if !root.sync-pairing: HorizontalLayout {
+                                    alignment: start;
+                                    PillButton { text: "Associer un iPhone"; primary: true; clicked => { root.sync-pair(); } }
+                                }
+                                if root.sync-pairing: GlassCard {
+                                    strong: true;
+                                    elevated: false;
+                                    border-radius: Theme.radius-m;
+                                    VerticalLayout {
+                                        padding: 18px;
+                                        spacing: 6px;
+                                        Note { text: "Sur l'iPhone : onde → Synchro → Rechercher mon PC, puis entre ce code :"; }
+                                        Text { text: root.sync-code; font-size: 44px; font-weight: Theme.weight-heavy; letter-spacing: 8px; color: Theme.accent-text; }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            alignment: start;
+                                            Text { text: "Valable 5 minutes."; color: Theme.text-faint; font-size: Theme.font-small; vertical-alignment: center; }
+                                            PillButton { text: "Annuler"; clicked => { root.sync-cancel-pair(); } }
+                                        }
+                                    }
+                                }
+                                if root.sync-address != "": Text { text: "Partage actif (port " + root.sync-address + "). Si Windows demande d'autoriser onde sur le réseau, accepte pour les réseaux privés."; color: Theme.text-faint; font-size: Theme.font-small; wrap: word-wrap; }
+                                Text { text: root.sync-devices.length > 0 ? "iPhone associés" : "Aucun iPhone associé pour l'instant."; color: Theme.text-soft; font-size: Theme.font-body; font-weight: Theme.weight-semibold; }
+                                for d in root.sync-devices: Rectangle {
+                                    height: 48px;
+                                    border-radius: Theme.radius-m;
+                                    background: Theme.glass-strong;
+                                    border-width: Theme.border;
+                                    border-color: Theme.glass-border;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 8px;
+                                        spacing: 12px;
+                                        Icon { y: (parent.height - self.height) / 2; glyph: Icons.phone; size: 20px; tint: Theme.accent-ink; }
+                                        Text { horizontal-stretch: 1; text: d; color: Theme.text; font-size: Theme.font-body; font-weight: Theme.weight-medium; vertical-alignment: center; }
+                                        PillButton { y: (parent.height - self.height) / 2; text: "Oublier"; clicked => { root.sync-forget(d); } }
+                                    }
+                                }
                             }
                         }
-                        if root.sync-info != "": Text { text: root.sync-info; color: Theme.text-dim; wrap: word-wrap; }
+                        if root.sync-info != "": Note { text: root.sync-info; }
                     }
 
                     // -- Vue « file d'attente », éditable
@@ -1028,97 +885,121 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         for q[i] in root.queue: Rectangle {
                             height: Theme.row-height;
-                            border-radius: 4px;
-                            background: q-ta.has-hover ? Theme.hover : transparent;
+                            if !q.current: Hairline { x: 14px; y: parent.height - 1px; width: parent.width - 28px; }
+                            Rectangle {
+                                border-radius: Theme.radius-s;
+                                background: q.current ? Theme.accent-tint : (q-ta.has-hover ? Theme.hover : transparent);
+                            }
                             q-ta := TouchArea { double-clicked => { root.queue-play(i); } }
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 6px;
-                                spacing: 8px;
-                                Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: (q.current ? "▶ " : "") + q.title; color: q.current ? Theme.accent : Theme.text; vertical-alignment: center; overflow: elide; }
-                                Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: q.artist; color: Theme.text-dim; vertical-alignment: center; overflow: elide; }
-                                Text { width: 52px; text: q.duration; color: Theme.text-faint; vertical-alignment: center; horizontal-alignment: right; }
-                                IconButton { icon: Icons.up; size: 28px; icon-size: 18px; clicked => { root.queue-move(i, i - 1); } }
-                                IconButton { icon: Icons.down; size: 28px; icon-size: 18px; clicked => { root.queue-move(i, i + 1); } }
-                                IconButton { icon: Icons.close; size: 28px; icon-size: 16px; clicked => { root.queue-remove(i); } }
+                                padding-left: 14px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                Rectangle {
+                                    width: 18px;
+                                    if q.current: Icon { glyph: Icons.bars; size: 18px; tint: Theme.accent-ink; }
+                                }
+                                Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 4; text: q.title; color: q.current ? Theme.accent-text : Theme.text; font-size: Theme.font-row; font-weight: Theme.weight-semibold; vertical-alignment: center; overflow: elide; }
+                                Text { preferred-width: 0px; min-width: 0px; horizontal-stretch: 3; text: q.artist; color: Theme.text-secondary; font-size: Theme.font-label; vertical-alignment: center; overflow: elide; }
+                                Text { width: 52px; text: q.duration; color: Theme.text-soft; font-size: Theme.font-label; font-weight: Theme.weight-medium; vertical-alignment: center; horizontal-alignment: right; }
+                                IconButton { y: (parent.height - self.height) / 2; glyph: Icons.up; size: 30px; icon-size: 18px; weight: 2.2; clicked => { root.queue-move(i, i - 1); } }
+                                IconButton { y: (parent.height - self.height) / 2; glyph: Icons.down; size: 30px; icon-size: 18px; weight: 2.2; clicked => { root.queue-move(i, i + 1); } }
+                                IconButton { y: (parent.height - self.height) / 2; glyph: Icons.close; size: 30px; icon-size: 16px; weight: 2.2; clicked => { root.queue-remove(i); } }
                             }
                         }
                     }
                 }
             }
 
-            // ---- Barre de lecture
+            // ---- Lecteur : carte de verre flottante, comme le mini-lecteur de l'iPhone
             Rectangle {
-                height: 84px;
-                background: Theme.panel;
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 18px;
-                    spacing: 14px;
-                    // Morceau en cours
+                height: Theme.player-height + 12px + 14px;
+                GlassCard {
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: Theme.player-height;
+                    strong: true;
                     HorizontalLayout {
-                        width: 300px;
-                        spacing: 12px;
-                        alignment: start;
-                        Rectangle {
-                            y: (parent.height - self.height) / 2;
-                            width: 56px;
-                            height: 56px;
-                            border-radius: 6px;
-                            background: Theme.raised;
-                            clip: true;
-                            if root.now-has-cover: Image { width: 56px; height: 56px; source: root.now-cover; image-fit: cover; }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            Text { text: root.now-title; color: Theme.text; overflow: elide; font-weight: 600; }
-                            Text { text: root.now-artist; color: Theme.text-dim; overflow: elide; font-size: 12px; }
-                        }
-                        if root.now-title != "Rien en lecture": IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: root.now-favorite ? Icons.favorite : Icons.favorite-border;
-                            active: root.now-favorite;
-                            clicked => { root.toggle-now-favorite(); }
-                        }
-                    }
-                    // Contrôles + progression
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: 2px;
+                        padding-left: 14px;
+                        padding-right: 22px;
+                        spacing: 18px;
+                        // Morceau en cours
                         HorizontalLayout {
-                            alignment: center;
-                            spacing: 10px;
-                            IconButton { icon: Icons.shuffle; active: root.shuffle; clicked => { root.toggle-shuffle(); } }
-                            IconButton { icon: Icons.previous; clicked => { root.previous(); } }
-                            IconButton { icon: root.playing ? Icons.pause : Icons.play; size: 42px; icon-size: 28px; clicked => { root.toggle-play(); } }
-                            IconButton { icon: Icons.next; clicked => { root.next(); } }
-                            IconButton { icon: root.repeat == 2 ? Icons.repeat-one : Icons.repeat; active: root.repeat != 0; clicked => { root.cycle-repeat(); } }
-                        }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            Text { width: 44px; text: seek-bar.dragging ? root.fmt-time(seek-bar.drag-value) : root.position-text; color: Theme.text-faint; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-                            seek-bar := Bar {
-                                horizontal-stretch: 1;
-                                maximum: max(root.duration, 1);
-                                value: root.position;
-                                released(v) => { root.position = v; root.seek(v); }
+                            width: 300px;
+                            spacing: 14px;
+                            alignment: start;
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 60px;
+                                height: 60px;
+                                border-radius: Theme.radius-s;
+                                background: @linear-gradient(160deg, Theme.accent-light1 0%, Theme.accent-dark2 100%);
+                                drop-shadow-blur: 8px;
+                                drop-shadow-offset-y: 2px;
+                                drop-shadow-color: Theme.shadow;
+                                if !root.now-has-cover: Icon { glyph: Icons.note; size: 26px; weight: 1.8; tint: #ffffffc0; }
+                                Rectangle {
+                                    border-radius: Theme.radius-s;
+                                    clip: true;
+                                    if root.now-has-cover: Image { width: 60px; height: 60px; source: root.now-cover; image-fit: cover; }
+                                }
+                                Rectangle { border-radius: Theme.radius-s; border-width: Theme.border; border-color: Theme.glass-border; }
                             }
-                            Text { width: 44px; text: root.duration-text; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text { text: root.now-title; color: Theme.text; overflow: elide; font-size: 15.5px; font-weight: Theme.weight-bold; }
+                                Text { text: root.now-artist; color: Theme.text-secondary; overflow: elide; font-size: Theme.font-label; }
+                            }
+                            if root.now-title != "Rien en lecture": IconButton {
+                                y: (parent.height - self.height) / 2;
+                                glyph: root.now-favorite ? Icons.heart-fill : Icons.heart;
+                                active: root.now-favorite;
+                                size: 34px;
+                                icon-size: 20px;
+                                clicked => { root.toggle-now-favorite(); }
+                            }
                         }
-                    }
-                    // Volume
-                    HorizontalLayout {
-                        width: 170px;
-                        spacing: 6px;
-                        Path { width: 18px; height: 18px; y: (parent.height - self.height) / 2; viewbox-width: 24; viewbox-height: 24; commands: Icons.volume; fill: Theme.text-dim; }
-                        Bar {
+                        // Commandes + progression
+                        VerticalLayout {
                             horizontal-stretch: 1;
-                            maximum: 100;
-                            value: root.volume;
-                            moved(v) => { root.volume = v; root.volume-changed(v); }
-                            released(v) => { root.volume = v; root.volume-changed(v); root.volume-commit(); }
+                            alignment: center;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 14px;
+                                IconButton { y: (parent.height - self.height) / 2; glyph: Icons.shuffle; active: root.shuffle; size: 34px; icon-size: 19px; clicked => { root.toggle-shuffle(); } }
+                                IconButton { y: (parent.height - self.height) / 2; glyph: Icons.previous; tint: Theme.text; size: 36px; icon-size: 24px; clicked => { root.previous(); } }
+                                RoundButton { glyph: root.playing ? Icons.pause : Icons.play; size: 42px; clicked => { root.toggle-play(); } }
+                                IconButton { y: (parent.height - self.height) / 2; glyph: Icons.next; tint: Theme.text; size: 36px; icon-size: 24px; clicked => { root.next(); } }
+                                IconButton { y: (parent.height - self.height) / 2; glyph: root.repeat == 2 ? Icons.repeat-one : Icons.repeat; active: root.repeat != 0; size: 34px; icon-size: 19px; clicked => { root.cycle-repeat(); } }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { width: 44px; text: seek-bar.dragging ? root.fmt-time(seek-bar.drag-value) : root.position-text; color: Theme.text-secondary; font-size: Theme.font-caption; font-weight: Theme.weight-medium; horizontal-alignment: right; vertical-alignment: center; }
+                                seek-bar := Bar {
+                                    horizontal-stretch: 1;
+                                    maximum: max(root.duration, 1);
+                                    value: root.position;
+                                    released(v) => { root.position = v; root.seek(v); }
+                                }
+                                Text { width: 44px; text: root.duration-text; color: Theme.text-secondary; font-size: Theme.font-caption; font-weight: Theme.weight-medium; vertical-alignment: center; }
+                            }
+                        }
+                        // Volume
+                        HorizontalLayout {
+                            width: 170px;
+                            spacing: 8px;
+                            Icon { y: (parent.height - self.height) / 2; glyph: Icons.volume; size: 20px; tint: Theme.icon; }
+                            Bar {
+                                horizontal-stretch: 1;
+                                maximum: 100;
+                                value: root.volume;
+                                moved(v) => { root.volume = v; root.volume-changed(v); }
+                                released(v) => { root.volume = v; root.volume-changed(v); root.volume-commit(); }
+                            }
                         }
                     }
                 }
@@ -1126,19 +1007,22 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Étiquette qui suit la souris pendant un glisser (pastille pleine de l'iPhone).
     if root.dragging: Rectangle {
         x: root.drag-x + 14px;
         y: root.drag-y + 10px;
-        width: ghost-text.preferred-width + 24px;
-        height: 28px;
-        border-radius: 14px;
+        width: ghost-text.preferred-width + 28px;
+        height: Theme.chip-height;
+        border-radius: self.height / 2;
         background: Theme.accent;
-        drop-shadow-blur: 8px;
-        drop-shadow-color: #00000080;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: Theme.accent-glow;
         ghost-text := Text {
             text: root.drag-label;
-            color: #000000;
-            font-weight: 600;
+            color: Theme.on-accent;
+            font-size: Theme.font-label;
+            font-weight: Theme.weight-semibold;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -1146,15 +1030,21 @@ export component AppWindow inherits Window {
 
     // Bibliothèque vide : invitation à ajouter de la musique.
     if root.empty-library && !root.drop-hover && root.view != Views.sync && root.view != Views.equalizer: Rectangle {
-        x: 210px;
-        y: 80px;
-        width: root.width - 210px;
-        height: root.height - 80px - 84px;
-        Text {
-            text: "Ta bibliothèque est vide.\nGlisse un dossier de musique ici, ou clique sur « + Ajouter un dossier ».";
-            color: Theme.text-dim;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        x: Theme.sidebar-width;
+        y: 100px;
+        width: root.width - Theme.sidebar-width;
+        height: root.height - 100px - Theme.player-height - 26px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            HorizontalLayout { alignment: center; Icon { glyph: Icons.offline; size: 44px; weight: 1.6; tint: Theme.accent-ink; } }
+            Text { text: "Ta bibliothèque est vide."; color: Theme.text; font-size: Theme.font-heading; font-weight: Theme.weight-bold; horizontal-alignment: center; }
+            Text {
+                text: "Glisse un dossier de musique ici, ou clique sur « Ajouter un dossier ».";
+                color: Theme.text-secondary;
+                font-size: Theme.font-label;
+                horizontal-alignment: center;
+            }
         }
     }
 
@@ -1163,11 +1053,12 @@ export component AppWindow inherits Window {
         background: Theme.accent-tint;
         border-color: Theme.accent;
         border-width: 2px;
-        border-radius: 12px;
+        border-radius: Theme.radius-l;
         Text {
             text: "Dépose tes dossiers ou fichiers pour les ajouter à la bibliothèque";
             color: Theme.text;
             font-size: 18px;
+            font-weight: Theme.weight-semibold;
             horizontal-alignment: center;
             vertical-alignment: center;
         }

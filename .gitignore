@@ -7,3 +7,6 @@
 
 # Copies de travail des agents (Claude Code)
 .claude/worktrees/
+
+# Installeur produit par tools/setup
+/dist/

@@ -121,12 +121,15 @@ export global SyncUi {
     in-out property <string> code;
     in-out property <string> manual;
     in-out property <string> usb;
+    // Garde-fou : la dernière synchro aurait retiré l'essentiel de la musique (rien n'a bougé).
+    in-out property <bool> erase-blocked;
     // Version installée (date et révision).
     in-out property <string> build;
     callback sync-now();
     callback search(string);
     callback pair(int, string);
     callback forget();
+    callback allow-removal();
 }
 
 // Toast : texte et visibilité (voir `src/toast.rs`).

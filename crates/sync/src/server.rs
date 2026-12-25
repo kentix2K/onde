@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::manifest::Snapshot;
+use crate::recover::{Receiver, Recovered, Target};
 use crate::userdata::{PcState, PhoneChanges};
 use crate::wire::{read_header, read_payload, write_msg};
 use crate::{PROTOCOL, is_key, pairing_code, random_hex};
@@ -32,6 +33,15 @@ pub trait Provider: Send + Sync + 'static {
     fn devices_changed(&self, devices: &[Device]);
     /// Journal de diagnostic envoyé par un téléphone (par défaut : ignoré).
     fn diag(&self, _device: &str, _text: &str) {}
+    /// Récupération demandée par l'utilisateur (bouton « Récupérer depuis l'iPhone ») : où
+    /// ranger ce que l'iPhone branché par câble va envoyer. `None` : synchro normale.
+    fn recovery(&self) -> Option<Target> {
+        None
+    }
+    /// Avancement d'une récupération, ou refus de synchroniser (texte à afficher).
+    fn recovery_progress(&self, _text: String) {}
+    /// Récupération terminée (fichiers écrits, index du dossier à jour).
+    fn recovered(&self, _r: Recovered) {}
 }
 
 struct Pairing {
@@ -196,6 +206,63 @@ fn err(w: &mut impl Write, msg: &str) -> io::Result<()> {
     write_msg(w, "ERR", msg.as_bytes())
 }
 
+/// Refus d'envoyer la liste au téléphone quand elle lui ferait tout effacer.
+fn manifest_refusal(shared: &Shared, snap: &Snapshot) -> Option<&'static str> {
+    if shared.provider.recovery().is_some() {
+        return Some(
+            "le PC attend de récupérer la musique de l'iPhone : mets à jour onde sur l'iPhone, puis rebranche-le",
+        );
+    }
+    // Liste vide (bibliothèque vide, ou pas encore chargée) : rien n'est envoyé, sinon le
+    // téléphone retirerait toute sa musique.
+    if snap.manifest_text.lines().nth(1).is_none() {
+        return Some(
+            "la bibliothèque du PC est vide : rien n'est synchronisé, pour ne rien effacer sur l'iPhone",
+        );
+    }
+    None
+}
+
+/// Réception d'un fichier de récupération : `RFILE n`, puis la ligne `clé décalage`, puis les
+/// octets (`n` compte le tout). Lu au fil de l'eau, sans tout charger.
+fn handle_rfile(
+    reader: &mut BufReader<TcpStream>,
+    w: &mut TcpStream,
+    len: u64,
+    recv: Option<&mut Receiver>,
+    shared: &Shared,
+) -> io::Result<()> {
+    use std::io::BufRead;
+    let mut line = Vec::with_capacity(40);
+    let n = reader.take(len.min(64)).read_until(b'\n', &mut line)? as u64;
+    let rest = len - n;
+    let text = String::from_utf8_lossy(&line);
+    let mut f = text.trim().split(' ');
+    let key = f.next().unwrap_or("");
+    let offset: Option<u64> = f.next().and_then(|o| o.parse().ok());
+    let accepted = match (recv, offset) {
+        (Some(r), Some(offset)) if is_key(key) && line.last() == Some(&b'\n') => {
+            let ok = r.receive_file(key, offset, rest, reader)?;
+            if ok && r.received > 0 && (r.received % 10 == 0 || r.received == r.to_receive) {
+                shared.provider.recovery_progress(format!(
+                    "Récupération : {} / {} fichiers reçus…",
+                    r.received, r.to_receive
+                ));
+            }
+            ok
+        }
+        _ => {
+            io::copy(&mut reader.take(rest), &mut io::sink())?;
+            false
+        }
+    };
+    if accepted {
+        ok(w, b"")
+    } else {
+        err(w, "fichier refusé")
+    }
+}
+
 fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Result<()> {
     // Réseau : une connexion muette est fermée au bout d'une minute. USB : le téléphone garde
     // la connexion ouverte entre deux synchronisations (aucun trafic, aucun réveil).
@@ -210,8 +277,14 @@ fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Res
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut w = stream;
     let mut device: Option<String> = trusted.clone();
+    // Récupération en cours sur cette connexion (câble USB seulement).
+    let mut receiver: Option<Receiver> = None;
     loop {
         let (verb, len) = read_header(&mut reader)?;
+        if verb == "RFILE" {
+            handle_rfile(&mut reader, &mut w, len, receiver.as_mut(), shared)?;
+            continue;
+        }
         let payload = read_payload(&mut reader, len)?;
         let text = String::from_utf8_lossy(&payload);
         let mut lines = text.lines();
@@ -229,10 +302,14 @@ fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Res
                         .find(|d| !token.is_empty() && d.token == token)
                         .map(|d| d.name.clone())
                 });
+                // 4e ligne (ignorée par les anciennes versions) : récupération demandée. Seulement
+                // par câble USB, jamais par le réseau.
+                let recover = trusted.is_some() && shared.provider.recovery().is_some();
                 let reply = format!(
-                    "{PROTOCOL}\n{}\n{}\n",
+                    "{PROTOCOL}\n{}\n{}\n{}",
                     shared.provider.name(),
-                    u8::from(device.is_some())
+                    u8::from(device.is_some()),
+                    if recover { "recover\n" } else { "" }
                 );
                 ok(&mut w, reply.as_bytes())?;
             }
@@ -279,8 +356,74 @@ fn serve(stream: TcpStream, shared: &Shared, trusted: Option<String>) -> io::Res
             _ if device.is_none() => err(&mut w, "téléphone non appairé")?,
             "MANIFEST" => {
                 let snap = shared.provider.snapshot();
-                ok(&mut w, snap.manifest_text.as_bytes())?;
+                match manifest_refusal(shared, &snap) {
+                    Some(why) => {
+                        shared
+                            .provider
+                            .recovery_progress(format!("Câble USB : {why}."));
+                        err(&mut w, why)?;
+                    }
+                    None => ok(&mut w, snap.manifest_text.as_bytes())?,
+                }
             }
+            "RLIST" | "RCOVER" | "RLYRIC" | "RUSER" | "RDONE" if trusted.is_none() => {
+                err(&mut w, "récupération possible seulement par câble USB")?;
+            }
+            "RLIST" => {
+                let Some(target) = shared.provider.recovery() else {
+                    err(&mut w, "aucune récupération demandée sur le PC")?;
+                    continue;
+                };
+                match Receiver::plan(target, &text) {
+                    Ok((r, wanted)) => {
+                        shared.provider.recovery_progress(format!(
+                            "Récupération : {} fichiers à recevoir de l'iPhone…",
+                            r.to_receive
+                        ));
+                        receiver = Some(r);
+                        ok(&mut w, wanted.to_text().as_bytes())?;
+                    }
+                    Err(e) => err(
+                        &mut w,
+                        &format!("dossier de destination inutilisable : {e}"),
+                    )?,
+                }
+            }
+            "RCOVER" | "RLYRIC" => {
+                let (key, bytes) = match payload.iter().position(|&b| b == b'\n') {
+                    Some(i) => (
+                        String::from_utf8_lossy(&payload[..i]).into_owned(),
+                        &payload[i + 1..],
+                    ),
+                    None => (String::new(), &payload[..]),
+                };
+                let done = match receiver.as_mut() {
+                    Some(r) if verb == "RCOVER" => r.cover(&key, bytes),
+                    Some(r) => r.lyric(&key, bytes),
+                    None => Ok(false),
+                };
+                match done {
+                    Ok(true) => ok(&mut w, b"")?,
+                    Ok(false) => err(&mut w, "refusé")?,
+                    Err(e) => err(&mut w, &e.to_string())?,
+                }
+            }
+            "RUSER" => match receiver.as_mut() {
+                Some(r) => {
+                    r.user(PcState::from_text(&text));
+                    ok(&mut w, b"")?;
+                }
+                None => err(&mut w, "aucune récupération en cours")?,
+            },
+            "RDONE" => match receiver.take().map(Receiver::finish) {
+                Some(Ok(rec)) => {
+                    let reply = format!("{}\n{}\n", rec.tracks, rec.missing);
+                    shared.provider.recovered(rec);
+                    ok(&mut w, reply.as_bytes())?;
+                }
+                Some(Err(e)) => err(&mut w, &format!("index impossible à écrire : {e}"))?,
+                None => err(&mut w, "aucune récupération en cours")?,
+            },
             "FILE" => {
                 let key = lines.next().unwrap_or("");
                 let offset: u64 = lines.next().and_then(|o| o.parse().ok()).unwrap_or(0);

@@ -59,6 +59,10 @@ export component SyncScreen inherits Overlay {
                     if SyncUi.usb != "": Text { text: SyncUi.usb; color: Theme.accent-text; font-size: Theme.font-label; font-weight: Theme.weight-semibold; wrap: word-wrap; }
                     if SyncUi.status != "": Text { text: SyncUi.status; color: Theme.text-secondary; font-size: Theme.font-label; wrap: word-wrap; }
                     if SyncUi.busy: ProgressBar { value: SyncUi.progress; }
+                    if SyncUi.erase-blocked && !SyncUi.busy: TextButton {
+                        text: "Les retirer quand même de l'iPhone";
+                        clicked => { SyncUi.allow-removal(); }
+                    }
                     if SyncUi.paired && !SyncUi.busy: PrimaryButton {
                         text: "Synchroniser maintenant";
                         glyph: Icons.sync;

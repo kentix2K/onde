@@ -27,6 +27,14 @@ pub enum SyncError {
     /// Le PC ne reconnaît plus ce téléphone : il faut refaire l'appairage.
     NotPaired,
     Cancelled,
+    /// Garde-fou : la synchro retirerait d'un coup l'essentiel de la musique du téléphone
+    /// (PC vide ou presque, après une réinstallation par exemple). Rien n'a été touché.
+    WouldErase {
+        remove: usize,
+        total: usize,
+    },
+    /// Le PC attend une récupération (par câble seulement) : pas de synchro.
+    RecoveryPending,
 }
 
 impl std::fmt::Display for SyncError {
@@ -36,6 +44,14 @@ impl std::fmt::Display for SyncError {
             SyncError::Refused(m) => write!(f, "refusé par le PC : {m}"),
             SyncError::NotPaired => write!(f, "ce téléphone n'est plus associé au PC"),
             SyncError::Cancelled => write!(f, "synchronisation interrompue"),
+            SyncError::WouldErase { remove, total } => write!(
+                f,
+                "le PC n'a pas {remove} des {total} morceaux de l'iPhone : rien n'a été retiré"
+            ),
+            SyncError::RecoveryPending => write!(
+                f,
+                "le PC attend de récupérer la musique de l'iPhone : branche-le par câble"
+            ),
         }
     }
 }
@@ -95,6 +111,12 @@ impl Conn {
 
     /// `HELLO` : renvoie (nom du PC, ce téléphone est-il reconnu ?).
     pub fn hello(&mut self, token: &str, device: &str) -> Result<(String, bool), SyncError> {
+        self.hello_full(token, device)
+            .map(|h| (h.pc_name, h.authorized))
+    }
+
+    /// `HELLO`, avec la demande éventuelle de récupération du PC.
+    pub fn hello_full(&mut self, token: &str, device: &str) -> Result<Hello, SyncError> {
         let reply = self.request(
             "HELLO",
             format!("{PROTOCOL}\n{token}\n{device}\n").as_bytes(),
@@ -104,8 +126,59 @@ impl Conn {
         if l.next() != Some(PROTOCOL) {
             return Err(SyncError::Refused("version du protocole différente".into()));
         }
-        let name = l.next().unwrap_or("PC").to_string();
-        Ok((name, l.next() == Some("1")))
+        let pc_name = l.next().unwrap_or("PC").to_string();
+        let authorized = l.next() == Some("1");
+        Ok(Hello {
+            pc_name,
+            authorized,
+            recover: l.next() == Some("recover"),
+        })
+    }
+
+    /// Envoie (récupération) la suite du fichier local `path` à partir de `offset`.
+    fn send_file(
+        &mut self,
+        key: &str,
+        offset: u64,
+        path: &Path,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(u64),
+    ) -> Result<(), SyncError> {
+        let mut f = std::fs::File::open(path)?;
+        let size = f.metadata()?.len();
+        let offset = offset.min(size);
+        std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(offset))?;
+        let line = format!("{key} {offset}\n");
+        let remaining = size - offset;
+        self.writer
+            .write_all(format!("RFILE {}\n{line}", line.len() as u64 + remaining).as_bytes())?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut left = remaining;
+        while left > 0 {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(SyncError::Cancelled);
+            }
+            let want = left.min(buf.len() as u64) as usize;
+            let n = f.read(&mut buf[..want])?;
+            if n == 0 {
+                return Err(SyncError::Io(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "fichier raccourci pendant l'envoi",
+                )));
+            }
+            self.writer.write_all(&buf[..n])?;
+            left -= n as u64;
+            progress(n as u64);
+        }
+        self.writer.flush()?;
+        let (status, len) = read_header(&mut self.reader)?;
+        let data = read_payload(&mut self.reader, len)?;
+        match status.as_str() {
+            "OK" => Ok(()),
+            _ => Err(SyncError::Refused(
+                String::from_utf8_lossy(&data).into_owned(),
+            )),
+        }
     }
 
     /// Appairage avec le code affiché par le PC ; renvoie le jeton à conserver.
@@ -184,6 +257,15 @@ impl Conn {
     pub fn bye(&mut self) {
         let _ = self.request("BYE", b"");
     }
+}
+
+/// Réponse à `HELLO`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hello {
+    pub pc_name: String,
+    pub authorized: bool,
+    /// Le PC demande à récupérer la musique du téléphone (câble USB seulement).
+    pub recover: bool,
 }
 
 /// Un PC trouvé sur le réseau.
@@ -266,6 +348,13 @@ pub enum Progress {
     },
     Covers,
     Finishing,
+    /// Récupération : envoi de la musique du téléphone vers le PC.
+    Sending {
+        file: usize,
+        files: usize,
+        bytes: u64,
+        total_bytes: u64,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -346,37 +435,88 @@ fn is_managed(name: &str) -> Option<&str> {
 }
 
 /// Synchronise le dossier `dir` avec le PC `addr` (réseau).
+#[allow(clippy::too_many_arguments)]
 pub fn sync(
     addr: SocketAddr,
     token: &str,
     device: &str,
     dir: &Path,
     changes: &PhoneChanges,
+    allow_removal: bool,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<Outcome, SyncError> {
     progress(Progress::Connecting);
     let mut c = Conn::connect(addr, Duration::from_secs(3))?;
-    let out = sync_conn(&mut c, token, device, dir, changes, cancel, progress)?;
+    let out = sync_conn(
+        &mut c,
+        token,
+        device,
+        dir,
+        changes,
+        allow_removal,
+        cancel,
+        progress,
+    )?;
     c.bye();
     Ok(out)
 }
 
 /// Synchronisation sur une connexion déjà ouverte (réseau ou câble USB). La connexion reste
-/// ouverte ensuite (USB : on la garde jusqu'à ce que le PC la ferme).
+/// ouverte ensuite (USB : on la garde jusqu'à ce que le PC la ferme). `allow_removal` :
+/// l'utilisateur a confirmé que le PC n'a vraiment plus ces morceaux (lève le garde-fou).
+#[allow(clippy::too_many_arguments)]
 pub fn sync_conn(
     c: &mut Conn,
     token: &str,
     device: &str,
     dir: &Path,
     changes: &PhoneChanges,
+    allow_removal: bool,
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<Outcome, SyncError> {
+    let hello = c.hello_full(token, device)?;
+    if !hello.authorized {
+        return Err(SyncError::NotPaired);
+    }
+    if hello.recover {
+        return Err(SyncError::RecoveryPending);
+    }
+    sync_after_hello(
+        c,
+        hello.pc_name,
+        dir,
+        changes,
+        allow_removal,
+        cancel,
+        progress,
+    )
+}
+
+/// Garde-fou : combien de nos fichiers la synchro retirerait, et faut-il refuser ?
+/// Refus si le PC n'a plus rien, ou s'il n'a plus plus de la moitié des morceaux du téléphone.
+fn erase_check(present: &HashMap<String, u64>, wanted: &HashSet<String>) -> Option<(usize, usize)> {
+    let ours: Vec<&String> = present
+        .keys()
+        .filter(|n| is_managed(n).is_some() && !n.ends_with(".part"))
+        .collect();
+    let total = ours.len();
+    let remove = ours.iter().filter(|n| !wanted.contains(n.as_str())).count();
+    let suspicious = remove > 0 && (wanted.is_empty() || remove * 2 > total);
+    suspicious.then_some((remove, total))
+}
+
+/// Suite de la synchronisation, une fois `HELLO` passé.
+pub fn sync_after_hello(
+    c: &mut Conn,
+    pc_name: String,
+    dir: &Path,
+    changes: &PhoneChanges,
+    allow_removal: bool,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<Outcome, SyncError> {
-    let (pc_name, authorized) = c.hello(token, device)?;
-    if !authorized {
-        return Err(SyncError::NotPaired);
-    }
     progress(Progress::Comparing);
     let manifest = c.manifest()?;
     let covers_dir = dir.join("covers");
@@ -400,6 +540,12 @@ pub fn sync_conn(
         {
             present.insert(name, meta.len());
         }
+    }
+    // Garde-fou, avant tout téléchargement ou suppression : un PC vide ou presque (réinstallé,
+    // bibliothèque pas encore rescannée...) ne doit pas vider le téléphone.
+    let wanted: HashSet<String> = manifest.entries.iter().map(|e| e.file_name()).collect();
+    if !allow_removal && let Some((remove, total)) = erase_check(&present, &wanted) {
+        return Err(SyncError::WouldErase { remove, total });
     }
     let todo: Vec<&crate::manifest::Entry> = manifest
         .entries
@@ -486,7 +632,6 @@ pub fn sync_conn(
 
     // Miroir : ce que le PC n'a plus est supprimé (seulement nos propres fichiers).
     progress(Progress::Finishing);
-    let wanted: HashSet<String> = manifest.entries.iter().map(|e| e.file_name()).collect();
     let mut removed = 0;
     for e in std::fs::read_dir(dir)?.flatten() {
         let Some(name) = e.file_name().to_str().map(str::to_string) else {
@@ -534,6 +679,132 @@ pub fn sync_conn(
         tracks: manifest.entries.len(),
         downloaded: files,
         removed,
+        bytes,
+    })
+}
+
+/// Ce que le téléphone envoie au PC pendant une récupération, en plus de sa musique.
+#[derive(Debug, Clone, Default)]
+pub struct RecoverSource {
+    /// Fichiers copiés à la main dans l'app (dossier « Documents » de l'iPhone).
+    pub docs_dir: Option<PathBuf>,
+    /// Favoris et playlists du téléphone, en chemins locaux.
+    pub favorites: Vec<String>,
+    pub playlists: Vec<(String, Vec<String>)>,
+}
+
+/// Bilan d'une récupération, côté téléphone.
+#[derive(Debug, Clone, Default)]
+pub struct RecoverOutcome {
+    pub pc_name: String,
+    /// Fichiers présents sur le PC à la fin / non reçus.
+    pub tracks: usize,
+    pub missing: usize,
+    pub sent: usize,
+    pub bytes: u64,
+}
+
+/// Récupération (le PC l'a demandée dans sa réponse à `HELLO`) : envoie au PC la musique,
+/// les pochettes, les paroles, les favoris et les playlists du téléphone. **Lecture seule** :
+/// rien n'est modifié ni supprimé sur le téléphone. Reprend là où elle s'était arrêtée.
+pub fn recover_after_hello(
+    c: &mut Conn,
+    pc_name: String,
+    dir: &Path,
+    src: &RecoverSource,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+) -> Result<RecoverOutcome, SyncError> {
+    progress(Progress::Comparing);
+    let (items, files, keys) = crate::recover::phone_items(dir, src.docs_dir.as_deref());
+    let sizes: HashMap<&str, u64> = items.iter().map(|i| (i.key(), i.size())).collect();
+    let reply = c.request("RLIST", crate::recover::list_to_text(&items).as_bytes())?;
+    let wanted = crate::recover::Wanted::from_text(&String::from_utf8_lossy(&reply));
+    let total_bytes: u64 = wanted
+        .files
+        .iter()
+        .map(|(k, off)| sizes.get(k.as_str()).map_or(0, |s| s.saturating_sub(*off)))
+        .sum();
+    let n = wanted.files.len();
+    let mut bytes = 0u64;
+    let mut sent = 0;
+    for (i, (key, offset)) in wanted.files.iter().enumerate() {
+        let Some(path) = files.get(key) else { continue };
+        progress(Progress::Sending {
+            file: i + 1,
+            files: n,
+            bytes,
+            total_bytes,
+        });
+        let mut last_report = bytes;
+        c.send_file(key, *offset, path, cancel, |k| {
+            bytes += k;
+            if bytes - last_report > 1024 * 1024 {
+                last_report = bytes;
+                progress(Progress::Sending {
+                    file: i + 1,
+                    files: n,
+                    bytes,
+                    total_bytes,
+                });
+            }
+        })?;
+        sent += 1;
+    }
+    progress(Progress::Covers);
+    let send_small =
+        |c: &mut Conn, verb: &str, key: &str, file: PathBuf| -> Result<(), SyncError> {
+            let Ok(bytes) = std::fs::read(&file) else {
+                return Ok(()); // absent sur le téléphone : rien à envoyer
+            };
+            let mut payload = format!("{key}\n").into_bytes();
+            payload.extend_from_slice(&bytes);
+            match c.request(verb, &payload) {
+                Ok(_) | Err(SyncError::Refused(_)) => Ok(()),
+                Err(e) => Err(e),
+            }
+        };
+    for k in &wanted.covers {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SyncError::Cancelled);
+        }
+        send_small(c, "RCOVER", k, dir.join("covers").join(format!("{k}.jpg")))?;
+    }
+    for k in &wanted.lyrics {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(SyncError::Cancelled);
+        }
+        send_small(
+            c,
+            "RLYRIC",
+            k,
+            dir.join(LYRICS_DIR).join(format!("{k}.lrc")),
+        )?;
+    }
+    progress(Progress::Finishing);
+    let to_keys = |paths: &[String]| -> Vec<String> {
+        paths.iter().filter_map(|p| keys.get(p).cloned()).collect()
+    };
+    let state = PcState {
+        favorites: to_keys(&src.favorites),
+        playlists: src
+            .playlists
+            .iter()
+            .enumerate()
+            .map(|(i, (name, items))| (i as u64 + 1, name.clone(), to_keys(items)))
+            .collect(),
+    };
+    c.request("RUSER", state.to_text().as_bytes())?;
+    let done = c.request("RDONE", b"")?;
+    let text = String::from_utf8_lossy(&done);
+    let mut l = text.lines();
+    let tracks = l.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let missing = l.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    Ok(RecoverOutcome {
+        pc_name,
+        tracks,
+        missing,
+        sent,
         bytes,
     })
 }

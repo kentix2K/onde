@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use onde_library::{ExternalMeta, Overlay};
 
-use crate::esound;
+use crate::{esound, iphone};
 
 /// Ce que l'appli reçoit des sources externes, en plus des métadonnées du scan.
 #[derive(Debug, Default, Clone)]
@@ -15,6 +15,9 @@ pub struct External {
     pub playlists: Vec<(String, Vec<String>)>,
     /// Doublons ignorés : (chemin ignoré, chemin gardé).
     pub aliases: Vec<(String, String)>,
+    /// Musique récupérée d'un iPhone : (chemin, clé du fichier sur le téléphone). `None` pour
+    /// un fichier copié à la main sur l'iPhone : il y est déjà, le PC ne le lui propose pas.
+    pub phone_keys: Vec<(PathBuf, Option<String>)>,
 }
 
 /// Dossiers eSound trouvés dans `root` : `root` lui-même, son dossier `tracks`, ou l'un de
@@ -87,6 +90,36 @@ pub fn collect(roots: &[PathBuf]) -> (Option<Overlay>, External) {
                         track_no: t.track_no,
                         year: t.year,
                         cover: t.cover,
+                    },
+                );
+            }
+        }
+        for dir in iphone::find_dirs(root) {
+            let entries = iphone::load(&dir);
+            found |= !entries.is_empty();
+            for e in entries {
+                let path = iphone::full_path(&dir, &e.rel);
+                ext.phone_keys
+                    .push((path.clone(), (!e.phone_file).then(|| e.key.clone())));
+                if e.phone_file {
+                    continue; // ses tags suffisent (fichier mis tel quel sur l'iPhone)
+                }
+                let cover = (!e.cover.is_empty())
+                    .then(|| {
+                        dir.join(iphone::COVERS_DIR)
+                            .join(format!("{}.jpg", e.cover))
+                    })
+                    .filter(|p| p.is_file());
+                overlay.insert(
+                    path,
+                    ExternalMeta {
+                        title: e.title,
+                        artist: e.artist,
+                        album: e.album,
+                        album_artist: e.album_artist,
+                        track_no: e.track_no,
+                        year: e.year,
+                        cover,
                     },
                 );
             }

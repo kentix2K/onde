@@ -96,6 +96,10 @@ pub struct App {
     usb_stream: Option<std::net::TcpStream>,
     /// Nom du PC relié par câble, s'il y en a un.
     usb_pc: Option<String>,
+    /// Garde-fou déclenché (la synchro aurait retiré l'essentiel de la musique), et
+    /// confirmation de l'utilisateur pour la prochaine synchro.
+    erase_blocked: bool,
+    allow_removal: bool,
     /// Morceau repris de la dernière session, pas encore relancé : position où reprendre.
     resume_at: Option<f64>,
     /// Dernière position connue du morceau (pour le recharger si le lecteur ne répond plus).
@@ -248,6 +252,8 @@ impl App {
             interrupted_playing: false,
             usb_stream: None,
             usb_pc: None,
+            erase_blocked: false,
+            allow_removal: false,
             resume_at: None,
             speed_enabled: false,
             speed: 1.0,
@@ -943,6 +949,7 @@ impl App {
             self.sync_state.clone(),
             self.paths.sync_dir(),
             self.pending.clone(),
+            std::mem::take(&mut self.allow_removal),
             self.sync_cancel.clone(),
         );
         self.sync_refresh_ui();
@@ -1056,6 +1063,35 @@ impl App {
                 self.sync_status =
                     "Le PC ne reconnaît plus ce téléphone : associe-le à nouveau.".into();
             }
+            SyncMsg::WouldErase(remove, total) => {
+                self.syncing = false;
+                self.erase_blocked = true;
+                self.sync_status = format!(
+                    "Rien n'a été retiré : le PC n'a pas {remove} des {total} morceaux de l'iPhone (PC réinstallé ?). Pour remettre ta musique sur le PC : onde PC → iPhone → « Récupérer depuis l'iPhone »."
+                );
+            }
+            SyncMsg::Recovered(Ok(r)) => {
+                self.syncing = false;
+                self.usb_pc = Some(r.pc_name.clone());
+                self.sync_status = if r.missing == 0 {
+                    format!(
+                        "Musique copiée sur le PC : {} fichiers ({} envoyés maintenant). Rien n'a été modifié sur l'iPhone.",
+                        r.tracks, r.sent
+                    )
+                } else {
+                    format!(
+                        "Copie sur le PC incomplète : {} fichiers sur {}. Rebranche l'iPhone pour reprendre.",
+                        r.tracks,
+                        r.tracks + r.missing
+                    )
+                };
+            }
+            SyncMsg::Recovered(Err(e)) => {
+                self.syncing = false;
+                self.sync_status = format!(
+                    "Copie vers le PC interrompue ({e}). Rebranche l'iPhone pour reprendre là où elle s'est arrêtée."
+                );
+            }
             SyncMsg::Done(Err(e)) => {
                 self.syncing = false;
                 self.sync_status = format!("Pas de synchronisation : {e}");
@@ -1068,10 +1104,24 @@ impl App {
                     self.syncing = true;
                     self.sync_cancel.store(false, Ordering::Relaxed);
                     self.sync_status = "Synchronisation par câble…".into();
+                    // De quoi répondre si le PC demande une récupération (lecture seule).
+                    let recover = onde_sync::client::RecoverSource {
+                        docs_dir: Some(self.paths.music_dir.clone()),
+                        favorites: self.user.favorites.items().to_vec(),
+                        playlists: self
+                            .user
+                            .playlists
+                            .all()
+                            .iter()
+                            .map(|p| (p.name.clone(), p.items.clone()))
+                            .collect(),
+                    };
                     spawn_usb_sync(
                         stream,
                         self.paths.sync_dir(),
                         self.pending.clone(),
+                        std::mem::take(&mut self.allow_removal),
+                        recover,
                         self.sync_cancel.clone(),
                     );
                 }
@@ -1082,6 +1132,7 @@ impl App {
             }
             SyncMsg::Done(Ok((o, addr))) => {
                 self.syncing = false;
+                self.erase_blocked = false;
                 self.apply_pc_state(&o);
                 self.pending = PhoneChanges::default();
                 self.save_pending();
@@ -1154,8 +1205,23 @@ impl App {
         self.refresh_playlists_model();
     }
 
+    /// L'utilisateur confirme que le PC n'a vraiment plus ces morceaux : la prochaine synchro
+    /// peut les retirer de l'iPhone.
+    pub fn sync_allow_removal(&mut self) {
+        self.allow_removal = true;
+        self.erase_blocked = false;
+        self.sync_status = "Synchronisation…".into();
+        if self.usb_stream.is_some() {
+            self.kick_usb(); // le PC rouvre la connexion aussitôt
+        } else {
+            self.start_sync();
+        }
+        self.sync_refresh_ui();
+    }
+
     fn sync_refresh_ui(&self) {
         let Some(ui) = self.ui() else { return };
+        ui.set_sync_erase_blocked(self.erase_blocked);
         ui.set_sync_paired(self.sync_state.paired());
         ui.set_sync_pc(self.sync_state.pc_name.as_str().into());
         ui.set_sync_busy(self.syncing);
